@@ -30,7 +30,10 @@ endif()
 # -Wno-cpp: SoapySDR headers include <ciso646> (deprecated in C++20); -fno-math-errno: as iqdsp's (CMakeLists.txt)
 target_compile_options(wsdrSupport PRIVATE -Wall -Wextra -Wno-cpp -fno-math-errno)
 # Keep devourer/wsdrcore symbols private to the module (other Soapy modules share the process).
-target_link_options(wsdrSupport PRIVATE -Wl,--exclude-libs,ALL)
+# GNU ld only; macOS ld64 rejects it and its two-level namespace already keeps module symbols apart.
+if(NOT APPLE)
+  target_link_options(wsdrSupport PRIVATE -Wl,--exclude-libs,ALL)
+endif()
 
 # The CyberEther demo that looks for ExpressLRS (examples/cyberether): its decoder as a library for CyberEther's Python block
 find_package(PkgConfig)
