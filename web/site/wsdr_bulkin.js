@@ -5,6 +5,9 @@
 // here a slot is reused only after the stream released it (back-pressure, as the native reader's
 // resubmit-on-release), so a stream that pauses is never overwritten.
 //
+// Reads are handed on in the order they were posted, and those a browser cannot abort go on into the next run (both
+// for Chrome on Windows, which completes reads out of order and leaves some posted after releaseInterface).
+//
 // One adapter per page: the reader reads from the one opened adapter (WebUSB gives it no way to tell which libusb
 // handle the stream belongs to; the 8812BU's serial is the same on every unit).
 
@@ -16,8 +19,10 @@ export const ADAPTERS = [[0x0bda, 0xb812], [0x0bda, 0xc812], [0x0bda, 0xa81a], [
 const MIN_DEPTH = 64;
 
 export function wsdrBulkIn(getModule, log = () => {}) {
-  // gen: the current run (a start or a stop begins a new one); run: the current run's reads in flight
-  const bulk = { gen: 0, run: { inflight: 0 }, dev: null };
+  // gen: the current run (a start or a stop begins a new one); run: what the current run does with a read (null: none
+  // runs); reads: every read posted and not handed on yet, oldest first; keeps: this browser leaves a stopped run's
+  // reads posted (wsdrBulkStop)
+  const bulk = { gen: 0, run: null, reads: [], dev: null, keeps: false };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // The opened adapter. libusb's WebUSB backend opens each device for a moment while it enumerates: wait a little
   // for exactly one to be open. The last one found is kept while it stays open (no getDevices on every start).
@@ -35,9 +40,43 @@ export function wsdrBulkIn(getModule, log = () => {}) {
     }
   };
 
+  // Reads complete on the endpoint in the order they were posted, but their promises need not settle in it: Chrome on
+  // Windows settled about 1 in 500 before an older one (Chrome 159, 8812BU, 20 MS/s). So what has completed is handed
+  // on from the head of the queue only: to the run in hand, or to nobody between two runs.
+  let handing = false;
+  const hand = async () => {
+    if (handing) return;
+    handing = true;
+    try {
+      while (bulk.reads.length && bulk.reads[0].done) {
+        const { run } = bulk;
+        if (run && !(await run.room())) continue; // (that run ended while it waited)
+        const r = bulk.reads.shift();
+        if (run) run.take(r);
+      }
+    } finally {
+      handing = false;
+    }
+  };
+  const pending = () => bulk.reads.filter((r) => !r.done).length;
+  const post = (dev, bytes, first) => {
+    const r = { dev, first, done: false, res: null, err: null };
+    bulk.reads.push(r);
+    dev.transferIn(4, bytes).then((res) => {
+      r.res = res;
+      r.done = true;
+      hand();
+    }, (e) => {
+      r.err = e;
+      r.done = true;
+      if (r.first && bulk.run?.refused(r)) return;
+      hand();
+    });
+  };
+
   function wsdrBulkStart(ctl, done, len, status, buf, ring, depth, slotBytes) {
     const gen = ++bulk.gen;
-    const run = (bulk.run = { inflight: 0 });
+    bulk.run = null;
     const M = getModule();
     const flag = (k) => (done >> 2) + k;
     const put = (k, bytes, st) => {
@@ -61,76 +100,91 @@ export function wsdrBulkIn(getModule, log = () => {}) {
         posted(0);
         return put(0, null, 1);
       }
-      // WebUSB completes the reads of an endpoint in the order they were posted: the n-th read to complete fills
-      // slot n % ring (landed), whatever failed before it. One pump posts the reads; before each it waits until the
-      // slot of the posted-and-not-failed count (live) is free, so every read lands in a slot the stream released.
-      let landed = 0, live = 0, want = depth, pumping = false, stopped = false, capped = false, initial = true;
+      // The reads a stopped run left posted take this run's first packets: they are this run's now. (Not another
+      // adapter's.) One that fails says nothing about this run: it is posted again.
+      bulk.reads = bulk.reads.filter((r) => r.dev === dev);
+      for (const r of bulk.reads) {
+        r.first = false;
+        r.carried = true;
+      }
+      // The n-th read handed on fills slot n % ring (landed). One pump posts the reads; before each it waits until the
+      // slot the read will land in is free, so every read lands in a slot the stream released.
+      let landed = 0, want = depth, pumping = false, stopped = false, capped = false, initial = true;
       const t0 = performance.now();
+      const mine = () => gen === bulk.gen && !stopped;
       const fail = (why) => {
         log(`bulk-IN: ${why}`);
         stopped = true;
         put(landed % ring, null, 1);
       };
+      const free = async (k) => { // release() notifies; false: the run ended
+        while (Atomics.load(M.HEAP32, flag(k)) !== 0) {
+          const w = Atomics.waitAsync(M.HEAP32, flag(k), 1, 200);
+          if (w.async) await w.value;
+          if (!mine()) return false;
+        }
+        return true;
+      };
       const pump = async () => {
         if (pumping) return;
         pumping = true;
         try {
-          while (want > 0 && !stopped && gen === bulk.gen) {
-            const k = live % ring;
-            while (Atomics.load(M.HEAP32, flag(k)) !== 0) { // release() notifies
-              const w = Atomics.waitAsync(M.HEAP32, flag(k), 1, 200);
-              if (w.async) await w.value;
-              if (gen !== bulk.gen) return;
+          while (mine() && bulk.reads.length < want) {
+            const k = (landed + bulk.reads.length) % ring;
+            if (Atomics.load(M.HEAP32, flag(k)) !== 0) {
+              if (!(await free(k))) return;
+              continue; // (reads were handed on meanwhile)
             }
-            live++;
-            want--;
-            run.inflight++;
-            const first = initial; // posted in the run's first batch
-            dev.transferIn(4, slotBytes).then((r) => {
-              run.inflight--;
-              if (gen !== bulk.gen || stopped) return;
-              if (r.status !== 'ok' || !r.data) {
-                if (r.status === 'stall') dev.clearHalt('in', 4).catch(() => {});
-                return fail(`transfer ${r.status}`);
-              }
-              put(landed++ % ring, new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength), 0);
-              want++;
-              pump();
-            }, (e) => {
-              run.inflight--;
-              if (gen !== bulk.gen || stopped) return;
-              live--;
-              // the run's first batch ran out of memory: keep the ring at what was posted (native: NO_MEM)
-              if (first && live >= MIN_DEPTH) {
-                const ms = (performance.now() - t0).toFixed(1);
-                if (!capped) setTimeout(() => gen === bulk.gen && log(`bulk-IN: ${e} ${ms} ms after the post; running with ${run.inflight} reads in flight`), 500);
-                capped = true;
-                Atomics.store(M.HEAP32, (ctl >> 2) + 2, run.inflight);
-                return;
-              }
-              fail(String(e));
-            });
+            post(dev, slotBytes, initial);
           }
         } finally {
           pumping = false;
         }
       };
+      bulk.run = {
+        room: async () => stopped || free(landed % ring),
+        take(r) {
+          if (stopped) return;
+          if (r.err || r.res.status !== 'ok' || !r.res.data) {
+            if (r.carried) return void pump();
+            if (r.err) return fail(String(r.err));
+            if (r.res.status === 'stall') dev.clearHalt('in', 4).catch(() => {});
+            return fail(`transfer ${r.res.status}`);
+          }
+          const d = r.res.data;
+          put(landed++ % ring, new Uint8Array(d.buffer, d.byteOffset, d.byteLength), 0);
+          pump();
+        },
+        // the run's first batch ran out of memory: keep the ring at what was posted (native: NO_MEM)
+        // (not one of this run's: a first read of another adapter object, left out above, can fail after this start)
+        refused(r) {
+          const i = bulk.reads.indexOf(r);
+          if (stopped || i < 0 || bulk.reads.length <= MIN_DEPTH) return false;
+          bulk.reads.splice(i, 1);
+          want = bulk.reads.length;
+          const ms = (performance.now() - t0).toFixed(1);
+          if (!capped) setTimeout(() => gen === bulk.gen && log(`bulk-IN: ${r.err} ${ms} ms after the post; running with ${want} reads in flight`), 500);
+          capped = true;
+          Atomics.store(M.HEAP32, (ctl >> 2) + 2, want);
+          return true;
+        },
+      };
       pump(); // (the first batch posts before this returns: every slot is free)
       initial = false;
-      posted(run.inflight); // (a read refused for memory is refused ~20 ms later: ctl[2] follows, and the log says)
+      posted(bulk.reads.length); // (a read refused for memory is refused ~20 ms later: ctl[2] follows, and the log says)
     })();
   }
 
   function wsdrBulkStop(ctl) {
-    const gen = ++bulk.gen; // completions of the old run are ignored from here on: none writes to the heap
-    const run = bulk.run;
+    const gen = ++bulk.gen;
+    bulk.run = null; // what completes from here on is dropped: none of it is written to the heap
     const M = getModule();
     (async () => {
       const dev = await openedAdapter();
-      // WebUSB cannot cancel a transfer: releasing the interface aborts every pending one. A read still pending
-      // after that would take the next run's first packets: abort once more, and say so if that did not do it.
+      // WebUSB cannot cancel a transfer: releasing the interface aborts every pending one. Where it does not (Chrome
+      // on Windows), the reads stay posted and the next run goes on with them; later stops then do not wait for it.
       // A newer run (a start after this stop gave up waiting) ends it: its reads are not this stop's to abort.
-      for (let round = 0; round < 2 && dev && run.inflight > 0 && gen === bulk.gen; round++) {
+      for (let round = 0; round < 2 && dev && !bulk.keeps && pending() > 0 && gen === bulk.gen; round++) {
         try {
           await dev.releaseInterface(0);
           await dev.claimInterface(0);
@@ -138,9 +192,12 @@ export function wsdrBulkIn(getModule, log = () => {}) {
           log(`bulk-IN abort: ${e}`);
         }
         const t0 = performance.now();
-        while (run.inflight > 0 && performance.now() - t0 < 400) await sleep(1);
+        while (pending() > 0 && performance.now() - t0 < 400) await sleep(1);
       }
-      if (run.inflight > 0 && gen === bulk.gen) log(`bulk-IN abort: ${run.inflight} reads still pending`);
+      if (pending() > 0 && !bulk.keeps && gen === bulk.gen) {
+        bulk.keeps = true;
+        log(`bulk-IN abort: ${pending()} reads still pending; the next run goes on with them`);
+      }
       // acknowledged in any case: the C++ side keeps this stop's block until then (bulkin_js.h), and frees it after
       Atomics.store(M.HEAP32, ctl >> 2, 1);
       Atomics.notify(M.HEAP32, ctl >> 2);

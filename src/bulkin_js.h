@@ -13,10 +13,11 @@
 //   Module.wsdrBulkStart(ctl, done, len, status, buf, ring, depth, slot_bytes)
 //       once the first reads are posted: HEAP32[ctl/4 + 2] = reads in flight, then Atomics.store + notify
 //       HEAP32[ctl/4 + 1] = 1; HEAP32[ctl/4 + 2] drops if the browser refuses some of them for memory (~20 ms on);
-//       keep up to `depth` transferIn(4, slot_bytes) in flight on the opened device. The n-th to complete (counted
-//       from 0) goes to ring slot n % ring, and a transfer is submitted only once the slot it may land in is free
-//       (HEAP32[done/4 + slot] == 0: release() clears it and notifies), so a stream that stops reading holds the
-//       reads back, as libusb's resubmit-on-release does natively. A completion writes its data at
+//       keep up to `depth` transferIn(4, slot_bytes) in flight on the opened device. Completions are handed on in
+//       the order the reads were posted (a browser may settle them out of order: Chrome on Windows does); the n-th
+//       handed on (counted from 0) goes to ring slot n % ring, and a transfer is submitted only once the slot it may
+//       land in is free (HEAP32[done/4 + slot] == 0: release() clears it and notifies), so a stream that stops
+//       reading holds the reads back, as libusb's resubmit-on-release does natively. A completion writes its data at
 //       buf + slot * slot_bytes, HEAP32[len/4 + slot] = bytes, HEAP32[status/4 + slot] = 0 ok / 1 error, then
 //       Atomics.store + Atomics.notify HEAP32[done/4 + slot] = 1. A transfer that fails flags the next slot with
 //       status 1 and stops (except the first reads of a run, past 64, that the browser refused for memory: the
@@ -24,7 +25,8 @@
 //   Module.wsdrBulkStop(ctl)
 //       ignore what is in flight from now on (no write to the heap after this but the acknowledgement), abort it
 //       (WebUSB cannot cancel: release + claim interface 0), wait until none is pending (up to ~1 s), then
-//       Atomics.store + Atomics.notify HEAP32[ctl/4] = 1.
+//       Atomics.store + Atomics.notify HEAP32[ctl/4] = 1. Reads the browser does not abort (Chrome on Windows) stay
+//       posted: the next start takes them as its first reads, and one of them that fails is posted again.
 // This side only waits on the slots' atomics: no per-transfer call crosses threads.
 #pragma once
 
