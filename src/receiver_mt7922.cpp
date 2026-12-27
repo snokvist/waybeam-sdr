@@ -146,10 +146,13 @@ void Receiver::mt_open(uint16_t pid) {
   _st.state = RxState::Closed;
 }
 
-std::vector<double> Receiver::tx_frequencies() const {
-  if (_caps.tx && _caps.pid == kPidMt7921)
-    return {5745e6, 5180e6, 5200e6, 5220e6, 5240e6}; // (those it was tried at on air; the first one is the default)
-  return _caps.tx ? std::vector<double>{2422e6, 2437e6, 2452e6, 5180e6, 5200e6, 5220e6, 5240e6, 5745e6, 5765e6, 5785e6, kTxHz, 5825e6} : std::vector<double>{};
+std::vector<std::pair<double, double>> Receiver::tx_ranges() const {
+  std::vector<std::pair<double, double>> v;
+  if (_caps.tx)
+    for (const MtChip::Band &b : mt_chip(_caps.pid).bands)
+      if (b.lo < 5900) // (6 GHz: the module has no correction for it)
+        v.emplace_back(b.lo * 1e6, b.hi * 1e6);
+  return v;
 }
 
 void Receiver::tx_start(double rate, double gain_db, uint32_t ahead, double freq) {
@@ -159,9 +162,9 @@ void Receiver::tx_start(double rate, double gain_db, uint32_t ahead, double freq
     throw std::runtime_error("tx: stop the receive stream first");
   if (!(rate >= kTxMinRate && rate <= _caps.tx_rate_max))
     throw std::invalid_argument("tx: 50 kS/s to " + std::to_string(_caps.tx_rate_max / 1e6).substr(0, 4) + " MS/s (more with SDR_TX_FAST=1 tools/sdr-up.sh)");
-  const auto allowed = tx_frequencies();
-  if (std::none_of(allowed.begin(), allowed.end(), [&](double hz) { return std::abs(freq - hz) <= kTxOffHz; }))
-    throw std::invalid_argument(_caps.pid == kPidMt7921 ? "tx: 5180, 5200, 5220, 5240 or 5745 MHz, +-100 kHz" : "tx: 2422, 2437, 2452, 5180, 5200, 5220, 5240, 5745, 5765, 5785, 5805 or 5825 MHz, +-100 kHz");
+  const auto ranges = tx_ranges();
+  if (std::none_of(ranges.begin(), ranges.end(), [&](const auto &r) { return freq >= r.first && freq <= r.second; }))
+    throw std::invalid_argument(_caps.pid == kPidMt7921 ? "tx: 2390 to 2500 and 5150 to 5945 MHz" : "tx: 2390 to 2500 and 5150 to 5925 MHz");
   const uint64_t hz = static_cast<uint64_t>(freq);
   // (fmin / fmax: NaN is 0)
   const uint32_t gain = static_cast<uint32_t>(std::lround(std::fmin(std::fmax(gain_db, 0.0), _caps.tx_gain_max) / kTxGainMax * kTxGainSteps));
@@ -657,7 +660,7 @@ double Receiver::applied_gain_db(const RxSettings &s) const {
 
 void Receiver::mt_open(uint16_t) { throw OpenError(OpenError::NotFound, "MT7922 / MT7921: Linux only"); }
 void Receiver::mt_worker() {}
-std::vector<double> Receiver::tx_frequencies() const { return {}; }
+std::vector<std::pair<double, double>> Receiver::tx_ranges() const { return {}; }
 void Receiver::tx_start(double, double, uint32_t, double) { throw std::runtime_error("tx: MT7922 on Linux only"); }
 bool Receiver::tx_ready(long) { return true; }
 void Receiver::tx_null(double, double, double) { throw std::runtime_error("tx: MT7922 on Linux only"); }

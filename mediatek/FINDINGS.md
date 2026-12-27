@@ -545,6 +545,13 @@ family (mt7921-re; MtkWifiRev's nullcon 2026 talk lists "TX of raw I/Q" as futur
 - Weaker copies of the signal lie at multiples of the sample rate as on every channel: from 5240 MHz the second one can fall above 5250 MHz. Not measured there.
 - Not tried there: more power, a modulated signal, single bursts. 5250 to 5725 MHz (radar) stays refused.
 
+### Any frequency of 2.4 and 5 GHz, 2026-12-27 (`evidence/2026-12-27-tx-any-frequency/`)
+
+- **The channel list is gone (the owner's decision):** the module transmits wherever TUNE goes in the 2.4 and 5 GHz bands. Which frequencies may be used is for the user to know; nothing looks for radar at 5250 to 5725 MHz. 6 GHz stays refused: there is no carrier and image correction for it.
+- **MT7921, a tone at the lowest power:** 5765 to 5865 MHz as good as 5745 (image -29 to -39 dB, carrier -11 to -22). **At 2.4 GHz it is weak:** at 2437 MHz about 24 dB less above the floor than at 5865, both 9.5 dB above the lowest power. The cause is not known.
+- **MT7922:** 5865 MHz as good as 5805.
+- Sent dry only (transmitter off): 5150 and 5260 to 5720 MHz, 5900 and up, and the ends of 2.4 GHz. One card each, one position.
+
 ### 2.4 GHz (`evidence/2026-12-20-tx-2g/`)
 
 - **2422, 2437 and 2452 MHz** may transmit too. 2437 is clear of the Wi-Fi networks at this desk (2412 and 2462 MHz), the others lie at their edges. The switch-on sequence is the same; tuning, streams and bursts
