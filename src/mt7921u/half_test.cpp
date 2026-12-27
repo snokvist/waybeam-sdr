@@ -2,8 +2,23 @@
 #include "card.cpp"
 
 #include <csignal>
+#include <sys/time.h>
 int main(int argc, char **argv) {
   auto log = std::make_shared<Logger>();
+  if (argc > 3 && !std::strcmp(argv[2], "load")) { // BDF load US: killed US microseconds after the boot ROM began to load the program (transmitter off)
+    static long us;
+    us = std::max(1l, std::atol(argv[3]));
+    signal(SIGALRM, [](int) { raise(SIGKILL); });
+    wsdr::PcieGuard::on_stage = [](uint32_t stage) {
+      const itimerval in = {{0, 0}, {0, us}};
+      if (stage == wsdr::PcieGuard::kLoading)
+        setitimer(ITIMER_REAL, &in, nullptr);
+    };
+    auto c = wsdr::mt_vfio_open(log, argv[1], {false, false, true, 0});
+    std::printf("it was up before the kill\n");
+    pause();
+    return 1;
+  }
   if (argc > 2 && !std::strcmp(argv[2], "stop")) { // BDF stop HZ: suspended (or with "kill" as well: killed) with the transmitter on and nothing playing. WSDR_MT_TX=on: it TRANSMITS a bare carrier
     auto c = wsdr::mt_vfio_open(log, argv[1], wsdr::mt_tx_env());
     static bool die;

@@ -6,6 +6,7 @@
 // It can't help if it is killed as well, or if the PC stops: then no transmission starts any more, and one that plays ends by itself.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -13,6 +14,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <functional>
 #include <poll.h>
@@ -22,6 +25,7 @@
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <vector>
 
 #include "mt7921/PcieBus.h"
 
@@ -34,7 +38,8 @@ extern "C" {
 namespace wsdr {
 
 struct PcieGuard {
-  enum Stage : uint32_t { kOpened, kResetting, kProgram }; // nothing done yet; the chip is being started or stopped; it runs our program
+  // nothing done yet; the chip is being started or stopped; it runs our program; the boot ROM is loading that
+  enum Stage : uint32_t { kOpened, kResetting, kProgram, kLoading };
   struct Shared {
     std::atomic<uint32_t> stage{kOpened};
     std::atomic<int> n{0}; // sdr_rf.c's undo log, each entry before the write it is for
@@ -48,6 +53,7 @@ struct PcieGuard {
   };
   Shared *s = nullptr;
   void (*before_play)() = nullptr;
+  static inline void (*on_stage)(uint32_t) = nullptr; // (for a test)
   bool pending = false; // (in the guard: ops, and the chip did it)
 
   ~PcieGuard() {
@@ -59,6 +65,8 @@ struct PcieGuard {
   void stage(Stage v) {
     if (s)
       s->stage = v;
+    if (on_stage)
+      on_stage(v);
   }
   void follow(struct mt7921_sdr *sdr) { _sdr = sdr; }
 
@@ -122,8 +130,23 @@ struct PcieGuard {
     return n;
   }
 
-  // After bus.open(), before anything is done to the chip. clean_up: run in the guard, once this process is dead.
-  bool start(const mt7921::PcieBus &bus, const std::function<void()> &clean_up) {
+  // What this process has open of vfio. PcieBus keeps its own to itself, so: before open() and after it
+  static std::vector<int> vfio_fds() {
+    std::vector<int> fds;
+    if (DIR *d = opendir("/proc/self/fd")) {
+      while (const dirent *e = readdir(d)) {
+        char to[64];
+        const ssize_t n = readlinkat(dirfd(d), e->d_name, to, sizeof to - 1);
+        if (n > 0 && (to[n] = 0, !std::strncmp(to, "/dev/vfio/", 10) || !std::strcmp(to, "anon_inode:[vfio-device]")))
+          fds.push_back(std::atoi(e->d_name));
+      }
+      closedir(d);
+    }
+    return fds;
+  }
+
+  // After bus.open(), before anything is done to the chip. fds: what that opened. clean_up: run in the guard, once this process is dead.
+  bool start(const std::vector<int> &fds, const std::function<void()> &clean_up) {
     void *p = mmap(nullptr, sizeof(Shared), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     int life[2], ready[2];
     if (p == MAP_FAILED)
@@ -138,7 +161,7 @@ struct PcieGuard {
     const pid_t us = getpid();
     _pid = fork();
     if (_pid == 0) {
-      watch(us, life[0], ready[1], bus.fds(), clean_up);
+      watch(us, life[0], ready[1], fds, clean_up);
       _exit(0);
     }
     close(life[0]), close(ready[1]);

@@ -4,12 +4,16 @@
 #pragma once
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <cstring>
+#include <fcntl.h>
 #include <functional>
 #include <memory>
 #include <string>
 #include <sys/prctl.h>
 #include <thread>
+#include <unistd.h>
 
 #include "mt7921/Chip.h"
 #include "mt7921/Mt7921PciIds.h"
@@ -45,6 +49,24 @@ struct PcieLink {
     if (thread.joinable())
       thread.join();
     bus.stop();
+  }
+
+  // Another program has it, or the guard of a dead one is still putting it in order: waits for that
+  static void wait_free(const std::string &bdf, std::chrono::milliseconds most) {
+    char to[256];
+    const ssize_t n = readlink(("/sys/bus/pci/devices/" + bdf + "/iommu_group").c_str(), to, sizeof to - 1);
+    if (n <= 0)
+      return; // (open() says so)
+    to[n] = 0;
+    const std::string group = "/dev/vfio/" + std::string(std::strrchr(to, '/') ? std::strrchr(to, '/') + 1 : to);
+    for (const auto end = std::chrono::steady_clock::now() + most;; std::this_thread::sleep_for(std::chrono::milliseconds(50))) {
+      const int fd = ::open(group.c_str(), O_RDWR | O_CLOEXEC);
+      const int e = errno;
+      if (fd >= 0)
+        close(fd);
+      if (fd >= 0 || e != EBUSY || std::chrono::steady_clock::now() > end)
+        return;
+    }
   }
 
   bool rom_up() { return bus.start() && chip.identify() && chip.chip_id() == id && chip.rom_ready(); }

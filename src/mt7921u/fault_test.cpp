@@ -50,7 +50,7 @@ std::unique_ptr<UsbCard> make() {
   u->lead = 0;
   g_sim = new Faulty;
   u->pci = std::make_unique<wsdr::PcieLink>(std::unique_ptr<mt7921::PcieBus>(g_sim), "none", u->log);
-  if (!u->guard.start(*g_sim, [u] { in_guard = true, wsdr::clean_up(u, [](struct mt792x_dev *) { return 0; }); }))
+  if (!u->guard.start({g_sim->cfg}, [u] { in_guard = true, wsdr::clean_up(u, [](struct mt792x_dev *) { return 0; }); }))
     std::abort();
   static struct mt7921_sdr sdr;
   sdr = {};
