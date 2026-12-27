@@ -104,6 +104,9 @@ struct KernelCard : MtCard {
 #ifndef WSDR_HAVE_MT7921U
 bool mt_usb_present() { return false; }
 #endif
+#ifndef WSDR_HAVE_MT_VFIO
+std::string mt_vfio_card(uint16_t) { return {}; }
+#endif
 std::unique_ptr<MtCard> mt_kernel_card(int fd) { return std::make_unique<KernelCard>(fd); }
 
 MtTxEnv mt_tx_env() {
@@ -794,6 +797,7 @@ double Receiver::applied_gain_db(const RxSettings &s) const {
 #else
 
 bool mt_usb_present() { return false; }
+std::string mt_vfio_card(uint16_t) { return {}; }
 void Receiver::mt_open(uint16_t, int, const std::string &, int) { throw OpenError(OpenError::NotFound, "MT7922 / MT7921: Linux only"); }
 void Receiver::mt_worker() {}
 std::vector<std::pair<double, double>> Receiver::tx_ranges() const { return {}; }

@@ -27,6 +27,7 @@ It calls one ROM function to power up the WF PHY, then serves two mailbox comman
 | `driver/sdr_mcu.c` | host, `mt7921e` | Download and boot, mailbox commands, bring-up order |
 | `driver/sdr_rf.c` | host, `mt7921e` | A-die access, undo log, tuning, rate and filter width, gain |
 | `driver/sdr_stream.c` | host, `mt7921e` | Character device, stream start/stop, teardown |
+| `driver/sdr_tx.c` | host, `mt7921e`, or the program itself (`../src/mt7921u/`) | Transmitting; `sdr_stream.c` includes it |
 | `driver/sdr_rx.c` | host, `mt7921-common` | Consume sample events from the MCU event ring |
 | [`src/`](../../src) of waybeam-sdr | user space | Receiver library and SoapySDR device `driver=wsdr` |
 

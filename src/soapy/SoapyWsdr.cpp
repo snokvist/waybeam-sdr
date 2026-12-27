@@ -9,7 +9,7 @@
 //   gqrx: device string  soapy=0,driver=wsdr      SDR++: SoapySDR source, device "wsdr"
 //   adapter: pid=0xb812 (8812BU, the default when several are plugged in), pid=0xc812 (8812CU), pid=0xa81a (8812EU)
 //            or pid=0x0616 (MT7922), pid=0x7961 (MT7921): listed while the kernel module in mediatek/ has it in SDR mode
-//            (/dev/mt7921_sdr);
+//            (/dev/mt7921_sdr), or while it is bound to vfio-pci (no module; needs the rights to /dev/vfio);
 //            bus=N [port=P] picks one of several (as SoapySDRUtil --find lists them)
 // The client opens the adapter itself, so it needs USB access: install tools/70-wsdr.rules (udev) or
 // run the client as root. Keep the rtw88 guard ON so the kernel driver does not claim the adapter.
@@ -931,8 +931,14 @@ SoapySDR::KwargsList find_wsdr(const SoapySDR::Kwargs &args) {
   const uint16_t card = mt_card_pid();
   if (card && !args.count("bus") && !args.count("port") && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == card))
     out.push_back({{"driver", "wsdr"}, {"label", std::string(mt_chip(card).name) + " :: PCIe, SDR mode"}, {"pid", mt_chip(card).pid}});
-  else if (!card && !args.count("bus") && !args.count("port") && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == kPidMt7921) && mt_usb_present())
-    out.push_back({{"driver", "wsdr"}, {"label", "MT7921 :: USB"}, {"pid", mt_chip(kPidMt7921).pid}});
+  if (!card && !args.count("bus") && !args.count("port")) // in the order Receiver::open takes them in: without the module, then USB
+    for (const uint16_t pid : {kPidMt7922, kPidMt7921})
+      if (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == pid) {
+        if (const std::string bdf = mt_vfio_card(pid); !bdf.empty())
+          out.push_back({{"driver", "wsdr"}, {"label", std::string(mt_chip(pid).name) + " :: PCIe " + bdf + ", vfio-pci"}, {"pid", mt_chip(pid).pid}});
+        else if (pid == kPidMt7921 && mt_usb_present())
+          out.push_back({{"driver", "wsdr"}, {"label", "MT7921 :: USB"}, {"pid", mt_chip(kPidMt7921).pid}});
+      }
   return out;
 }
 

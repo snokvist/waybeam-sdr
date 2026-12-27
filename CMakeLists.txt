@@ -133,6 +133,8 @@ if(WSDR_MT_VFIO)
   target_compile_definitions(mt_half_test PRIVATE WSDR_HAVE_MT7921U=1 WSDR_HAVE_MT_VFIO=1)
   target_include_directories(mt_half_test PRIVATE src/mt7921u/kernel ${DEVOURER_DIR}/src)
   target_link_libraries(mt_half_test wsdrcore iqdsp)
+  add_executable(wsdr_mtcard src/wsdr_mtcard.cpp) # the card for mediatek/tools/sdr_tx.py and tx_null.py, without the module
+  target_link_libraries(wsdr_mtcard wsdrcore Threads::Threads)
 endif()
 add_executable(wsdr_txtest EXCLUDE_FROM_ALL src/wsdr_txtest.cpp) # TRANSMITS: a tone or packets from a MediaTek card
 target_link_libraries(wsdr_txtest wsdrcore)

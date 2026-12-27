@@ -136,7 +136,8 @@ the rights to `/dev/vfio`. The program has a second process, `mt-card-guard`, th
 | `on,power=80` | `SDR_TX_MT7921_POWER=80`; here it limits the MT7922 too. Without it: 0 on the MT7921, 80 on the MT7922 |
 | `dry` | all but the transmitter |
 
-It is the module's own code (`mediatek/driver/sdr_tx.c`), so rates, frequencies and signal are the same. Differences: `mediatek/tools/` (`sdr_tx.py`, `tx_null.py`) need the module; a carrier correction ends with the program; without
+It is the module's own code (`mediatek/driver/sdr_tx.c`), so rates, frequencies and signal are the same. `mediatek/tools/sdr_tx.py` works there too, through a helper that has the card meanwhile (`cmake --build build --target wsdr_mtcard`), and SoapySDR lists the card. Differences: a carrier correction ends with the program, so instead of
+`tx_null.py` use `sdr_tx.py --null`, which measures it and then sends; `Receiver` and SoapySDR take a known one as before; without
 real-time rights (`rtprio` or CAP_SYS_NICE) a transmission may break off on a busy PC. Transmitting was tried on one MT7921 and one MT7922, at the lowest strength on air (2026-12-27). On the MT7921 use `on,fast`: without it the image of the signal is 8 dB stronger in about two of three start-ups, with the module too.
 
 ## Front ends

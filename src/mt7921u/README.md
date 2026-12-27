@@ -11,6 +11,7 @@ Only for the PCIe cards:
 
 - `pcie_link.h`: registers and the event ring, through devourer's `src/mt7921`.
 - `tx.h`, `tx.c`: transmitting. The module's `mediatek/driver/sdr_tx.c` with what it uses of the kernel.
+- `../wsdr_mtcard.cpp`: the card for another program, which sends it the module's calls through a socket: `mediatek/tools/sdr_tx.py` where there is no `/dev/mt7921_sdr`. When that one ends, however it does, the transmission is cut off and the card closed.
 - `pcie_guard.h`: the process that ends what a dead program left: transmitter off, a half sent transfer finished, registers back, chip reset, in this order. Without it such a card may need a cold boot.
 - `guard_test.cpp`: that process against a made-up card, with kills at random moments. `fault_test.cpp`: what goes wrong without a kill. Both run anywhere: `ulimit -v 900000; mt_guard_test 300; mt_fault_test`.
 - `half_test.cpp`: on a real card: transfers broken off, and the program stopped or killed with the transmitter on.
