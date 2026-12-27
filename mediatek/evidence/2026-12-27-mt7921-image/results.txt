@@ -1,0 +1,10 @@
+2026-12-27. The MT7921's image (tone 0.8 MHz above 5747 MHz, full samples, lowest strength), heard by an MT7922 at 10 MS/s. tx_arm 0 to 7, two rounds in each load of the module; each start 0.12 s.
+"clean" -35 to -39 dB, "poor" -26 to -32 dB. Same level, noise and carrier in both.
+
+Overclocked (SDR_TX_FAST=1), 16/3 MS/s, 8 loads, clean at tx_arm:
+  all (1 load); 1 4 6 7 (1); 1 2 4 6 7, then 1 4 6 7 (1: cycle 2 differed between the rounds); 1 2 4 6 7, then 1 4 6 7 (1) ; 1 2 4 7 (3); 1 2 4 7, but 0 as well in one of two rounds (1)
+  tx_arm 1: 16 of 16. Without the module (always 1), 8 start-ups of 8 starts: 64 of 64.
+Bus as the vendor has it (80 MHz), tx_arm 0 to 7 make no difference (two single starts of 128 did):
+  3.2 MS/s, 4 loads: clean in 1, poor in 3.     8/3 MS/s, 4 loads: clean in 1, poor in 3.
+  Without the module, 8 start-ups each: 3.2 MS/s clean in 3; 8/3 MS/s in 1. (Earlier the same day at 3.2 MS/s, in turns: 3 of 8 with the module, 3 of 8 without.)
+So there the image is settled when the chip is started, by what is not known; the period in bus cycles (25 and 30) does not decide it.
