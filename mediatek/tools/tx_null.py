@@ -4,7 +4,8 @@
 TRANSMITS a tone for 1 s, then 0.4 s to check it; owner-approved tests only. SDR mode must be up with SDR_TX=1. The best value changes
 from one start of SDR mode to the next, so run it after each. The driver keeps it until sdr-down. Without the driver (the card on vfio-pci) it would be gone
 with this program: there use sdr_tx.py --null, which does the same and then sends.
-It is right only where the receiver stands: elsewhere 3 to 4 steps were left (2026-12-25).
+It is right only where the receiver stands: elsewhere 3 to 4 steps were left (2026-12-25), or the carrier was 4 to 8 dB stronger than without a correction (2026-12-27,
+evidence/2026-12-27-carrier-elsewhere): measure where the signal is to be received.
 
 usage: tx_null.py RXTEST USB_BUS [--port P] [--mhz MHZ] [--gain GAIN] [--rxgain DB] [--dir DIR]     needs numpy
        tx_null.py --sim                                                                              only the arithmetic, nothing is sent
