@@ -292,7 +292,7 @@ static void sdr_stat_note(u32 level, bool more)
 }
 
 /* By s->band: the tone's DC word that gives no carrier (I0, Q0), and the correction of the modulator's I/Q imbalance,
- * Q' = (QQ Q + QI I) / 16384. No transmitting in the 6 GHz band, sdr_tx_mhz[]. */
+ * Q' = (QQ Q + QI I) / 16384. The bands it has are those that can transmit: 6 GHz was never measured. */
 static const struct { s16 i0, q0, qq, qi; } sdr_tx_cal[] = {
 	{ -1045, -16, 16938, 46 },	/* measured at 2437 MHz, FINDINGS "2.4 GHz" */
 	{ -1024, -2, 15729, 164 },	/* at 5805 MHz, FINDINGS "TX" */
@@ -324,7 +324,7 @@ static bool sdr_dplay_done(struct mt792x_dev *dev, u32 done0)
 
 static bool sdr_tx;
 module_param(sdr_tx, bool, 0444);
-MODULE_PARM_DESC(sdr_tx, "SDR mode: allow MT7921_SDR_TX and TX_START on the channels in sdr_tx_mhz (owner-approved tests only)");
+MODULE_PARM_DESC(sdr_tx, "SDR mode: allow MT7921_SDR_TX and TX_START on any frequency of 2.4 and 5 GHz that TUNE takes. Which ones may be used where you are is for you to know");
 
 /* The chip's bus, 960 / ([7:2] + 2) MHz: 160 as the vendor leaves it, which holds back the stores to the DC word (FINDINGS "Past 6 MS/s").
  * Raised only while the transmitter is on: 320 has run for minutes, not for days, and receiving at it was never tried. */
@@ -576,11 +576,6 @@ static const u32 sdr_tx_on[][3] = {
 	{ 0x8308fc0c, 0, 1 }, { 0x8308fc0c, 1, 0 },					/* load pulse */
 	{ SDR_TX_TONE, 0, SDR_TX_GO },
 };
-/* Where transmitting is allowed, MHz: channels whose A-die state is in sdr_2g_val or sdr_5g_val. One sdr_tx_cal a band
- * does (FINDINGS "Transmit channels", "2.4 GHz", "5180 to 5240 MHz"). */
-static const u16 sdr_tx_mhz[] = { 2422, 2437, 2452, 5180, 5200, 5220, 5240, 5745, 5765, 5785, 5805, 5825 };
-#define SDR_TX_OFF_HZ	100000	/* and this far from them: takes out the crystals' difference in the LO, so that the carrier leak stays at the signal's centre */
-
 /* What switches TX off: every register back, last one first, then the RST_CTRL pulse. BEFORE[i] belongs to sdr_tx_on[i], the
  * last one to RST_CTRL. Returns how many. */
 static int sdr_tx_off_ops(const u32 *before, u32 (*ops)[2])
@@ -657,13 +652,9 @@ static int sdr_tx_bus(struct mt7921_sdr *s, bool fast)
 /* The program's period (1/256 cycle) for RATE, or why there can't be a transmission now */
 static int sdr_tx_period(struct mt7921_sdr *s, u32 rate)
 {
-	int i;
-
 	if (!sdr_tx_air(s) && !sdr_tx_dry)
 		return s->chip->mt7961 ? -EOPNOTSUPP : -EPERM;
-	for (i = 0; i < ARRAY_SIZE(sdr_tx_mhz) && abs_diff(s->hz, sdr_tx_mhz[i] * 1000000ULL) > SDR_TX_OFF_HZ; i++)
-		;
-	if (i == ARRAY_SIZE(sdr_tx_mhz))
+	if (!s->hz || s->band < 0 || s->band >= ARRAY_SIZE(sdr_tx_cal))	/* not tuned, or 6 GHz */
 		return -ERANGE;
 	if (rate < 50000 || rate > (sdr_tx_fast ? s->chip->tx_max_fast : s->chip->tx_max))
 		return -EINVAL;

@@ -1,0 +1,26 @@
+2026-12-27. Transmitting without the channel list: a tone 0.8 MHz above the centre, 3.2 MS/s, full samples, lowest power unless noted, 1 s a run.
+One MT7922 and one MT7921, each heard by the other at 40 MS/s, one position, one run a line unless noted.
+dB: the line over the median floor in 2.4 kHz.
+
+1. Transmitter off (debugfs tx_dry), 0.2 s each: 2390 2412 2484 2500 5150 5260 5320 5400 5500 5600 5720 5900 5924 MHz on both cards, 5945 on the MT7921:
+   all samples played, end 1, 0 gaps, receiving afterwards works. Refused: 2380 and 6000, on the MT7922 also 5945 (Receiver);
+   5925, 6100 and 6440 MHz straight to the MT7922's module: -ERANGE.
+
+2. On air, 5 GHz (mean spectrum while the tone was on; receiver gain 30)
+   MT7921  MHz   dB    image  carrier          MT7922  MHz   dB    image  carrier
+           5745  36.0  -34.6  -15.7                    5805  64.3  -35.3  -38.7
+           5765  33.0  -31.6  -13.6                    5865  66.4  -35.3  -30.9
+           5785  30.0  -29.1  -10.8
+           5805  39.8  -35.1  -19.5
+           5825  38.6  -36.5  -17.8
+           5865  42.6  -38.5  -22.2
+
+3. On air, 2.4 GHz, among Wi-Fi networks (median spectrum of each 0.1 s, which leaves their bursts out)
+   MT7922, receiver gain 24:  2437  35.3 dB, image -35.0, carrier -16.1     2462  39.3 dB, image -37.8, carrier -20.4
+   MT7921, receiver gain 34:  2437  17.7 dB at the lowest power; at +9.5 dB 28.1 and 28.0 (two runs), image -29, carrier -20
+                              2412  33.2 dB at +9.5 dB, but in 2 of 22 pieces only
+                              5865  51.8 dB at +9.5 dB, for comparison
+   MT7921, receiver gain 24:  2462  no line (8.2 dB at most) at the lowest power
+   2480 MHz: not measured. The receiver was tuned to 2484 MHz, and the line was looked for in the wrong place.
+
+Not sent on air: 5250 to 5725 MHz, and everything else in 1. that is not in 2. or 3.
