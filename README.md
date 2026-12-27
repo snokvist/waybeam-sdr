@@ -137,7 +137,7 @@ the rights to `/dev/vfio`. The program has a second process, `mt-card-guard`, th
 | `dry` | all but the transmitter |
 
 It is the module's own code (`mediatek/driver/sdr_tx.c`), so rates, frequencies and signal are the same. Differences: `mediatek/tools/` (`sdr_tx.py`, `tx_null.py`) need the module; a carrier correction ends with the program; without
-real-time rights (`rtprio` or CAP_SYS_NICE) a transmission may break off on a busy PC. Transmitting was tried on one MT7921 only.
+real-time rights (`rtprio` or CAP_SYS_NICE) a transmission may break off on a busy PC. Transmitting was tried on one MT7921 and one MT7922, at the lowest strength on air (2026-12-27). On the MT7921 use `on,fast`: without it the image of the signal is 8 dB stronger in about two of three start-ups, with the module too.
 
 ## Front ends
 
