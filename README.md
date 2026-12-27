@@ -124,6 +124,21 @@ The MT7921 transmits in the same way (`pid=0x7961`; module loaded with `SDR_TX=1
 `SDR_TX_FAST=1`. It is clean where a sample lasts a multiple of 8 of its processor's cycles (measured at 5.333, 2.667 and 1.333 MS/s): use `tx_convert=1`, which brings most rates up to exactly 5.333 MS/s, or to 3.2 without `SDR_TX_FAST=1`. Set `SDR_TX_FAST=1`: with it 2.667 MS/s gave 25 dB SNR, without it 3.2 MS/s gave 17 (whether the clock or the rate does it isn't known). Measured at the other end of a link: 20 dB SNR, as with `mediatek/tools/` (`evidence/mt7921-soapy-tx/`).
 Put the difference between two crystals into the frequency, not into the samples, or the leftover carrier lands on the signal.
 
+### The PCIe cards without the kernel module (experimental)
+
+On Linux an MT7922 or MT7921 that is bound to `vfio-pci` is used straight from the program (`WSDR_MT_VFIO`, on when the devourer submodule has `src/mt7921`): no module, no `/dev/mt7921_sdr`. It needs an IOMMU, and
+the rights to `/dev/vfio`. The program has a second process, `mt-card-guard`, that puts the card back in order if it is killed; don't kill both. Transmitting is off unless `WSDR_MT_TX` allows it:
+
+| `WSDR_MT_TX=` | With the module |
+|:--|:--|
+| `on` | `SDR_TX=1` (and `SDR_TX_MT7921=1`) |
+| `on,fast` | `SDR_TX_FAST=1` as well |
+| `on,power=80` | `SDR_TX_MT7921_POWER=80`; here it limits the MT7922 too. Without it: 0 on the MT7921, 80 on the MT7922 |
+| `dry` | all but the transmitter |
+
+It is the module's own code (`mediatek/driver/sdr_tx.c`), so rates, frequencies and signal are the same. Differences: `mediatek/tools/` (`sdr_tx.py`, `tx_null.py`) need the module; a carrier correction ends with the program; without
+real-time rights (`rtprio` or CAP_SYS_NICE) a transmission may break off on a busy PC. Transmitting was tried on one MT7921 only.
+
 ## Front ends
 
 - **SoapySDR module `wsdr`**: works with gqrx, SDR++ and GNU Radio, for every receiver above. It uses true

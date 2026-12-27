@@ -87,7 +87,7 @@ struct RxCaps {
   int max_rate_sel = 5;     // slowest rate (MT7922, MT7921: 2 to 5 made on the host)
   int paths = 1;            // 2: path A and path B (kDmaBothPaths)
   double gain_max = 0, gain_step = 1;
-  bool tx = false;          // Receiver::tx_start works (MT7922 or MT7921 whose module was loaded with transmit allowed)
+  bool tx = false;          // Receiver::tx_start works (MT7922 or MT7921 whose module was loaded with transmit allowed, or without the module WSDR_MT_TX: mt_card.h)
   double tx_gain_max = 0;   // its gain_db goes from 0 to this
   double tx_rate_max = 0;   // MT7922: 5.85 MS/s, or 7.53 with the module's sdr_tx_fast (SDR_TX_FAST=1 tools/sdr-up.sh): cleaner as well; MT7921: 3.95 or 5.85
   double tx_rate_best = 0;  // where the signal is cleanest, for a client that can convert: MT7922 the highest (5.5 or 7.53); MT7921 a period of a
@@ -274,7 +274,7 @@ public:
   void tx_start(double rate, double gain_db = 0, uint32_t ahead = 262144, double freq = kTxHz);
   // Against the carrier in the band of freq (2.4 or 5 GHz): added to all that is sent there from the next tx_start on, silence included; full scale is
   // 1, at most kTxNullMax each. It replaces what mediatek/tools/tx_null.py measured and set, and the module keeps it until sdr-down, for
-  // other programs too.
+  // other programs too. Without the module it is gone when this Receiver closes the card, and tx_null.py can't measure there.
   void tx_null(double i, double q, double freq = kTxHz);
   static constexpr double kTxNullMax = 0.125;
   std::vector<std::pair<double, double>> tx_ranges() const; // Hz, from and to; empty: this one doesn't transmit
@@ -398,9 +398,11 @@ private:
   // MT7922, MT7921 (receiver_mt7922.cpp): open() and the worker for /dev/mt7921_sdr
   void mt_open(uint16_t pid, int bus, const std::string &port, int sys_fd);
   void mt_open_usb(int bus, const std::string &port, int sys_fd);
+  void mt_tx_caps(bool quick, int most);
   void mt_opened();
   void mt_worker();
   std::unique_ptr<MtCard> _mt;
+  bool _mt_vfio = false; // a PCIe card without the kernel module
 
   Logger_t _log;
   std::unique_ptr<Session> _s;

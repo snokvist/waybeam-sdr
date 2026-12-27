@@ -63,7 +63,12 @@ struct PcieLink {
         const auto now = std::chrono::steady_clock::now();
         if (now - look > std::chrono::seconds(1)) { // a card that is gone reads all ones
           look = now;
-          if (bus.rr(0x7c024208) == ~0u) {
+          int ones = 0; // (several times: one read may fail)
+          while (ones < 5 && bus.rr(0x7c024208) == ~0u) {
+            ones++;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+          }
+          if (ones == 5) {
             after(true);
             return;
           }

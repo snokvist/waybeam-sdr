@@ -811,7 +811,7 @@ private:
     SoapySDR::logf(lost || failed ? SOAPY_SDR_WARNING : SOAPY_SDR_INFO, "wsdr: %llu of %llu samples passed to the card, %u gaps%s",
                    static_cast<unsigned long long>(r.samples), static_cast<unsigned long long>(_tx_written), r.gaps,
                    r.end == 1 ? "" : r.end == 4 ? "; the PC fed it too slowly" : r.end == 6 ? "; nothing written for 10 s"
-                   : r.end == 7 ? "; the transmitter went off" : r.end == 0 ? "; the card failed and may still transmit: run sdr-down.sh" : "; cut off");
+                   : r.end == 7 ? "; the transmitter went off" : r.end == 0 ? "; the card failed and may still transmit: close the program, or run sdr-down.sh with the kernel module" : "; cut off");
     return failed ? SOAPY_SDR_STREAM_ERROR : lost ? SOAPY_SDR_UNDERFLOW : 0;
   }
   const char *link() const { return mt() ? "PCIe" : _caps.superspeed ? "USB 3" : "USB 2"; }

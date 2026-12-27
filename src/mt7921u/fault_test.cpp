@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Things that go wrong while it transmits, without a kill, on guard_test.cpp's made-up card: the carrier must go, and the next transmission must work.
+//   mt_fault_test        one line a case; exit 0: all as they should
+#define main guard_main
+#include "guard_test.cpp"
+#undef main
+
+namespace {
+uint32_t g_instream = 0; // writes to the loader and its direction during a receive stream
+struct Faulty : Sim {
+  std::atomic<int> held{0};       // 1: the thread is held up for 0.6 s between a command's look at MB_DONE and the next
+  std::atomic<int64_t> blind{0};  // until then (us) no command seems to be done; -1: from the next one on for 0.7 s, once the carrier is on
+  int64_t blind_us = 800000;
+  std::atomic<bool> lose{false};  // the next transfer: the loader waits for 64 bytes more than it gets
+  bool asked = false, sleep = false;
+  uint32_t rr(uint32_t a) override {
+    const uint32_t v = Sim::rr(a);
+    if (a == kMb + SDR_MB_DONE && g_chip->carrier && g_chip->cmd != SDR_CMD_DPLAY && asked) {
+      if (blind == -1)
+        blind = now_us() + blind_us;
+      if (held == 1) {
+        held = 2, asked = false, sleep = true;
+        return v - 1;
+      }
+    }
+    if (sleep && a == kMb + SDR_MB_CANARY) {
+      sleep = false;
+      std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    }
+    return a == kMb + SDR_MB_DONE && now_us() < blind ? 0x7777 : v;
+  }
+  void wr(uint32_t a, uint32_t v) override {
+    asked |= a == kMb + SDR_MB_CMD;
+    g_instream += g_chip->streaming && (a == 0x54000208 || a == kLoader || a == kLoader + 4 || a == _fwdl.regs + 8);
+    Sim::wr(a, v + (a == kLoader + 4 && lose.exchange(false) ? 64 : 0));
+  }
+};
+Faulty *g_sim;
+
+std::unique_ptr<UsbCard> make() {
+  static const struct sdr_chip chip = {"sim", 0x7961, true, kRing, 1024, 10, 4, 3950000, 5850000, 0, nullptr, 0, {}, 0};
+  std::memset(static_cast<void *>(g_chip), 0, sizeof *g_chip);
+  Sim::at(kReset) = 0x11;
+  auto c = std::make_unique<UsbCard>();
+  c->u = std::make_unique<Usb>();
+  Usb *u = c->u.get();
+  g_card = u;
+  u->log = std::make_shared<Logger>();
+  u->log->set_level(Logger::Level::Silent);
+  u->lead = 0;
+  g_sim = new Faulty;
+  u->pci = std::make_unique<wsdr::PcieLink>(std::unique_ptr<mt7921::PcieBus>(g_sim), "none", u->log);
+  if (!u->guard.start(*g_sim, [u] { in_guard = true, wsdr::clean_up(u, [](struct mt792x_dev *) { return 0; }); }))
+    std::abort();
+  static struct mt7921_sdr sdr;
+  sdr = {};
+  sdr.dev = &u->dev, sdr.quiet = true, sdr.chip = &chip, sdr.hz = 5805000000, sdr.band = 1;
+  u->s = &sdr;
+  mutex_init(&sdr.lock);
+  u->guard.stage(wsdr::PcieGuard::kResetting);
+  if (!g_sim->start())
+    std::abort();
+  Sim::at(kEventRing + 8) = 63;
+  for (int i = 0; i < 64; i++)
+    mt76_wr(sdr.dev, kMb + 4 * i, 0);
+  Sim::at(kMb + SDR_MB_CANARY) = SDR_CANARY, Sim::at(kMb + SDR_MB_STATE) = 1, Sim::at(kMb + SDR_MB_MAGIC) = SDR_BOOT_MAGIC;
+  u->guard.stage(wsdr::PcieGuard::kProgram);
+  const user_tx_opts o{true, false, false, 80};
+  const user_tx_queue q = tx_queue(u);
+  if (user_tx_setup(&sdr, &o, &q) != 0)
+    std::abort();
+  u->tx = sdr.up = true;
+  mt7921_sdr_rx_state.ring_size = 1 << 20;
+  u->ring.resize(1 << 20);
+  u->brk.assign(4096, 0);
+  u->pci->receive([](const uint8_t *, size_t) {}, [] { return true; }, [](bool) {});
+  return c;
+}
+int g_wrong = 0;
+void check(const char *what, bool ok) {
+  std::printf("  %s %s\n", ok ? "ok   " : "WRONG", what);
+  g_wrong += !ok;
+}
+uint32_t g_rate = 3200000;
+bool sends(UsbCard &c) { // a whole transmission
+  mt7921_sdr_tx_result t{};
+  std::vector<uint32_t> iq(20000, 0x10001000);
+  return c.ctl(MT7921_SDR_TX_START, &g_rate) == 0 && c.write(iq.data(), iq.size() * 4) == static_cast<ssize_t>(iq.size() * 4) && c.ctl(MT7921_SDR_TX_STOP, &t) == 0 && t.end == 1 &&
+         t.samples == iq.size() && !g_chip->carrier;
+}
+void close(std::unique_ptr<UsbCard> &c) {
+  const uint32_t bad = g_chip->bad;
+  c.reset();
+  check("closed: no carrier, nothing half sent, no reset before that", !g_chip->carrier && !(g_chip->loader >> 32) && g_chip->bad == bad);
+}
+} // namespace
+
+int main() {
+  std::setvbuf(stdout, nullptr, _IOLBF, 0);
+  g_chip = static_cast<Chip *>(mmap(nullptr, sizeof(Chip), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0));
+  mt7921_sdr_tx_result t{};
+  std::vector<uint32_t> iq(20000, 0x10001000);
+  {
+    std::puts("held up for 0.6 s while a command of TX_START is done");
+    auto c = make();
+    g_sim->held = 1;
+    check("the start goes on, and ends well", sends(*c) && g_sim->held == 2);
+    close(c);
+  }
+  {
+    std::puts("a command of TX_START isn't done within its time, and the next ones are");
+    auto c = make();
+    g_sim->blind = -1;
+    check("the start fails", c->ctl(MT7921_SDR_TX_START, &g_rate) != 0);
+    check("and the carrier is off at once", !g_chip->carrier);
+    close(c);
+  }
+  {
+    std::puts("the same, until it is closed");
+    auto c = make();
+    g_sim->blind = -1, g_sim->blind_us = 60000000;
+    check("the start fails", c->ctl(MT7921_SDR_TX_START, &g_rate) != 0 && g_chip->carrier);
+    g_sim->blind = 0;
+    close(c);
+  }
+  {
+    std::puts("a transfer breaks off");
+    auto c = make();
+    check("it starts", c->ctl(MT7921_SDR_TX_START, &g_rate) == 0 && c->write(iq.data(), iq.size() * 4) > 0);
+    g_sim->lose = true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    c->ctl(MT7921_SDR_TX_STOP, &t);
+    check("it ends by itself (2), without a carrier", t.end == 2 && !g_chip->carrier);
+    check("and the next one works", sends(*c));
+    mt7921_sdr_start st{40, 5805};
+    check("then it receives", c->ctl(MT7921_SDR_START, &st) == 0 && g_chip->streaming);
+    close(c);
+    check("the loader was left alone while it received", g_instream == 0);
+  }
+  {
+    std::puts("the card seems to be gone");
+    auto c = make();
+    c->ctl(MT7921_SDR_TX_START, &g_rate), c->write(iq.data(), iq.size() * 4);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    c->u->gone = true;
+    c->ctl(MT7921_SDR_TX_STOP, &t);
+    check("TX_STOP still ends it", !g_chip->carrier && t.end == 1);
+    c->u->gone = false;
+    close(c);
+  }
+  const auto gone_in = [](auto what, int ms) {
+    for (; ms > 0 && !what(); ms -= 10)
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return ms > 0;
+  };
+  const auto child = [&](bool adie) { // it transmits again and again
+    std::fflush(stdout);
+    const pid_t pid = fork();
+    if (pid == 0) {
+      auto c = make();
+      g_chip->guard = static_cast<uint32_t>(c->u->guard.pid());
+      for (int k = 0; adie && k < 20; k++)
+        sdr_rf_wr(c->u->s, k & 1, static_cast<u16>(0x100 + 4 * k), 0x1234);
+      for (;;)
+        if (c->ctl(MT7921_SDR_TX_START, &g_rate) != 0 || c->write(iq.data(), iq.size() * 4) < 0 || c->ctl(MT7921_SDR_TX_STOP, &t) != 0)
+          _exit(3);
+    }
+    return pid;
+  };
+  prctl(PR_SET_CHILD_SUBREAPER, 1);
+  {
+    std::puts("stopped with the transmitter on and nothing playing");
+    const pid_t pid = child(false);
+    const auto is_bare = [] { return Sim::phy(kTone) & 1u << 30 && g_chip->cmd != SDR_CMD_DPLAY; };
+    while (!(g_chip->plays && is_bare())) {
+    }
+    kill(pid, SIGSTOP);
+    waitpid(pid, nullptr, WUNTRACED);
+    const bool bare = is_bare();
+    if (!bare) {
+      std::puts("        (missed the moment: not tested)"), g_wrong++;
+    } else {
+      check("the carrier goes within 5 s", gone_in([] { return !g_chip->carrier; }, 5000));
+      int st = 0;
+      waitpid(pid, &st, 0);
+      check("the program was ended", WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL);
+    }
+    kill(pid, bare ? 0 : SIGKILL);
+    while (waitpid(-1, nullptr, 0) > 0) {
+    }
+    check("the chip was reset, nothing left", Sim::at(kReset) == 0x11 && !g_chip->carrier && !(g_chip->loader >> 32) && !g_chip->bad);
+  }
+  {
+    std::puts("stopped while it plays, and on again");
+    const pid_t pid = child(false);
+    while (g_chip->plays < 3 || g_chip->cmd != SDR_CMD_DPLAY) {
+    }
+    kill(pid, SIGSTOP);
+    std::this_thread::sleep_for(std::chrono::milliseconds(4500));
+    check("it is not ended", waitpid(pid, nullptr, WNOHANG) == 0);
+    kill(pid, SIGKILL);
+    while (waitpid(-1, nullptr, 0) > 0) {
+    }
+    check("no carrier", !g_chip->carrier && !(g_chip->loader >> 32));
+  }
+  {
+    std::puts("the guard is gone");
+    auto c = make();
+    kill(c->u->guard.pid(), SIGKILL);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    check("nothing is sent", c->ctl(MT7921_SDR_TX_START, &g_rate) != 0 && !g_chip->carriers);
+    close(c); // (and this program goes on: no SIGPIPE)
+  }
+  {
+    std::puts("killed, and the chip's program doesn't answer, with a transfer half sent");
+    const pid_t pid = child(true);
+    while (g_chip->plays < 3 || g_chip->cmd != SDR_CMD_DPLAY) {
+    }
+    kill(static_cast<pid_t>(g_chip->guard), SIGSTOP);
+    kill(pid, SIGKILL);
+    waitpid(pid, nullptr, 0);
+    g_chip->deaf = 1;
+    Sim::at(kLoader) = SDR_DPLAY_RING, Sim::at(kLoader + 4) = 8192;
+    g_chip->loader = 6144ull << 32 | Sim::at(0x7c024408);
+    kill(static_cast<pid_t>(g_chip->guard), SIGCONT);
+    while (waitpid(-1, nullptr, 0) > 0) {
+    }
+    int left = 0;
+    for (int k = 0; k < 20; k++)
+      left += g_chip->adie[k & 1][0x100 + 4 * k] == 0x1234;
+    check("the transfer was ended", !(g_chip->loader >> 32));
+    check("the A-die is as it was", left == 0);
+    check("the chip was reset", Sim::at(kReset) == 0x11);
+  }
+  std::printf("%d wrong\n", g_wrong);
+  return g_wrong != 0;
+}

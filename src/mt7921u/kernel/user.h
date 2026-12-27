@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <linux/types.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -16,6 +17,7 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
+typedef int16_t s16;
 typedef int32_t s32;
 typedef int64_t s64;
 typedef s64 ktime_t;
@@ -40,17 +42,33 @@ typedef s64 ktime_t;
 #define clamp_t(t, v, lo, hi) ({ t v_ = (v), lo_ = (lo), hi_ = (hi); v_ < lo_ ? lo_ : v_ > hi_ ? hi_ : v_; })
 #endif
 
-struct mutex { int unused; };
+struct mutex { pthread_mutex_t m; };
 #ifdef __cplusplus
 extern "C"
 #endif
 void user_lock(struct mutex *m); /* sdr_mcu.c's one, as mt7921e_sdr_boot() starts */
-#define mutex_init(m) user_lock(m)
+#define mutex_init(l) (pthread_mutex_init(&(l)->m, NULL), user_lock(l))
+#define mutex_lock(l) pthread_mutex_lock(&(l)->m)
+#define mutex_unlock(l) pthread_mutex_unlock(&(l)->m)
 struct miscdevice { int unused; };
 struct sk_buff;
-typedef struct { int unused; } wait_queue_head_t;
+typedef struct { u32 seq; } wait_queue_head_t; /* a futex: counted up by every wake_up() (tx.c) */
 
-struct mt76_dev { void *dev; };
+/* The queue to the chip's loader, for sdr_tx.c: entries in memory the chip reads. REGS are addresses on the chip's bus, for readl() and writel() only */
+struct mt76_queue_regs { u32 desc_base, ring_size, cpu_idx, dma_idx; };
+struct mt76_desc { u32 buf0, ctrl, buf1, info; };
+struct mt76_queue_entry { bool skip_buf0, skip_buf1; u16 wcid; };
+struct mt76_queue {
+	struct mt76_queue_regs *regs;
+	struct mt76_queue_entry *entry;
+	struct mt76_desc *desc;
+	int ndesc, queued;
+	u16 head, tail;
+};
+struct mt76_dev;
+struct mt76_queue_ops { void (*tx_cleanup)(struct mt76_dev *d, struct mt76_queue *q, bool flush); };
+enum { MT_MCUQ_FWDL };
+struct mt76_dev { void *dev, *dma_dev; struct mt76_queue *q_mcu[1]; const struct mt76_queue_ops *queue_ops; };
 struct mt792x_dev { struct mt76_dev mt76; };
 
 #ifdef __cplusplus
