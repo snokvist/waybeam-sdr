@@ -147,6 +147,31 @@ void Receiver::mt_opened() {
 }
 
 void Receiver::mt_open(uint16_t pid, int bus, const std::string &port, int sys_fd) {
+#ifdef WSDR_HAVE_MT_VFIO
+  if (const std::string bdf = bus < 0 && port.empty() && sys_fd < 0 && !mt_card_pid() ? mt_vfio_card(pid) : std::string(); !bdf.empty()) {
+    const MtChip &chip = mt_chip(pid);
+    try {
+      _mt = mt_vfio_open(_log, bdf);
+    } catch (...) {
+      set_state(RxState::Closed);
+      throw;
+    }
+    _mt_usb = false;
+    _caps = {};
+    _caps.pid = pid;
+    _caps.superspeed = true;
+    _caps.chip = chip.name;
+    _caps.min_rate_sel = 0;
+    _caps.max_rate_sel = 5;
+    _caps.gapped_min_rate_sel = pid == kPidMt7922 ? -1 : 6;
+    _caps.paths = 2;
+    _caps.gain_step = chip.lpf_step;
+    _caps.gain_max = chip.gain_max();
+    _mt_live = true;
+    mt_opened();
+    return;
+  }
+#endif
 #ifdef WSDR_HAVE_MT7921U
   if (pid == kPidMt7921 && (sys_fd >= 0 || bus >= 0 || !port.empty() || (!mt_card_pid() && mt_usb_present()))) {
     mt_open_usb(bus, port, sys_fd);

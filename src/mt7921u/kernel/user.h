@@ -41,7 +41,11 @@ typedef s64 ktime_t;
 #endif
 
 struct mutex { int unused; };
-#define mutex_init(m) ((void)(m))
+#ifdef __cplusplus
+extern "C"
+#endif
+void user_lock(struct mutex *m); /* sdr_mcu.c's one, as mt7921e_sdr_boot() starts */
+#define mutex_init(m) user_lock(m)
 struct miscdevice { int unused; };
 struct sk_buff;
 typedef struct { int unused; } wait_queue_head_t;
@@ -73,7 +77,8 @@ bool mt76_poll(struct mt792x_dev *dev, u32 addr, u32 mask, u32 val, int us);
 #define mt76_poll_msec(dev, addr, mask, val, ms) mt76_poll(dev, addr, mask, val, (ms) * 1000)
 
 /* mt7921e_sdr_boot()'s steps, by devourer's mt7921u */
-#define mt76_chip(d) ((void)(d), 0x7961)
+unsigned int user_chip(void);
+#define mt76_chip(d) ((void)(d), user_chip())
 #define MT_CONN_ON_MISC 0x7c0600f0
 #define MT_TOP_MISC_FW_STATE 7
 #define MT_TOP_MISC2_FW_PWR_ON 1
@@ -92,9 +97,5 @@ int mt76_mcu_send_msg(struct mt76_dev *d, int cmd, const void *data, int len, bo
 #ifdef __cplusplus
 }
 #endif
-
-/* sdr_mcu.c lists both chips; the MT7922 is never this one */
-#define SDR_ENTRY_MT7922 0
-static const u8 sdr_fw_mt7922[1] __attribute__((unused)) = {0};
 
 #endif
