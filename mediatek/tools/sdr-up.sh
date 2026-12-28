@@ -20,10 +20,10 @@ for ko in mt7921-common.ko mt7921e.ko; do
 done
 
 # Bluetooth shares the connectivity subsystem (TOP, CONN_INFRA) with WiFi: keep it out of the way.
-bluetoothctl show 2>/dev/null | grep -q 'Powered: yes' && touch /run/mt7922-bt-on	# for sdr-down.sh
+[[ $(timeout 5 bluetoothctl show 2>/dev/null) == *'Powered: yes'* ]] && touch /run/mt7922-bt-on	# for sdr-down.sh (without bluetoothd it would wait for ever)
 rfkill block bluetooth; sleep 1
 rmmod btusb btmtk 2>/dev/null; sleep 1
-if lsmod | grep -q '^btusb '; then echo "btusb still loaded"; exit 1; fi
+if [ -e /sys/module/btusb/initstate ]; then echo "btusb still loaded"; exit 1; fi	# (not there where it is built in)
 
 mac=	# the card's permanent address, so programs can tell cards apart in SDR mode
 for n in /sys/bus/pci/drivers/mt7921e/*/net/*; do
