@@ -1,0 +1,186 @@
+; One LoRa packet out of a library of tones in the sample memory: a piece of 1 us (40 samples) after another.
+; Paced by the MAC's microsecond clock. shared memory: [1] symbols, [2] go: 1 + delay from a tick to the start,
+; from 0x10 on two words a symbol: value << (16 - SF); the frequency's jump before it << 2 | flags: 1 = down, 2 = the quarter.
+; 0x400 on: 32 x 128 starts, two a word. A piece in which the frequency jumps gets that microsecond's mean: the phase has no step.
+COUNT = [1]
+GO    = [2]
+TICKS = [3]
+SPF   = [4]
+TSF = spr119
+CAPTURE = spr049
+tc = r1
+V = r2
+F = r3
+U = r4
+ph = r5
+row = r6
+a = r7
+b = r8
+s = r9
+w = r10
+next = r11
+cur = r12
+left = r13
+stage = r14
+last = r15
+K = r16
+TAB = r17
+QUART = r18
+ON = r19
+step = r20
+n = r21
+OFF = r22
+d = r23
+bank = r24
+MID = r25
+h = r26
+HALF = r27
+M = r28
+cb = r29
+    mov -410, K                 ; 0.4 turn (2.4 MHz) less half the band
+    mov 0x400, TAB
+    mov 0xC000, QUART
+    mov [5], ON                 ; 0x4547, or 0 for a dry run
+    mov SPF, step
+    mov COUNT, left
+    add left, 1, left
+    mov 0x0E, spr060
+    mov 0, stage
+    mov 0, bank
+    mov 0x8000, MID
+    mov [9], M                  ; 65536 / step - 1
+    sr step, 1, HALF
+    mov 0, ph
+    mov 0, n
+    srx 15, 1, step, 0, tc      ; half a step, less one: the middle of the first microsecond
+    sub tc, step, tc
+    mov 0, F
+    jmp advance
+tick:
+    je TSF, last, tick
+    mov TSF, last
+    add cur, 39, PLAY_END
+    mov next, PLAY_START
+    mov next, cur
+    add n, 1, n
+advance:
+    add tc, step, tc
+    mov 0, cb
+    jge tc, step, old
+    sub left, 1, left           ; a new symbol
+    je left, 0, end
+    add spr060, 2, spr060
+    or r0, 0, r0
+    or r0, 0, r0
+    or r0, 0, r0
+    mov [0,off0], V
+    mov [1,off0], F
+    jge tc, HALF, quart         ; the border was in the piece before, and seen to there
+    sra F, 2, b                 ; the frequency's jump at the border, in chips
+    sub tc, HALF, a
+    mul a, b, d
+    mov spr06D, cb
+quart:
+    jnand F, 2, same
+    add tc, QUART, tc
+    jmp same
+old:
+    add tc, HALF, a             ; does the next symbol begin in this piece's second half?
+    jge a, HALF, same
+    je left, 1, same
+    mov [3,off0], b
+    sra b, 2, b
+    mul a, b, d
+    mov spr06D, cb
+same:
+    add V, tc, U
+    add U, HALF, a
+    jge a, step, whole          ; the chirp folds in this piece: half way, by where in it
+    je V, 0, whole
+    jand F, 2, whole
+    mul U, M, a
+    mov spr06D, a
+    sub MID, a, U
+whole:
+    jnand F, 1, up
+    xor U, -1, U
+up:
+    je cb, 0, plain             ; cb: the phase that the border costs; / 0.8125: as a place in the band
+    sra cb, 2, a
+    add U, cb, U
+    add U, a, U
+    sra cb, 6, a
+    sub U, a, U
+    sra cb, 8, a
+    sub U, a, U
+plain:
+    sr U, 11, row               ; 32 tones
+    sl U, 5, h                  ; how far beside the tone: its phase is right in the piece's middle
+    sr U, 3, a
+    sr U, 4, b
+    sub U, a, s
+    sub s, b, s
+    add s, K, s
+    mul h, 832, h
+    sub h, 416, h
+    add ph, h, a
+    sr a, 9, a                  ; 128 phases
+    sl row, 7, b
+    or a, b, a
+    srx 14, 1, a, 0, b
+    add b, TAB, spr061
+    or r0, 0, r0
+    or r0, 0, r0
+    or r0, 0, r0
+    mov [0,off1], w
+    jnand a, 1, even
+    sr w, 8, w
+even:
+    and w, 0xFF, w
+    add w, bank, w
+    xor bank, 128, bank         ; pieces from a tone's two copies in turn: none holds the last word of the one before
+    sl row, 8, d
+    add d, w, next
+    add ph, s, ph
+    je stage, 2, tick
+    add stage, 1, stage
+    je stage, 2, ready
+    mov next, cur
+    add cur, 39, PLAY_END
+    mov cur, PLAY_START
+    jmp advance
+ready:
+    mov 1, REPORT
+wait:
+    jne ASK, 0, rest
+    je GO, 0, wait
+    mov GO, a
+    mov 3, PHY_DATA
+    mov TSF, last
+sync:
+    je TSF, last, sync
+    mov TSF, last
+delay:
+    sub a, 1, a
+    jne a, 0, delay
+    mov [6], CAPTURE            ; the player starts
+    mov ON, PHY                 ; and goes out
+    jmp tick
+end:
+    je TSF, last, end
+    mov TSF, last
+    add cur, 39, PLAY_END
+    mov next, PLAY_START
+end2:
+    je TSF, last, end2
+    mov TSF, last
+end3:
+    je TSF, last, end3
+    mov 2, PHY_DATA
+    mov ON, PHY
+    mov n, TICKS
+busy:
+    jnzx 0, 14, PHY, 0, busy    ; that write has ended: the CPU uses the PHY next
+    mov 2, REPORT
+rest:
+    .rest rest

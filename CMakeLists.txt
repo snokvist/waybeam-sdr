@@ -85,6 +85,9 @@ endif()
 add_library(wsdrcore STATIC src/rtlreg.cpp src/session.cpp src/la88xx.cpp src/cpu88xx.cpp src/c2h88xx.cpp
             src/stream88xx.cpp src/cpu8822c.cpp src/stream_cu.cpp src/receiver.cpp src/receiver_mt7922.cpp src/usbmode.cpp src/recording.cpp
             src/vtx.cpp src/ntsc_compose.cpp)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(wsdrcore PRIVATE src/cyw43.cpp) # the CYW43439 on SDIO (cypress/)
+endif()
 target_include_directories(wsdrcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src ${DEVOURER_DIR}/examples/common
                            ${WSDR_FW_OUT})
 target_link_libraries(wsdrcore PUBLIC devourer)
@@ -158,6 +161,9 @@ add_executable(mt_words_test src/mt_words_test.cpp) # offline: the MediaTek card
 target_include_directories(mt_words_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_executable(iqdsp_test src/iqdsp_test.cpp)
 target_link_libraries(iqdsp_test iqdsp)
+
+add_executable(wsdr_cyw43 src/wsdr_cyw43.cpp) # the CYW43439: record, test the stream (cypress/)
+target_link_libraries(wsdr_cyw43 wsdrcore Threads::Threads)
 
 add_executable(wsdr_tcp src/wsdr_tcp.cpp)
 target_link_libraries(wsdr_tcp wsdrcore iqdsp Threads::Threads)
