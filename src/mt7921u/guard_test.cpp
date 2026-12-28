@@ -35,6 +35,9 @@ struct Chip { // all of it in memory that outlives the program
   std::atomic<uint32_t> rom, unused;   // the boot ROM has the chip; the loader wasn't told of anything since the reset, and must not be by the host
   std::atomic<int64_t> told;           // when the ROM saw the command it is at, us
   std::atomic<uint32_t> blind;         // reads and writes while it was held in reset: they can hang the PC
+  std::atomic<uint32_t> peeked;        // the mailbox read while a stream had events in the ring or under way
+  std::atomic<int64_t> emptied;        // when the host gave an entry back last, us: a stream isn't over before 0.7 ms after that
+  std::atomic<uint32_t> linger;        // the program stays in its streams for a while, so that the kill falls there
   std::atomic<uint32_t> cmd, step, done; // the command the chip is at, how far, and MB_DONE after it: it goes on when the program is dead
 };
 Chip *g_chip;
@@ -52,7 +55,11 @@ const uint32_t kIdle[][2] = {{0x820e3000, 0xf0007100}, {0x8300c000, 0xc0c80806},
 struct Sim : mt7921::PcieBus {
   int cfg;
   bool stuck_ring = false;
-  Sim() : PcieBus("0000:00:00.0", 64) {
+  bool flow = false;                           // fault_test.cpp's streams send real events, and end by themselves:
+  std::atomic<bool> stubborn{false};           // or don't: they don't look at STOP
+  virtual bool own_stream() { return false; }
+  virtual bool under_way() { return true; }   // while one runs: is it wrong to read the mailbox now?
+  explicit Sim(uint32_t events = 64) : PcieBus("0000:00:00.0", events) {
     cfg = memfd_create("cfg", 0);
     const uint8_t zero[256] = {};
     if (write(cfg, zero, 256) != 256 || !rings(cfg, 0))
@@ -85,12 +92,25 @@ struct Sim : mt7921::PcieBus {
     }
   }
   static void in_reset(uint32_t a) { g_chip->blind += !(at(kReset) & 1) && a != kReset && a != 0x7c060010; }
+  // The chip goes on while the program looks only at its own memory, as it does when it waits for the boot ROM's answer
+  std::recursive_mutex mx;
+  void ticks() {
+    std::thread([this] {
+      for (;; std::this_thread::sleep_for(std::chrono::microseconds(100))) {
+        std::lock_guard<std::recursive_mutex> l(mx);
+        work();
+      }
+    }).detach();
+  }
   uint32_t rr(uint32_t a) override {
+    std::lock_guard<std::recursive_mutex> l(mx);
     in_reset(a);
     work();
     if (a >= kMb && a < kMb + 0x400) {
-      if (g_chip->streaming)
+      if (g_chip->streaming) {
+        g_chip->peeked += under_way();
         return 0x5555aaaa; // stale: the grant is held
+      }
       if (a == kMb + SDR_MB_LOOPS)
         return g_chip->loops += !g_chip->cmd && !g_chip->deaf; // only while it waits for a command
     }
@@ -108,13 +128,15 @@ struct Sim : mt7921::PcieBus {
   }
   // every entry of the event ring holds a part of a packet that nobody has read
   void fill_ring() {
-    for (uint32_t i = 0; i < _rx_event.n; i++)
-      _rx_event.desc[i].ctrl = 1u << 31 | 2048u << 16;
+    // As many as fit, one less than there are: after a whole lap the index would be where it was
+    const uint32_t first = (at(kEventRing + 8) + 1) % _rx_event.n;
+    for (uint32_t i = 0; i < _rx_event.n - 1; i++)
+      _rx_event.desc[(first + i) % _rx_event.n].ctrl = 1u << 31 | 2048u << 16;
     at(kEventRing + 12) = at(kEventRing + 8).load();
     g_chip->drained = 0;
   }
   void try_stop() { // between two packets, once the ring has room again
-    if (g_chip->streaming && at(SDR_STOPREG) == SDR_STOPMAGIC && g_chip->drained > _rx_event.n / 2) {
+    if (!flow && g_chip->streaming && at(SDR_STOPREG) == SDR_STOPMAGIC && g_chip->drained > _rx_event.n / 2 && now_us() - g_chip->emptied > 700) {
       at(kMb + SDR_MB_DONE) = g_chip->done.load();
       g_chip->streaming = 0;
     }
@@ -159,7 +181,7 @@ struct Sim : mt7921::PcieBus {
   }
   bool send_firmware(const uint8_t *buf, size_t n) override {
     if (!in_guard) // more kills fall here
-      std::this_thread::sleep_for(std::chrono::microseconds(500));
+      std::this_thread::sleep_for(std::chrono::microseconds(1300));
     return PcieBus::send_firmware(buf, n);
   }
   void load() { // the loader takes the queue's entries
@@ -176,9 +198,13 @@ struct Sim : mt7921::PcieBus {
       }
       uint32_t to = (at(kLoader) - SDR_DPLAY_RING + at(kLoader + 4) - left) / 4;
       const bool rom = at(kLoader) == kEntry; // the program itself, not the ring
+      uint32_t at_byte = at(kLoader + 4) - left;
       const auto part = [&](uint32_t iova, uint32_t n) {
-        if (rom)
+        if (rom) { // it has to be the image that asks for room (SDR_ROOM); the guard only fills up what is missing
+          for (uint32_t k = 0; k < n; k++, at_byte++)
+            g_chip->bad += !in_guard && at_byte < sizeof sdr_fw_mt7961_vfio && _fwdl.buf[iova - _fwdl.buf_iova + k] != sdr_fw_mt7961_vfio[at_byte];
           return;
+        }
         for (uint32_t k = 0; k < n; k += 4, to++)
           to < kRing ? void(g_chip->ram[to] = le32(_fwdl.buf + (iova - _fwdl.buf_iova) + k)) : void(g_chip->bad++);
       };
@@ -231,7 +257,9 @@ struct Sim : mt7921::PcieBus {
       at(kMb + SDR_MB_DONE) = g_chip->done.load();
       g_chip->cmd = 0;
     }
-    if (g_chip->cmd == SDR_CMD_STREAM) {
+    if (g_chip->cmd == SDR_CMD_STREAM && own_stream()) {
+      g_chip->cmd = 0;
+    } else if (g_chip->cmd == SDR_CMD_STREAM) {
       fill_ring();
       at(0x54000208) = 0; // it takes this direction for itself
       g_chip->streaming = 1;
@@ -240,6 +268,7 @@ struct Sim : mt7921::PcieBus {
     try_stop();
   }
   void wr(uint32_t a, uint32_t v) override {
+    std::lock_guard<std::recursive_mutex> l(mx);
     in_reset(a);
     work();
     write_reg(a, v);
@@ -262,7 +291,7 @@ struct Sim : mt7921::PcieBus {
       if (was && !(v & 1)) {
         g_chip->rushed += now_us() - g_chip->released < kRomStarts;
         g_chip->bad += g_chip->cmd == SDR_CMD_DPLAY || g_chip->carrier || g_chip->loader >> 32 || static_cast<uint32_t>(g_chip->loader) != at(_fwdl.regs + 8);
-        g_chip->resets += in_guard && !g_chip->streaming, g_chip->bad += g_chip->streaming;
+        g_chip->resets += in_guard && !g_chip->streaming, g_chip->bad += g_chip->streaming && !stubborn;
         g_chip->dirty = 0;
         g_chip->held_since = now_us();
       } else if (!was && (v & 1)) {
@@ -303,7 +332,7 @@ struct Sim : mt7921::PcieBus {
       g_chip->loader = v;
     at(a) = v;
     if (a == kEventRing + 8)
-      g_chip->drained++;
+      g_chip->drained++, g_chip->emptied = now_us();
     for (const uint32_t c : {0x7c004010u, 0x7c004050u})
       if (a == c + 4) { // the A-die bridge
         const uint32_t cmd = at(c), port = cmd >> 13 & 7, reg = cmd & 0xfff;
@@ -413,7 +442,8 @@ struct Sim : mt7921::PcieBus {
   if ((boot || load || closing) && !sim->start()) // as it is: 50 ms in reset
     _exit(7);
   if (load) { // as mt7921e_sdr_boot() does it
-    static const uint8_t image[12288] = {};
+    sim->ticks();
+    static const uint8_t image[4] = {}; // (not used: the card gets its own)
     mt76_connac_mcu_init_download(nullptr, kEntry, 0, 0);
     if (mt76_mcu_send_firmware(nullptr, 0, image, sizeof image) || mt76_mcu_send_msg(nullptr, 0, nullptr, 0, false))
       _exit(13);
@@ -445,6 +475,8 @@ struct Sim : mt7921::PcieBus {
       mt76_wr(sdr.dev, SDR_STOPREG, 0);
       sdr.done0 = mt76_rr(sdr.dev, kMb + SDR_MB_DONE);
       mt76_wr(sdr.dev, kMb + SDR_MB_CMD, SDR_CMD_STREAM);
+      if (g_chip->linger)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
       for (int i = 0; i < 50; i++) // it reads: one entry given back at a time
         sim->poll_events([](const uint8_t *, size_t) {});
       sdr.streaming = true;
@@ -473,9 +505,10 @@ int main(int argc, char **argv) {
     int say[2];
     if (pipe(say) != 0)
       return 2;
-    const bool send = r % 2, boot = !send && r % 3 == 0, load = !send && r % 3 == 1, closing = r % 12 == 2; // killed during the chip's start, while it is loaded (every sixth each), while it is closed
+    const bool send = r % 2, boot = !send && r % 3 == 0, load = !send && r % 3 == 1, closing = r % 12 == 2, stream = r % 12 == 8; // killed during the chip's start, while it is loaded (every sixth each), while it is closed, while it receives
     const unsigned seed = send ? rnd() | 1u << 31 : 0;
     Sim::at(kReset) = 0x11;
+    g_chip->linger = stream;
     const pid_t pid = fork();
     if (pid == 0) {
       close(say[0]);
@@ -486,7 +519,14 @@ int main(int argc, char **argv) {
     if (read(say[0], &c, 1) != 1)
       return printf("no guard\n"), 1;
     close(say[0]);
-    std::this_thread::sleep_for(std::chrono::microseconds(send ? rnd() % (r % 4 == 1 ? 9000 : 60000) : boot ? rnd() % 64000 : load ? 53500 + rnd() % 6000 : closing ? 50000 + rnd() % 70000 : r % 5 ? rnd() % 3000 : rnd() % 60));
+    std::this_thread::sleep_for(std::chrono::microseconds(send ? rnd() % (r % 4 == 1 ? 9000 : 60000) : boot ? rnd() % 64000 : load ? (r % 12 == 4 ? 0 : 51000 + rnd() % 9000) : closing ? 50000 + rnd() % 70000 : r % 5 ? rnd() % 3000 : rnd() % 60));
+    if (r % 12 == 4) { // while the loader waits for the rest
+      for (int i = 0; !(g_chip->loader >> 32) && i < 20000; i++)
+        std::this_thread::sleep_for(std::chrono::microseconds(20));
+      std::this_thread::sleep_for(std::chrono::microseconds(rnd() % 1500));
+    }
+    for (int i = 0; stream && !g_chip->streaming && i < 20000; i++)
+      std::this_thread::sleep_for(std::chrono::microseconds(20));
     kill(pid, SIGKILL);
     waitpid(pid, nullptr, 0);
     const uint32_t s = g_chip->streaming, b = g_chip->booted, held = !(Sim::at(kReset) & 1);
@@ -509,12 +549,12 @@ int main(int argc, char **argv) {
     const bool cut_off = g_chip->cut_off || g_chip->stage == wsdr::PcieGuard::kResetting || g_chip->stage == wsdr::PcieGuard::kLoading;
     if (cut_off != g_chip->again)
       printf("round %d: killed at stage %u, started once more: %u\n", r, g_chip->stage.load(), g_chip->again.load());
-    if (cut_off != g_chip->again || st || wrong || loader || g_chip->rearmed || g_chip->carrier || g_chip->streaming || g_chip->bad || g_chip->blind || g_chip->late || g_chip->dirty || g_chip->rushed || g_chip->cut || g_chip->asked || Sim::at(kReset) != 0x11 ||
+    if (cut_off != g_chip->again || st || wrong || loader || g_chip->rearmed || g_chip->carrier || g_chip->streaming || g_chip->bad || g_chip->peeked || g_chip->blind || g_chip->late || g_chip->dirty || g_chip->rushed || g_chip->cut || g_chip->asked || Sim::at(kReset) != 0x11 ||
         (held && g_chip->idle < kRomStarts) || sim->master()) {
       failed++;
-      printf("round %d: guard %#x, %d registers wrong, streaming %u (at the kill %u), bad %u, late %u, resets %u, bus master %d, touched in reset %u, booted %u, in reset %u, used since %u, rushed %u, cut short %u, asked in reset %u, idle %lld us\n", r, st, wrong,
+      printf("round %d: guard %#x, %d registers wrong, streaming %u (at the kill %u), bad %u, late %u, resets %u, bus master %d, touched in reset %u, booted %u, in reset %u, used since %u, rushed %u, cut short %u, asked in reset %u, idle %lld us, read while streaming %u\n", r, st, wrong,
              g_chip->streaming.load(), s, g_chip->bad.load(), g_chip->late.load(), g_chip->resets.load(), sim->master(), g_chip->blind.load(), b, held, g_chip->dirty.load(),
-             g_chip->rushed.load(), g_chip->cut.load(), g_chip->asked.load(), static_cast<long long>(g_chip->idle));
+             g_chip->rushed.load(), g_chip->cut.load(), g_chip->asked.load(), static_cast<long long>(g_chip->idle), g_chip->peeked.load());
     }
     delete sim; // 16 MB of rings with it
   }

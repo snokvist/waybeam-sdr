@@ -3,6 +3,7 @@
 /* Portions Copyright (c) 2026 Luigi C. (BirriaSDR) */
 /* MT7922 SDR program: runs on the WF MCU (NDS32) in place of the vendor firmware.
  * (Or on the MT7921's MT7961, with MT7961 defined: other ROM addresses, the same registers.)
+ * With VFIO defined, for a card without the kernel module: a stream sends only what the host's event ring has room for (ROOM).
  * Downloaded to ILM (build_fw.py CHIPS) by the unpatched ROM; talks to the host through a SYSRAM mailbox.
  *
  * Commands (host writes MB_CMD, waits for MB_DONE to increment):
@@ -41,6 +42,8 @@
 .equ DMA_RST_IDX, 0x5400020c
 .equ DMA_TX0, 0x54000300      /* +0 base, +4 count, +8 CPU index, +12 DMA index */
 .equ STOPREG, 0x54000120      /* MT_WFDMA_DUMMY_CR: host-writable, readable under the grant */
+.equ ROOM, 0x54000310         /* VFIO: how far the host's event ring has room, sequence * 16. The base of TX1, a ring nobody uses: host-writable,
+                               * and readable under the grant, which the mailbox isn't */
 .equ STOPMAGIC, 0x53544f50    /* 'STOP' */
 .equ GAINMAGIC, 0x47          /* STREAM: a word there with this in [31:24] sets a gain between two packets: [23:20] any other value than in the
                                * word before, [13:8] digital, [7:4] LPF, [2:0] LNA (sdr_rf_gain_live()) */
@@ -225,6 +228,14 @@ dp_store\far:
     movi $r3, 61440           /* 60 Ki units: 4 Ki short of the 64 Ki-unit ring */
     slt $r3, $r0, $r3
     beqz $r3, stream_gap
+    .endm
+
+    /* VFIO: r1 > 0 if the host has room for packet r4. Without that the DMA would stand before a full ring; an MT7922 whose DMA may have
+     * stood there died twice until it was unplugged (devourer's docs/mt7921.md, "Open": whether that was why isn't known). r1, r3. */
+    .macro host_room
+    lwi $r1, [$r6 + (ROOM - DMA_TX0)]
+    slli $r3, $r4, 4
+    sub $r1, $r1, $r3
     .endm
 
 _start:
@@ -501,7 +512,14 @@ stream_limit:
     observe_source            /* leaves the backlog in r0 */
     movi $r3, 2048
     slt $r3, $r0, $r3
+.ifdef VFIO
+    bnez $r3, 60f
+    host_room
+    bgtz $r1, 51f             /* a full packet is ready, and there is room for it */
+60:
+.else
     beqz $r3, 51f             /* a full packet is ready */
+.endif
     addi $r2, $r2, -1
     bnez $r2, 50b
     movi $r0, 10
@@ -615,7 +633,21 @@ stream_gap:
     lwi $r0, [$r8 + 24]
     addi $r0, $r0, 1
     swi $r0, [$r8 + 24]
+.ifdef VFIO
+    /* No room: not one epoch after the other, but one gap, however long the host is held up. Nothing is under way meanwhile. */
+61:
+    host_room
+    bgtz $r1, stream_epoch
+    load32 $r1, STOPREG
+    lwi $r0, [$r1]
+    load32 $r1, STOPMAGIC
+    bne $r0, $r1, 61b
+    movi $r0, 1
+    swi $r0, [$r8 + 40]
+    j stream_release
+.else
     j stream_epoch
+.endif
 stream_drain:
     load32 $r2, 100000000
 54:

@@ -126,4 +126,5 @@ them gives an 8-bit or otherwise denser sample format.
 | `0x54000800`, `804`, `808` | PDA: address, length, status ([7:0] `0x25` done, [31:8] bytes left; `0x04` with an address but no data yet, whatever the length: MT7921, 2026-12-27) |
 | `0x5400020c` | Reset DMA index (bit 0 = TX0) |
 | `0x54000300..0c` | TX0: base, count, CPU index, DMA index |
+| `0x54000310` | Base of TX1, a ring nobody uses. Without the module: how far the host has room, sequence * 16 (`ROOM` in `sdr_fw.S`; keeps bits 31:4 on both chips, 2026-12-28) |
 | `0x54000808` | PDA download status: `0x25` after a complete image |

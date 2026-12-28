@@ -1,6 +1,6 @@
 # STATUS
 
-_Last updated: 2026-12-26. What works, with rates and limits: the table in [README.md](README.md). Why: [FINDINGS.md](FINDINGS.md).
+_Last updated: 2026-12-28. What works, with rates and limits: the table in [README.md](README.md). Why: [FINDINGS.md](FINDINGS.md).
 What happened when: [LOG.md](LOG.md). The first two days' phase-by-phase record with its evidence: [REPORT.md](REPORT.md)._
 
 ## Where things stand

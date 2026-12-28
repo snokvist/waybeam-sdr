@@ -51,7 +51,8 @@ above loaded without `sdr=1`; Wi-Fi goes to monitor mode while it runs), then `t
 ## Tools
 
 - `tools/fw_emu.py`: runs the assembled DPLAY on the PC and stops on any access outside its memory. Run it after every
-  change to `firmware/sdr_fw.S`, before `sdr-up.sh`: a stray load hangs the card until a cold boot.
+  change to `firmware/sdr_fw.S`, before `sdr-up.sh`: a stray load hangs the card until a cold boot. For both chips (`--chip mt7961`),
+  and with `--vfio` for the image that runs without the module.
 
 - `SDR_TX_FAST=1 tools/sdr-up.sh`: the chip's bus overclocked to 320 MHz (MT7921: 160) while transmitting (off by default; ask the owner like for any TX). Before any TX check that the channel is empty: an analog video transmitter was on 5805 MHz once.
 - `tools/band_check.py MHZ...`: floor, frames, OFDM preambles and the beacon grid per centre frequency.
