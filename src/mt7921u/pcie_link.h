@@ -78,22 +78,32 @@ struct PcieLink {
   bool rom_up() { return bus.start() && chip.identify() && chip.chip_id() == id && chip.rom_ready(); }
 
   // After a stop: until the ring is empty and nothing has come for `quiet` us. Only then is the chip's memory read: that with events under way, or before a
-  // full ring, is what two dead MT7922 had in common (devourer's docs/mt7921.md, "Open"). Without the thread (the guard) it empties the ring itself.
+  // full ring, may be what an MT7922 had in common both times it died (devourer's docs/mt7921.md, "Open"). Without the thread (the guard) it empties the ring itself.
+  // By the entries, not only by whole events: of one that takes 5 the first may be there and the rest still under way.
   bool settle(int64_t until, int64_t quiet = 1000) {
-    const int64_t from = now_us();
-    for (int64_t last = from;;) {
-      const int64_t look = now_us(); // before the look: this may be held up after it
+    const uint32_t taken = 0x7c024508; // the event ring's CPU index
+    uint32_t entry = bus.rr(taken);
+    int64_t end = until;
+    for (int64_t last = now_us();;) { // when something was last taken
+      const int64_t look = now_us();  // before the look: this may be held up after it
+      const auto moved = [&] {
+        const uint32_t e = bus.rr(taken);
+        return e != entry ? entry = e, true : false;
+      };
       if (thread.joinable()) {
         const int64_t none = empty; // first: what comes after it doesn't count as quiet
-        if (none - std::max(came.load(), from) >= quiet)
+        if (moved())
+          last = now_us();
+        else if (none - std::max(came.load(), last) >= quiet)
           return true;
-      } else if (bus.poll_events([](const uint8_t *, size_t) {})) {
+      } else if (bus.poll_events([](const uint8_t *, size_t) {}) || moved()) {
         last = now_us();
-        continue;
       } else if (look - last >= quiet) {
         return true;
       }
-      if (look > until || closing || lost)
+      if (look > until && end == until)
+        end = look + 20000; // the program may have been suspended meanwhile, and the ring long be quiet: one more try
+      if (look > end || closing || lost)
         return false;
       std::this_thread::sleep_for(std::chrono::microseconds(100));
     }
@@ -122,8 +132,8 @@ struct PcieLink {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
           }
           if (ones == 5) {
+            after(true); // first: who sees `lost` asks why
             lost = true;
-            after(true);
             return;
           }
         }

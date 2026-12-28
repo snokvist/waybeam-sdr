@@ -230,8 +230,8 @@ dp_store\far:
     beqz $r3, stream_gap
     .endm
 
-    /* VFIO: r1 > 0 if the host has room for packet r4. Without that the DMA would stand before a full ring; an MT7922 whose DMA stood there
-     * died twice until it was unplugged (devourer's docs/mt7921.md, "Open": whether that was why isn't known). r1, r3. */
+    /* VFIO: r1 > 0 if the host has room for packet r4. Without that the DMA would stand before a full ring; an MT7922 whose DMA may have
+     * stood there died twice until it was unplugged (devourer's docs/mt7921.md, "Open": whether that was why isn't known). r1, r3. */
     .macro host_room
     lwi $r1, [$r6 + (ROOM - DMA_TX0)]
     slli $r3, $r4, 4

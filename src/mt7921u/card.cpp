@@ -17,6 +17,7 @@
 #include <random>
 #include <sched.h>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include "mt7921u/mt7921u.h" // devourer's
@@ -275,13 +276,19 @@ int stream_stop(Usb *u) {
     return 0;
   mt76_wr(s->dev, SDR_STOPREG, SDR_STOPMAGIC);
   const auto end = clk::now() + std::chrono::seconds(3);
+  const auto quiet = [&] { // before each look at a PCIe card's memory
 #ifdef WSDR_HAVE_MT_VFIO
-  if (u->pci && !u->pci->settle(wsdr::PcieLink::now_us() + 3000000)) { // its memory isn't read then
-    if (!u->gone)
-      user_log('E', "sdr: stream did not stop: events still come\n");
-    return u->gone ? -ENODEV : -EIO;
-  }
+    static_assert(std::is_same_v<clk, std::chrono::steady_clock>); // (now_us() is the same clock)
+    if (u->pci && !u->pci->settle(std::chrono::duration_cast<std::chrono::microseconds>(end.time_since_epoch()).count())) {
+      if (!u->gone)
+        user_log('E', "sdr: stream did not stop: events still come\n");
+      return false;
+    }
 #endif
+    return true;
+  };
+  if (!quiet())
+    return u->gone ? -ENODEV : -EIO;
   for (bool late; late = clk::now() > end, mt76_rr(s->dev, SDR_MAILBOX + SDR_MB_CANARY) != SDR_CANARY || mt76_rr(s->dev, SDR_MAILBOX + SDR_MB_DONE) != s->done0 + 1;) {
     if (u->gone)
       return -ENODEV;
@@ -290,6 +297,8 @@ int stream_stop(Usb *u) {
       return -EIO;
     }
     msleep(2);
+    if (!quiet())
+      return u->gone ? -ENODEV : -EIO;
   }
   mt76_wr(s->dev, SDR_STOPREG, 0);
   uint32_t res[8];
@@ -417,7 +426,8 @@ struct UsbCard : wsdr::MtCard {
     if (u->s) {
       stream_stop(u.get()); // first: the loader's queue may not be touched while it runs (one of the two at most does)
       user_tx_close(u->s, !u->s->streaming && !u->gone);
-      u->s->streaming = u->s->dead = false;
+      u->s->dead = u->s->streaming; // it didn't stop: no commands then, its memory isn't read; only the A-die's registers go back, as in the guard
+      u->s->streaming = false;
       carrier_off();
       if (!u->gone)
         sdr_undo_restore(u->s);
@@ -926,8 +936,8 @@ void clean_up(Usb *u, int (*boot)(struct mt792x_dev *) = mt7921e_sdr_boot) {
     left.dev = &u->dev;
     int off = 0, rest = 0;
     const bool sending = u->guard.s->sending; // (user_tx_off() clears it)
-    bus.wr(SDR_ROOM, 0);
     if (stopped) {
+      bus.wr(SDR_ROOM, 0); // (if it still sent: 0 can mean room)
       bus.wr(SDR_STOPREG, 0);
       left.nundo = u->guard.undo_of(bus, left.undo); // first: it reads the mailbox as the dead program left it
       if (sending) // the chip's program does it by itself once it has played; not if it was still to begin

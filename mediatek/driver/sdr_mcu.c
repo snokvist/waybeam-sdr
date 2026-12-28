@@ -22,12 +22,13 @@ static const struct sdr_chip sdr_chips[] = {
 bool sdr_cmd(struct mt7921_sdr *s, u32 cmd, unsigned int ms)
 {
 	struct mt792x_dev *dev = s->dev;
-	u32 mb = SDR_MAILBOX, done = mt76_rr(dev, mb + SDR_MB_DONE);
+	u32 mb = SDR_MAILBOX, done;
 	unsigned long end = jiffies + msecs_to_jiffies(ms);
 	unsigned int polls = 0;
 
 	if (s->dead)
 		return false;
+	done = mt76_rr(dev, mb + SDR_MB_DONE);
 	mt76_wr(dev, mb + SDR_MB_CMD, cmd);
 	for (;;) {
 		bool late = time_after(jiffies, end);	/* before the look: this thread may be held up between the two */
@@ -62,6 +63,8 @@ u32 sdr_mcu_op(struct mt7921_sdr *s, u32 addr, u32 clear, u32 set)
 {
 	u32 op = SDR_MAILBOX + SDR_MB_OPS;
 
+	if (s->dead)
+		s->err = -EIO;	/* its memory is left alone: a stream may still hold the grant */
 	if (s->err)
 		return 0;
 	mt76_wr(s->dev, op, addr);
@@ -83,6 +86,8 @@ int sdr_mcu_ops(struct mt7921_sdr *s, const u32 (*ops)[3], int n)
 
 	if (WARN_ON(n > SDR_MAX_OPS) || s->err)
 		return -EINVAL;
+	if (s->dead)
+		return s->err = -EIO;
 	for (i = 0; i < n; i++) {
 		mt76_wr(s->dev, op + 20 * i, ops[i][0]);
 		mt76_wr(s->dev, op + 20 * i + 4, ops[i][1]);

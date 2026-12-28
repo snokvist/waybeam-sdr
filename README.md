@@ -143,8 +143,9 @@ It is the module's own code (`mediatek/driver/sdr_tx.c`), so rates, frequencies 
 real-time rights (`rtprio` or CAP_SYS_NICE) a transmission may break off on a busy PC. Transmitting was tried on one MT7921 and one MT7922, at the lowest strength on air (2026-12-27). On the MT7921 use `on,fast`: without it the image of the signal is 8 dB stronger in about two of three start-ups, with the module too.
 
 **Receiving on an MT7922: a PC under heavy load may leave the card dead until the PC is switched off and unplugged,** and it is often the PC's own Wi-Fi and Bluetooth. Seen twice, both times with devourer's test program and a much
-smaller buffer than here (cause unknown: "Open" in devourer's `docs/mt7921.md`), not with this program. Two things those cases had in common no longer happen here: the card sends only what the buffer has room for, and its memory is left alone
-until a stream has ended. Whether that was the reason isn't known. The buffer lasts about 11 ms at the full rate; a program that is held up for longer, or suspended, loses samples (one gap) and goes on. Real-time rights help against that. A card that was on `vfio-pci` from boot, so that `mt7921e` never had it, is untried.
+smaller buffer than here (cause unknown: "Open" in devourer's `docs/mt7921.md`), not with this program. Both times the card's DMA may have stood before a full buffer while the PC read the card's memory. Here
+the card now sends only what the buffer has room for, and after a stop its memory is read only once the buffer is empty and nothing has come for 1 ms. Whether that was the reason isn't known; it has run once on an MT7922, about 3 minutes with stalls, load and kills, without a fault (2026-12-28).
+So still: give the program real-time rights, don't load the PC to the limit meanwhile, and don't suspend the program (Ctrl-Z, a debugger) while it receives. The buffer lasts about 10 ms at the full rate, less on a busy PC; held up for longer, a stream loses samples (one gap) and goes on. A card that was on `vfio-pci` from boot, so that `mt7921e` never had it, is untried.
 
 ## Front ends
 

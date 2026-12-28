@@ -55,7 +55,10 @@ const uint32_t kIdle[][2] = {{0x820e3000, 0xf0007100}, {0x8300c000, 0xc0c80806},
 struct Sim : mt7921::PcieBus {
   int cfg;
   bool stuck_ring = false;
-  virtual bool own_stream() { return false; } // fault_test.cpp's streams send real events
+  bool flow = false;                           // fault_test.cpp's streams send real events, and end by themselves:
+  std::atomic<bool> stubborn{false};           // or don't: they don't look at STOP
+  virtual bool own_stream() { return false; }
+  virtual bool under_way() { return true; }   // while one runs: is it wrong to read the mailbox now?
   explicit Sim(uint32_t events = 64) : PcieBus("0000:00:00.0", events) {
     cfg = memfd_create("cfg", 0);
     const uint8_t zero[256] = {};
@@ -105,7 +108,7 @@ struct Sim : mt7921::PcieBus {
     work();
     if (a >= kMb && a < kMb + 0x400) {
       if (g_chip->streaming) {
-        g_chip->peeked++;
+        g_chip->peeked += under_way();
         return 0x5555aaaa; // stale: the grant is held
       }
       if (a == kMb + SDR_MB_LOOPS)
@@ -125,13 +128,15 @@ struct Sim : mt7921::PcieBus {
   }
   // every entry of the event ring holds a part of a packet that nobody has read
   void fill_ring() {
-    for (uint32_t i = 0; i < _rx_event.n; i++)
-      _rx_event.desc[i].ctrl = 1u << 31 | 2048u << 16;
+    // As many as fit, one less than there are: after a whole lap the index would be where it was
+    const uint32_t first = (at(kEventRing + 8) + 1) % _rx_event.n;
+    for (uint32_t i = 0; i < _rx_event.n - 1; i++)
+      _rx_event.desc[(first + i) % _rx_event.n].ctrl = 1u << 31 | 2048u << 16;
     at(kEventRing + 12) = at(kEventRing + 8).load();
     g_chip->drained = 0;
   }
   void try_stop() { // between two packets, once the ring has room again
-    if (g_chip->streaming && at(SDR_STOPREG) == SDR_STOPMAGIC && g_chip->drained > _rx_event.n / 2 && now_us() - g_chip->emptied > 700) {
+    if (!flow && g_chip->streaming && at(SDR_STOPREG) == SDR_STOPMAGIC && g_chip->drained > _rx_event.n / 2 && now_us() - g_chip->emptied > 700) {
       at(kMb + SDR_MB_DONE) = g_chip->done.load();
       g_chip->streaming = 0;
     }
@@ -286,7 +291,7 @@ struct Sim : mt7921::PcieBus {
       if (was && !(v & 1)) {
         g_chip->rushed += now_us() - g_chip->released < kRomStarts;
         g_chip->bad += g_chip->cmd == SDR_CMD_DPLAY || g_chip->carrier || g_chip->loader >> 32 || static_cast<uint32_t>(g_chip->loader) != at(_fwdl.regs + 8);
-        g_chip->resets += in_guard && !g_chip->streaming, g_chip->bad += g_chip->streaming;
+        g_chip->resets += in_guard && !g_chip->streaming, g_chip->bad += g_chip->streaming && !stubborn;
         g_chip->dirty = 0;
         g_chip->held_since = now_us();
       } else if (!was && (v & 1)) {

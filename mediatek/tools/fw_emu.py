@@ -269,8 +269,8 @@ if a.vfio:          # the capture ring lasts 1.5 ms at 40 MS/s, the host's here 
     scase('stopped while the host is held up for good', 40, [], 9000, host=(8, [(2000, 1e9)]), gaps=1)
     scase('stopped while it waits for room: it sees that once the capture ring is full', 40, [], 2900, host=(8, [(2000, 1e9)]), gaps=1)
     def wrap():     # the register holds the sequence * 16: over 2^32 after 2^28 packets, 1.9 h at the full rate
-        p, _, res, _ = stream(40, [(9000, STOPW)], host=(8, [(2000, 6000)]), seq0=(1 << 28) - 30)
-        good = len(p) > 60 and [x[0] for x in p] == list(range((1 << 28) - 30, (1 << 28) - 30 + len(p))) and res[1] == 1 and res[4] == 1
+        p, _, res, _ = stream(40, [(9000, STOPW)], host=(8, [(2000, 6000)]), seq0=(1 << 28) - 43)       # (43: over it while there is no room)
+        good = len(p) > 60 and [x[0] for x in p] == list(range((1 << 28) - 43, (1 << 28) - 43 + len(p))) and res[1] == 1 and res[4] == 1
         return good, f'{"ok  " if good else "FAIL"} stream, room over 2^28 packets: {len(p)} packets, {res[1]} gaps, end {res[4]}'
 CASES = []; spread = last = (0, 0)
 def case(*c, **kw): CASES.append((c, kw))
