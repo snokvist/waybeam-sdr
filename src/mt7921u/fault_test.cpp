@@ -8,6 +8,62 @@
 namespace {
 uint32_t g_instream = 0; // writes to the loader and its direction during a receive stream
 struct Faulty : Sim {
+  Faulty() : Sim(wsdr::PcieLink::kEvents) {}
+  // A stream as the chip's program sends it: events of 5 entries, only as far as SDR_ROOM says, one gap for each time there is none; after STOP one more, late
+  bool flow = false;
+  std::thread chip;
+  std::atomic<uint32_t> sent{0}, overfull{0}, most{0}; // events; tries without room in the ring; entries in it at most
+  uint32_t used() { return (at(kEventRing + 12) + _rx_event.n - at(kEventRing + 8) - 1) % _rx_event.n; }
+  uint32_t last() const { return _rx_event.n - 1; }
+  void send(uint32_t seq, uint32_t gaps) {
+    static uint8_t ev[SDR_EVT_HDR + 4 + SDR_EVT_PAYLOAD];
+    const auto put = [](uint32_t o, uint32_t v) { std::memcpy(ev + o, &v, 4); };
+    put(0, 0x38000000 | sizeof ev), put(SDR_EVT_GAPS, gaps), put(28, SDR_EVT_EID), put(32, SDR_EVT_EXT_EID), put(SDR_EVT_SEQ, seq), put(SDR_EVT_NONCE, mt7921_sdr_rx_state.nonce);
+    for (uint32_t o = 0, n; o < sizeof ev; o += n) {
+      const uint32_t e = at(kEventRing + 12);
+      n = std::min<uint32_t>(sizeof ev - o, _rx_event.buf_size);
+      std::memcpy(_rx_event.buf + size_t{e} * _rx_event.buf_size, ev + o, n);
+      std::atomic_thread_fence(std::memory_order_seq_cst);
+      _rx_event.desc[e].ctrl = 1u << 31 | (o + n == sizeof ev ? 1u << 30 : 0) | n << 16;
+      at(kEventRing + 12) = (e + 1) % _rx_event.n;
+    }
+  }
+  bool own_stream() override {
+    if (!flow)
+      return false;
+    if (chip.joinable())
+      chip.join();
+    sent = 0, g_chip->streaming = 1;
+    chip = std::thread([this] {
+      uint32_t gaps = 0;
+      int64_t dry = 0; // since when there is no room, us
+      for (bool stop = false; !stop;) {
+        stop = at(SDR_STOPREG) == SDR_STOPMAGIC;
+        std::this_thread::sleep_for(std::chrono::microseconds(stop ? 600 : 20));
+        if (static_cast<int32_t>(at(SDR_ROOM) - sent * 16) > 0) {
+          gaps += dry && now_us() - dry > 1500;
+          dry = 0;
+          if (used() + 5 > _rx_event.n - 1) {
+            overfull++;
+            continue;
+          }
+          send(sent, gaps);
+          sent++;
+          most = std::max(most.load(), used());
+        } else if (!dry) {
+          dry = now_us();
+        }
+      }
+      at(kMb + SDR_MB_RESULT) = sent.load();
+      at(kMb + SDR_MB_DONE) = g_chip->done.load();
+      g_chip->streaming = 0;
+    });
+    return true;
+  }
+  ~Faulty() override {
+    if (chip.joinable())
+      chip.join();
+  }
   std::atomic<int> held{0};       // 1: the thread is held up for 0.6 s between a command's look at MB_DONE and the next
   std::atomic<int64_t> blind{0};  // until then (us) no command seems to be done; -1: from the next one on for 0.7 s, once the carrier is on
   int64_t blind_us = 800000;
@@ -63,7 +119,7 @@ std::unique_ptr<UsbCard> make() {
   if (!g_sim->start())
     std::abort();
   g_chip->rom = g_chip->unused = 0; // (the program is loaded)
-  Sim::at(kEventRing + 8) = 63;
+  Sim::at(kEventRing + 8) = g_sim->last();
   for (int i = 0; i < 64; i++)
     mt76_wr(sdr.dev, kMb + 4 * i, 0);
   Sim::at(kMb + SDR_MB_CANARY) = SDR_CANARY, Sim::at(kMb + SDR_MB_STATE) = 1, Sim::at(kMb + SDR_MB_MAGIC) = SDR_BOOT_MAGIC;
@@ -76,7 +132,7 @@ std::unique_ptr<UsbCard> make() {
   mt7921_sdr_rx_state.ring_size = 1 << 20;
   u->ring.resize(1 << 20);
   u->brk.assign(4096, 0);
-  u->pci->receive([](const uint8_t *, size_t) {}, [] { return true; }, [](bool) {});
+  u->pci->receive([u](const uint8_t *p, size_t n) { take(u, p, n); }, [] { return true; }, [u](bool) { u->cv.notify_all(); });
   return c;
 }
 int g_wrong = 0;
@@ -107,7 +163,7 @@ int main() {
     std::puts("the program can't be loaded: its second piece doesn't go out");
     auto c = make();
     c->u->pci->closing = true, c->u->pci->thread.join(); // (it reads the ROM's answers itself)
-    static const uint8_t image[12288] = {};
+    static const uint8_t image[4] = {}; // (not used: the card gets its own)
     c->u->guard.stage(wsdr::PcieGuard::kResetting);
     check("the chip starts", g_sim->start());
     mt76_connac_mcu_init_download(nullptr, kEntry, 0, 0);
@@ -154,6 +210,34 @@ int main() {
     check("then it receives", c->ctl(MT7921_SDR_START, &st) == 0 && g_chip->streaming);
     close(c);
     check("the loader was left alone while it received", g_instream == 0);
+    check("the mailbox was read only once the ring was empty", g_chip->peeked == 0);
+  }
+  {
+    std::puts("it receives, and nobody reads for a while");
+    auto c = make();
+    g_sim->flow = true;
+    const auto &r = mt7921_sdr_rx_state;
+    mt7921_sdr_start st{40, 5805};
+    for (const int hold : {0, 150, 0}) {
+      check("a stream starts", c->ctl(MT7921_SDR_START, &st) == 0);
+      std::this_thread::sleep_for(std::chrono::milliseconds(80));
+      uint32_t stood = 0;
+      if (hold) {
+        std::lock_guard<std::mutex> l(c->u->m); // take() waits for it
+        std::this_thread::sleep_for(std::chrono::milliseconds(hold));
+        const uint32_t n = g_sim->sent;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        stood = n && n == g_sim->sent;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(60));
+      check("it stops", c->ctl(MT7921_SDR_STOP, nullptr) == 0 && !g_chip->streaming);
+      check("every event came, in order", r.packets == g_sim->sent && r.packets > wsdr::PcieLink::kRoom && !r.seq_gaps && !r.bad_len && !r.bad_nonce);
+      check(hold ? "the chip waited meanwhile, for one gap" : "without a gap", stood == (hold > 0) && r.dev_gaps == (hold > 0));
+      check("the ring was never full", !g_sim->overfull && g_sim->most <= wsdr::PcieLink::kRoom * 5);
+      check("the mailbox was read only once nothing came any more", g_chip->peeked == 0);
+      check("and TX1's base is 0 again", !Sim::at(SDR_ROOM));
+    }
+    close(c);
   }
   {
     std::puts("the card seems to be gone");

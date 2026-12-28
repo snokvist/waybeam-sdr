@@ -2,6 +2,7 @@
 #include "card.cpp"
 
 #include <csignal>
+#include <sys/wait.h>
 #include <sys/time.h>
 int main(int argc, char **argv) {
   auto log = std::make_shared<Logger>();
@@ -29,6 +30,59 @@ int main(int argc, char **argv) {
     const int rc = c->ctl(MT7921_SDR_TUNE, &hz) ?: c->ctl(MT7921_SDR_TX_START, &rate);
     std::printf("it went on: %d\n", rc);
     return 1;
+  }
+  if (argc > 3 && !std::strcmp(argv[2], "stall")) { // BDF stall MS...: receives at 320 MB/s (both chains) with nobody emptying the event ring for MS (-MS: the whole program is suspended). The chip must wait, not its DMA before a full ring
+    auto c = wsdr::mt_vfio_open(log, argv[1], {false, false, true, 0});
+    Usb *u = g_card;
+    auto &bus = u->pci->bus;
+    auto &r = mt7921_sdr_rx_state;
+    constexpr uint32_t n = wsdr::PcieLink::kEvents, ring = 0x7c024500;
+    int bad = 0;
+    const uint32_t both = 2, was = bus.rr(SDR_ROOM), idle = bus.rr(0x54000208);
+    bus.wr(SDR_ROOM, 0xfffffff0);
+    const uint32_t kept = bus.rr(SDR_ROOM);
+    bus.wr(SDR_ROOM, was);
+    // TX1's base: does it keep every bit the program compares, and is that ring at rest?
+    std::printf("SDR_ROOM: found %08x, keeps %08x; TX1 count %u, indexes %u %u; DMA %08x\n", was, kept, bus.rr(SDR_ROOM + 4), bus.rr(SDR_ROOM + 8), bus.rr(SDR_ROOM + 12), idle);
+    if (kept != 0xfffffff0 || bus.rr(SDR_ROOM + 8) != bus.rr(SDR_ROOM + 12) || c->ctl(MT7921_SDR_CHAIN, &both))
+      return 1;
+    for (int k = 3; k < argc; k++) {
+      const int ms = std::atoi(argv[k]);
+      mt7921_sdr_start st{40, 5190};
+      if (const int rc = c->ctl(MT7921_SDR_START, &st))
+        return std::printf("start: %d\n", rc), 1;
+      msleep(100);
+      uint32_t used = 0;
+      if (ms < 0) {
+        const pid_t me = getpid(), p = fork();
+        if (p == 0) {
+          usleep(20000);
+          kill(me, SIGSTOP), usleep(static_cast<useconds_t>(-ms) * 1000), kill(me, SIGCONT);
+          _exit(0);
+        }
+        waitpid(p, nullptr, 0);
+      } else {
+        std::lock_guard<std::mutex> l(u->m); // take() waits for it
+        msleep(static_cast<unsigned>(ms));
+        used = (bus.rr(ring + 12) + n - bus.rr(ring + 8) - 1) % n; // entries written and not given back
+      }
+      msleep(200);
+      uint32_t packets, lost, gaps;
+      {
+        std::lock_guard<std::mutex> l(u->m);
+        packets = r.packets, lost = r.seq_gaps, gaps = r.dev_gaps;
+      }
+      const auto t = clk::now();
+      const int rc = c->ctl(MT7921_SDR_STOP, nullptr);
+      // Without a gap: room for 392 to 408 events and 30 more in the chip's own ring, 25.6 us each: 10.8 to 11.2 ms
+      const int held = std::abs(ms);
+      const bool ok = !rc && !lost && packets > 5000 && (held <= 9 ? !gaps : held >= 13 ? gaps == 1 : gaps <= 1) && used <= wsdr::PcieLink::kRoom * 5 + 5;
+      std::printf("%s held up %d ms: %u of %u entries used%s, %u packets, %u missing, %u gaps, stop %d after %.1f ms\n", ok ? "ok  " : "FAIL", ms, used, n - 1, ms < 0 ? " (not looked at)" : "", packets, lost, gaps, rc,
+                  static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - t).count()) / 1000);
+      std::fflush(stdout);
+      bad += !ok;
+    }
+    return bad != 0;
   }
   auto c = wsdr::mt_vfio_open(log, argv[1], {false, false, true, 0});
   Usb *u = g_card;

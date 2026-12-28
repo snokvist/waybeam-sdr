@@ -3,6 +3,7 @@
 // the thread that empties the card's event ring.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -27,12 +28,17 @@ void raise_worker_priority(); // receiver.cpp
 struct PcieLink {
   // An event of 8 KiB takes 5 entries: 2048 hold 3.3 MB, 10 ms at 320 MB/s. (The kernel module: 512, looked at every 0.1 ms.)
   static constexpr uint32_t kEvents = 2048;
+  // The chip's program sends only what there is room for (sdr_fw.S, ROOM). One entry always stays empty, and one event less, so that take() may tell
+  // of an event whose last entry isn't given back yet.
+  static constexpr uint32_t kRoom = (kEvents - 1) / 5 - 1;
   std::unique_ptr<mt7921::PcieBus> own;
   mt7921::PcieBus &bus;
   mt7921::Chip chip{bus};
   const unsigned id; // before the first start the chip may be asleep, so by its PCI id
-  std::atomic<bool> closing{false};
+  std::atomic<bool> closing{false}, lost{false};
+  std::atomic<int64_t> came{0}, empty{0}; // us: when the thread had the last event, and when it last began a look that found none
   std::thread thread;
+  static int64_t now_us() { return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
   PcieLink(const std::string &bdf, const Logger_t &log) : PcieLink(std::make_unique<mt7921::PcieBus>(bdf, kEvents), bdf, log) {}
   PcieLink(std::unique_ptr<mt7921::PcieBus> b, const std::string &bdf, const Logger_t &log) : own(std::move(b)), bus(*own), id(mt7921::pci_chip_at(bdf) == mt7921::PciChip::Mt7922 ? 0x7922 : 0x7961) {
@@ -71,6 +77,28 @@ struct PcieLink {
 
   bool rom_up() { return bus.start() && chip.identify() && chip.chip_id() == id && chip.rom_ready(); }
 
+  // After a stop: until the ring is empty and nothing has come for `quiet` us. Only then is the chip's memory read: that with events under way, or before a
+  // full ring, is what two dead MT7922 had in common (devourer's docs/mt7921.md, "Open"). Without the thread (the guard) it empties the ring itself.
+  bool settle(int64_t until, int64_t quiet = 1000) {
+    const int64_t from = now_us();
+    for (int64_t last = from;;) {
+      const int64_t look = now_us(); // before the look: this may be held up after it
+      if (thread.joinable()) {
+        const int64_t none = empty; // first: what comes after it doesn't count as quiet
+        if (none - std::max(came.load(), from) >= quiet)
+          return true;
+      } else if (bus.poll_events([](const uint8_t *, size_t) {})) {
+        last = now_us();
+        continue;
+      } else if (look - last >= quiet) {
+        return true;
+      }
+      if (look > until || closing || lost)
+        return false;
+      std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
+  }
+
   // event: each one; streaming: whether to look often; after: some came (false), or the card is gone (true)
   void receive(std::function<void(const uint8_t *, size_t)> event, std::function<bool()> streaming, std::function<void(bool)> after) {
     thread = std::thread([this, event, streaming, after] {
@@ -78,10 +106,13 @@ struct PcieLink {
       prctl(PR_SET_TIMERSLACK, 1000UL); // (50 us otherwise, at normal priority)
       auto look = std::chrono::steady_clock::now();
       while (!closing) {
+        const int64_t began = now_us();
         if (bus.poll_events(event)) {
+          came = now_us();
           after(false);
           continue;
         }
+        empty = began;
         const auto now = std::chrono::steady_clock::now();
         if (now - look > std::chrono::seconds(1)) { // a card that is gone reads all ones
           look = now;
@@ -91,6 +122,7 @@ struct PcieLink {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
           }
           if (ones == 5) {
+            lost = true;
             after(true);
             return;
           }

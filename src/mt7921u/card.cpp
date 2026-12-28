@@ -31,6 +31,9 @@ extern "C" {
 #include "../../mediatek/driver/sdr_internal.h"
 #include "kernel/sdr_fw.h"
 #include "kernel/sdr_fw_usb.h"
+#ifdef WSDR_HAVE_MT_VFIO
+#include "kernel/sdr_fw_vfio.h"
+#endif
 #include "base.h"
 #include "tx.h"
 }
@@ -58,6 +61,7 @@ struct Usb { // (or a PCIe card: pci)
   std::unique_ptr<wsdr::PcieLink> pci;
   wsdr::PcieGuard guard;
   wsdr::MtTxEnv tx_env;
+  uint32_t told = 0; // (m) events of this stream taken, as far as the chip knows
 #endif
   uint32_t lead = 4; // bytes between an event's header and its samples: 4 zeros on USB (sdr_fw.S)
   Logger_t log;
@@ -106,6 +110,12 @@ void take(Usb *u, const uint8_t *f, size_t len) {
   r->bad_nonce += le32(f + SDR_EVT_NONCE) != r->nonce;
   r->seq_gaps += seq != r->next_seq;
   r->next_seq = seq + 1;
+#ifdef WSDR_HAVE_MT_VFIO
+  if (u->pci && r->next_seq - u->told >= 16) { // (poll_ring() writes 5 registers an event anyway)
+    u->told = r->next_seq;
+    u->pci->bus.wr(SDR_ROOM, (u->told + wsdr::PcieLink::kRoom) * 16);
+  }
+#endif
   r->dev_gaps = std::max(r->dev_gaps, gaps);
   if (word != r->gain_word) { // it lies behind this payload's start only if packets are missing before it
     const int32_t ahead = static_cast<int32_t>(le32(f + SDR_EVT_GAIN_AT) - seq * (SDR_EVT_PAYLOAD / 4));
@@ -236,6 +246,12 @@ int stream_start(Usb *u, uint32_t rate, uint64_t hz) {
     r->ring_seq = ~0u;
     r->ring_tail = r->ring_head;
     r->ring_drops = r->stored = 0;
+#ifdef WSDR_HAVE_MT_VFIO
+    if (u->pci) { // (stream_stop() has left the ring empty)
+      u->told = 0;
+      u->pci->bus.wr(SDR_ROOM, wsdr::PcieLink::kRoom * 16);
+    }
+#endif
   }
   s->gain_at = {};
   if (s->tx_end) { // the RST_CTRL pulse after a transmission wakes the MAC receiver: up to 0.24 s of wrong level (sdr_stream.c)
@@ -259,6 +275,13 @@ int stream_stop(Usb *u) {
     return 0;
   mt76_wr(s->dev, SDR_STOPREG, SDR_STOPMAGIC);
   const auto end = clk::now() + std::chrono::seconds(3);
+#ifdef WSDR_HAVE_MT_VFIO
+  if (u->pci && !u->pci->settle(wsdr::PcieLink::now_us() + 3000000)) { // its memory isn't read then
+    if (!u->gone)
+      user_log('E', "sdr: stream did not stop: events still come\n");
+    return u->gone ? -ENODEV : -EIO;
+  }
+#endif
   for (bool late; late = clk::now() > end, mt76_rr(s->dev, SDR_MAILBOX + SDR_MB_CANARY) != SDR_CANARY || mt76_rr(s->dev, SDR_MAILBOX + SDR_MB_DONE) != s->done0 + 1;) {
     if (u->gone)
       return -ENODEV;
@@ -276,6 +299,10 @@ int stream_stop(Usb *u) {
   std::unique_lock<std::mutex> l(u->m);
   u->cv.wait_for(l, std::chrono::milliseconds(100), [&] { return r->next_seq == res[0] || u->gone; });
   s->streaming = false;
+#ifdef WSDR_HAVE_MT_VFIO
+  if (u->pci)
+    u->pci->bus.wr(SDR_ROOM, 0); // (it is the base of a ring)
+#endif
   user_log('I', "sdr: stream stopped (state %u): %u packets, %u device gaps, max backlog %u, max poll %u us, DMA err %#x; host %u packets, %u seq gaps, %llu B dropped\n",
            res[4], res[0], res[1], res[2], res[3], res[5], r->packets, r->seq_gaps, static_cast<unsigned long long>(r->ring_drops));
   return 0;
@@ -678,13 +705,15 @@ int mt76_mcu_send_firmware(struct mt76_dev *, int, const void *data, int len) {
 #ifdef WSDR_HAVE_MT_VFIO
   if (u->pci) {
     u->guard.stage(wsdr::PcieGuard::kLoading);
-    if (u->pci->chip.load_program(u->entry, static_cast<const uint8_t *>(data), static_cast<size_t>(len)))
+    (void)data, (void)len; // (sdr_mcu.c has the module's image, whose streams don't look at SDR_ROOM)
+    const bool mt7922 = u->pci->id == 0x7922;
+    if (u->pci->chip.load_program(u->entry, mt7922 ? sdr_fw_mt7922_vfio : sdr_fw_mt7961_vfio, mt7922 ? sizeof sdr_fw_mt7922_vfio : sizeof sdr_fw_mt7961_vfio))
       return 0;
     u->pci->bus.finish_load(SDR_DPLAY_RING); // (what the loader still waits for would outlive the reset)
     return -EIO;
   }
 #endif
-  (void)data, (void)len; // (sdr_mcu.c has the PCIe image)
+  (void)data, (void)len; // (sdr_mcu.c has the module's image)
   const int rc = note(u, mt7921u_load(u->d, u->entry, sdr_fw_mt7961_usb, sizeof sdr_fw_mt7961_usb));
   return rc ? (user_log('E', "sdr: download: %s\n", mt7921u_strerror(rc)), -EIO) : 0;
 }
@@ -890,14 +919,14 @@ void clean_up(Usb *u, int (*boot)(struct mt792x_dev *) = mt7921e_sdr_boot) {
       return bus.rr(mb + SDR_MB_LOOPS) != n && bus.rr(mb + SDR_MB_CANARY) == SDR_CANARY && !bus.rr(mb + SDR_MB_CMD);
     };
     bus.wr(SDR_STOPREG, SDR_STOPMAGIC);
-    // It looks at STOPREG only between two packets, and a full ring holds it there: empty it meanwhile
-    for (const auto end = clk::now() + std::chrono::seconds(4); !(stopped = idle()) && clk::now() < end;)
-      if (!bus.poll_events([](const uint8_t *, size_t) {}))
-        usleep_range(100, 100);
+    // It looks at STOPREG only between two packets, or without room once its own ring is full (1.5 ms at most). First what is still on its way, then its memory
+    for (const int64_t end = PcieLink::now_us() + 4000000; !(stopped = u->pci->settle(end, 2000) && idle()) && PcieLink::now_us() < end;)
+      ;
     static struct mt7921_sdr left;
     left.dev = &u->dev;
     int off = 0, rest = 0;
     const bool sending = u->guard.s->sending; // (user_tx_off() clears it)
+    bus.wr(SDR_ROOM, 0);
     if (stopped) {
       bus.wr(SDR_STOPREG, 0);
       left.nundo = u->guard.undo_of(bus, left.undo); // first: it reads the mailbox as the dead program left it

@@ -661,3 +661,10 @@ loss is reported and the stream restarts once.
 ## 2026-12-26 — The radio link answers sooner
 - Ping over the link 2.6 ms instead of 7.5 with nothing else on it, once on the air for 44 s (`link/evidence/2026-12-26-short-delay/`); beside 4 Mbit/s both ways 8.4 instead of 8.9. By `MT7921_SDR_TX_LEAD` in the driver. With the driver as merged, 44 s more: 2.5 ms, 7.3 beside 4 Mbit/s, 7.7 instead of 9.9 with 1372 bytes (`final-run.txt`).
 - `link/wifi_tx.c` codes 64 bits at a time and filters in 16 bits: 1400 bytes take a J4125 0.52 instead of 1.54 ms (16-QAM 1/2 at 5.333 MS/s; `computing.txt` there). The frames are the same, bit by bit, before the filter.
+
+## 2026-12-28 — The PCIe cards without the kernel module: no full event ring any more
+- With devourer's test program an MT7922 died twice until it was unplugged; both times its DMA may have stood before a full ring of the host's while the host read the chip's memory. The cause isn't known. This program could come into the same position: the chip sent
+  whatever the host did, and `stream_stop()` and the guard read the mailbox right after the stop.
+- Now the chip sends only as far as the host says (`SDR_ROOM`, the base of the unused ring TX1, which can be read under the grant), and the mailbox is read once the ring is empty and nothing has come for 1 ms (the guard: 2 ms). An image of its own; the module's and the USB one are the same as before.
+- MT7921, transmitter off, 320 MB/s, nobody emptying the ring for 5 ms to 1 s, or the program suspended for 0.1 and 1.5 s: the ring held at most 2036 of 2047 entries, one gap from 11 ms on, nothing else missing. The version before: 2047 of 2047. A stop takes 1.3 instead of 2.1 ms. 2.5 to 80 MS/s, sweeps, gain changes and 12 busy processes on 4 cores without a loss; 21 of 21 kills put in order. Not run on an MT7922 yet.
+- The simulated card (`guard_test`, `fault_test`) now has a chip that goes on by itself and sends real events. Before, its boot ROM stood still while the program was loaded, so no simulated kill fell there.

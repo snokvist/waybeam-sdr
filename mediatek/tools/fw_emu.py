@@ -3,18 +3,18 @@
 """Run the DPLAY command of firmware/sdr_fw.S, and STREAM with its gain changes, on the PC before it goes to the card: the assembled code, instruction by
 instruction, against a model of the host's feeder. Any load or store outside the memory DPLAY may use is an error (one such
 load hung the card until a cold boot, 2026-12-18), and so is a sample that is lost, repeated or stale.
-  tools/fw_emu.py [--chip mt7961] [--cross PREFIX]        exit 0: all cases pass
+  tools/fw_emu.py [--chip mt7961] [--vfio] [--cross PREFIX]        exit 0: all cases pass. --vfio: the image for a card without the kernel module
 Cycle costs are rough (1 per instruction, a store on a bus waits for the one before): this checks logic, the timing only roughly."""
 import argparse, multiprocessing, os, random, re, subprocess, sys, tempfile
 from pathlib import Path
 ap = argparse.ArgumentParser(); here = Path(__file__).resolve().parent.parent
-ap.add_argument('--cross', default=str(here / '.toolchain/nds32/bin/nds32le-elf-')); ap.add_argument('--chip', choices=('mt7922', 'mt7961'), default='mt7922'); a = ap.parse_args()
+ap.add_argument('--cross', default=str(here / '.toolchain/nds32/bin/nds32le-elf-')); ap.add_argument('--chip', choices=('mt7922', 'mt7961'), default='mt7922'); ap.add_argument('--vfio', action='store_true'); a = ap.parse_args()
 src = here / 'firmware/sdr_fw.S'
 text = re.sub(r'\.ifdef MT7961\n(.*?)\.else\n(.*?)\.endif\n', lambda m: m[1 if a.chip == 'mt7961' else 2], src.read_text(), flags=re.S)
 equ = {k: int(v, 0) for k, v in re.findall(r'^\.equ (\w+), (0x[0-9a-fA-F]+|\d+)\b', text, re.M)}
 with tempfile.TemporaryDirectory() as d:
     run = lambda *c: subprocess.run([a.cross + c[0], *map(str, c[1:])], check=True, capture_output=True, text=True).stdout
-    run('as', '-EL', '-march=v3', '-mreduced-regs', '-mno-all-relax', '--defsym', a.chip.upper() + '=1', '-o', d + '/p.o', src)
+    run('as', '-EL', '-march=v3', '-mreduced-regs', '-mno-all-relax', '--defsym', a.chip.upper() + '=1', *(['--defsym', 'VFIO=1'] if a.vfio else []), '-o', d + '/p.o', src)
     run('ld', '--no-relax', '-Ttext', '0x91b000', '-e', '_start', '-o', d + '/p.elf', d + '/p.o')
     dis = run('objdump', '-d', '--no-show-raw-insn', d + '/p.elf')
 sym = {n: int(x, 16) for x, n in re.findall(r'^([0-9a-f]+) <(\w+)>:', dis, re.M)}
@@ -147,8 +147,9 @@ def gain_writes(regs, lna, lpf, dig):
             for k in (1, 2, 3, 0):
                 x = CSD + (c << 16) + GOFF[k]; regs[x] = regs[x] & ~GMASK[k] | v[k]; w.append((x, regs[x]))
     return w
-def stream(mwords, words, limit=0, guard=750, cost=60, dma_us=22, pause=None):
+def stream(mwords, words, limit=0, guard=750, cost=60, dma_us=22, pause=None, host=None, seq0=0):
     """mwords: ring words a us. words: (us, value) the host puts into STOPREG. cost: cycles of a PHY load. pause: (us, us) the processor stands still.
+    host: (room, [(us, us)]): an event ring for that many packets, looked at every 100 us but in those times; to send into a full one is an error.
     Returns the packets (seq, gaps, epoch, gain at, gain word, ring address, us of the kick), the PHY stores with the unit each came at, and the results."""
     SV, TX0, GRANT, CR0, CR9 = (equ[k] for k in ('SVARS', 'DMA_TX0', 'ICAP_GRANT', 'ICAP_CR0', 'ICAP_CR9')); STOP = equ['STOPREG']
     rng = random.Random(5); regs = {CSD + (c << 16) + o: rng.getrandbits(32) for c in (0, 1) for o in GOFF}
@@ -158,6 +159,12 @@ def stream(mwords, words, limit=0, guard=750, cost=60, dma_us=22, pause=None):
     r = {f'r{i}': rng.getrandbits(32) for i in (*range(11), 15)}; r.update(fp=MB, lp=0, gp=0, sp=0)
     cyc = 1000; busy = 0; t0 = None; cpu = 0; finish = 0; packets = []; writes = []; pc = sym['stream']; steps = 0; words = sorted(words); was = 0
     unit = lambda: int((cyc - t0) / 128 * mwords)
+    def room():         # what the host has written there: the packets that had landed when it looked last, and as many again as fit
+        if not host: return M32 >> 1
+        us = (cyc - 1000) / 128; look = us // 100 * 100
+        for x, y in host[1]:
+            if x <= look < y: look = x // 100 * 100
+        return host[0] + sum(p[6] + dma_us <= look for p in packets)
     ring = {'DMA_TX0', 'DMA_GLO_CFG', 'DMA_RST_IDX', 'DMA_INT_MASK'}; dma = {equ[k] for k in ring} | {TX0 + 4, TX0 + 8}
     def load(ad):
         nonlocal cyc
@@ -165,6 +172,7 @@ def stream(mwords, words, limit=0, guard=750, cost=60, dma_us=22, pause=None):
         if ad == TIMER: return int(cyc) // 128
         if ad == CR9: return unit() & 0xffff if t0 is not None else 0x4321
         if ad == STOP: return max((w for w in words if w[0] * 128 <= cyc - 1000), default=(0, 0))[1]
+        if a.vfio and ad == equ['ROOM']: return (seq0 + room()) * 16 & M32 if host else room()
         if ad == TX0 + 12: return (cpu - (cyc < finish)) % equ['DCOUNT']
         if ad in regs: cyc += cost; return regs[ad]
         if ad in (GRANT, CR0, equ['DMA_ERR']) or ad in dma or equ['DRING'] <= ad < equ['DRING'] + 0x200 or SV <= ad < SV + 96 or MB <= ad < MB + 0x400 and not mem[GRANT] >> 24 & 15: return mem.get(ad, 0)
@@ -175,12 +183,14 @@ def stream(mwords, words, limit=0, guard=750, cost=60, dma_us=22, pause=None):
         if ad in regs: cyc = max(cyc, busy); busy = cyc + 22; regs[ad] = v; writes.append((ad, v, mem[SV + 44] * 2048 + unit())); return      # (SVARS +44: the epoch's first packet)
         if ad == CR0 and v == 0x24f3: t0 = cyc
         if ad == TX0 + 8 and t0 is not None:
+            if len(packets) >= room(): raise Bad(f'packet {len(packets)} sent without room at {(cyc - 1000) / 128:.0f} us')
             d = equ['DRING'] + 16 * cpu; h = mem[d]; cpu = v; finish = cyc + dma_us * 128
             packets.append((mem[h + 36], mem[h + 8], mem[h + 12], mem[h + 16], mem[h + 20], mem[d + 8], (cyc - 1000) / 128, mem[h + 40]))
         if ad in (GRANT, CR0) or ad in dma or equ['DRING'] <= ad < equ['DRING'] + 0x200 or SV <= ad < SV + 96 or MB <= ad < MB + 0x400 and not mem[GRANT] >> 24 & 15: mem[ad] = v; return
         raise Bad(f'store to {ad:08x} at {pc:x}' + ' (SYSRAM is gone)' * (MB <= ad < MB + 0x400))
     while pc != sym['wait_cmd']:
         steps += 1; cyc += 1
+        if seq0 and pc == sym['stream_epoch'] and not packets: r['r4'] = seq0
         if pause and not was and cyc - 1000 >= pause[0] * 128: was = 1; cyc += pause[1] * 128
         if steps > 3000000: raise Bad('does not end')
         op, t = prog[pc]; to = nxt.get(pc)
@@ -209,6 +219,7 @@ def stream(mwords, words, limit=0, guard=750, cost=60, dma_us=22, pause=None):
         elif op == 'j': to = t[0]
         elif op == 'beqz': to = t[1] if r[t[0]] == 0 else to
         elif op == 'bnez': to = t[1] if r[t[0]] else to
+        elif op == 'bgtz': to = t[1] if sg(r[t[0]]) > 0 else to
         elif op in ('beq', 'bne'): to = t[2] if (r[t[0]] == r[t[1]]) == (op == 'beq') else to
         else: raise Bad(f'instruction {op} at {pc:x} not modelled')
         pc = to
@@ -248,6 +259,19 @@ scase('the same gain again, with another number', 40, [(500, gain_word(1, 4, 8, 
 scase('words that are none', 40, [(500, 1), (700, 0x46100000), (900, 0x48ffffff), (1100, M32), (1300, STOPW ^ 1)], 3000)
 scase('a gain, then nothing, then the gain again', 40, [(500, gain_word(1, 2, 3, 5)), (900, 0), (1300, gain_word(2, 1, 1, -3))], 3000)
 scase('a long pause: one gap, gains before and after', 40, [(500, gain_word(1, 2, 3, 5)), (4000, gain_word(2, 1, 1, -3))], 6000, gaps=1, pause=(2000, 1200))
+if a.vfio:          # the capture ring lasts 1.5 ms at 40 MS/s, the host's here 8 packets more, 0.4 ms
+    scase('room for 8, a host in time', 40, [], 5000, host=(8, []))
+    scase('room for 8, the host held up for 1 ms: nothing lost', 40, [], 6000, host=(8, [(2000, 3000)]))
+    scase('room for 8, the host held up for 4 ms: one gap', 40, [], 9000, host=(8, [(2000, 6000)]), gaps=1)
+    scase('room for 8, held up for 12 ms, gains before and after', 40, [(500, gain_word(1, 2, 3, 5)), (16000, gain_word(2, 1, 1, -3))], 18000, host=(8, [(2000, 14000)]), gaps=1)
+    scase('room for 8, held up three times, two chains', 80, [], 16000, guard=375, host=(8, [(2000, 5000), (7000, 9000), (11000, 13500)]), gaps=3)
+    scase('room for 1', 20, [], 6000, host=(1, []))
+    scase('stopped while the host is held up for good', 40, [], 9000, host=(8, [(2000, 1e9)]), gaps=1)
+    scase('stopped while it waits for room: it sees that once the capture ring is full', 40, [], 2900, host=(8, [(2000, 1e9)]), gaps=1)
+    def wrap():     # the register holds the sequence * 16: over 2^32 after 2^28 packets, 1.9 h at the full rate
+        p, _, res, _ = stream(40, [(9000, STOPW)], host=(8, [(2000, 6000)]), seq0=(1 << 28) - 30)
+        good = len(p) > 60 and [x[0] for x in p] == list(range((1 << 28) - 30, (1 << 28) - 30 + len(p))) and res[1] == 1 and res[4] == 1
+        return good, f'{"ok  " if good else "FAIL"} stream, room over 2^28 packets: {len(p)} packets, {res[1]} gaps, end {res[4]}'
 CASES = []; spread = last = (0, 0)
 def case(*c, **kw): CASES.append((c, kw))
 def check(i):
@@ -288,6 +312,10 @@ case('the lowest rate, 50 kS/s', lambda e, p: e == 1 and p == 9000, W(9000), 900
 for ms, e0 in ((1, 1), (30, 1), (40, 3), (60, 3)): case(f'7.53 MS/s, {ms} ms lost inside a block', lambda e, p, e0=e0: e == e0, W(60000), 60000, P / 4352, cost=15.2, maxus=200000, stall=(6000, ms * 128000))
 with multiprocessing.get_context('fork').Pool(min(6, os.cpu_count())) as pool:
     bad = 0
+    if a.vfio:
+        try: ok, line = wrap()
+        except Bad as e: ok, line = False, f'FAIL stream, room over 2^28 packets: {e}'
+        bad += not ok; print(line, flush=True)
     for ok, line in pool.imap(scheck, range(len(SCASES)), 1): bad += not ok; print(line, flush=True)
     for ok, line in pool.imap(check, range(len(CASES)), 1): bad += not ok; print(line, flush=True)
 # 5 goes with the driver's tx_arm = 1, measured on air: if it changes, the samples' own cycle has moved and tx_arm must be measured again
