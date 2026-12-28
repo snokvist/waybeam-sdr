@@ -1,0 +1,33 @@
+2026-12-28. End b: MT7921 on a Celeron J4125, kernel 7.0.0-48, transmitter off (WSDR_MT_TX=dry,fast,power=80). End a: a PC with the stand-in for the card (senders.Clock). Packets over Ethernet (--cable).
+One run each. What the card buffers is not in the ping times.
+
+Without the module (vfio.sh up)
+35 s, pings only: 157 of 157 with 56 bytes, 0.57 ms mean; 158 of 158 with 1372, 1.86 ms. b: 1100 packets out, 1072 in, 0 lost, 1099 gaps (silence between packets), 0 late. Both ends "the time is over"
+28 s, --drift 40 and -25, load.py 4 Mbit/s both ways for 10 s: 3571 of 3571 each way, one-way 2.9 and 1.9 ms later than the quickest at most; ping beside it 179 of 179, 1.3 ms.
+  b tuned once (a second stream), 4218 packets out, 4190 in, 0 lost, 0 late
+Ended by force (kills.sh), s after the start; each time nothing was left running and no error was logged:
+  wblink.py, SIGKILL at 0.3 (before the stream), 1.1, 2.5, 4: the helper stopped the stream and restored 329 rf and 29 or 30 mcu registers
+  wsdr_mtcard, SIGKILL at 3, 4.2: mt-card-guard restored 359 registers, reset the chip, 72 ms; wblink.py ended with 1
+  SIGINT at 3, SIGTERM at 3.6: ended as always
+WSDR_MT_TX "on", "dry", "" and "on,fast" without --on-air: refused before the card is opened
+vfio.sh down while the link ran: refused. Afterwards: Wi-Fi back
+
+With the module (built from this commit, sdr_tx=N sdr_tx_fast=Y sdr_tx_mt7921_power=80)
+16 s, --drift 40 and -25: 392 of 392 pings with 1200 bytes, 1.36 ms; b tuned once, 606 out, 562 in, 0 lost, 0 late. Without sdr_tx_mt7921_power: refused, and it says why
+
+The runs above were before the review. Once more with senders.py as it is now, and vfio.sh as it was after the first review
+vfio.sh up, down, up, down: Wi-Fi back each time, driver_override empty again. 18 s, --drift 40 and -25: 389 of 389 pings with 1200 bytes, 1.47 ms; b tuned once, 653 out, 626 in, 0 lost, 0 late. kills.sh: 8 of 8 in order, no error logged
+With the module, end b alone for 4 s, nobody at the other end: 99 packets out, 0 late. The 4 Mbit/s were not repeated
+
+MT7922 as end a (PC with 12 cores, kernel 7.0.0-48, core 0 left out), end b the stand-in on the J4125, WSDR_MT_TX=dry,fast,power=80, one run of 59 s in all
+Connected to a network: vfio.sh up refused. After `nmcli device disconnect` it took the card, Bluetooth off
+24 s, --drift 40 and -25, load.py 4 Mbit/s both ways for 9 s: 3214 of 3214 each way, one-way 0.4 and 1.6 ms later than the quickest at most; ping beside it 159 of 159, 1.3 ms (what the card buffers is not in it).
+  a tuned once, 3763 packets out, 3715 in, 0 lost, 0 late
+SIGKILL to wblink.py at 0.3, 1.1 (both before the stream), 2.5, 4 s; to wsdr_mtcard at 3, 4.2; SIGINT at 3, SIGTERM at 3.6: nothing left running, no error, 315 or 342 rf and 28 to 30 mcu registers restored, mt-card-guard 372 in 69 and 70 ms
+4 s once more: 147 packets out, 0 late. vfio.sh down: Wi-Fi interface and Bluetooth (on) back. The network did not come back by itself within 20 s, although autoconnect was on; `nmcli device connect` did it. Not looked into: probably the disconnecting by hand
+Not tried: the card under load, receiving, on the air
+
+MT7921, end b alone (nobody at the other end), with all scripts as they are now (but for comments)
+sdr-up.sh, 5 s, sdr-down.sh: 124 packets, 0 late. vfio.sh up, 5 s, down: 124 packets, 2024 samples late (0.4 ms), the only run of this day with any
+Looked for again, without the module: 7 runs of 5 s, 4 of 8 s with pings (about 345 packets each), 5 of 4 s right after vfio.sh up: 0 late in all 16. With the module, 4 of 4 s right after sdr-up.sh: 0 late
+On the air it would damage a packet. The cause isn't known; with the module the MT7922 had it in 2 of 9 rehearsals (2026-12-26-short-delay/packet-sizes.txt), the MT7921 never

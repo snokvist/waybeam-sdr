@@ -3,6 +3,7 @@
 """The parts that need no radio and no root.   python3 -I test_link.py"""
 import json, os, signal, struct, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import numpy as np, flows, follow, formats, senders, wblink
+assert 'sdr_tx' not in sys.modules; sys.path.append(senders.TOOLS); import sdr_tx, fcntl          # (link/ alone is enough without a card)
 bad = 0
 def ok(what, x):
     global bad; bad += not x; print('ok  ' if x else 'FAIL', what)
@@ -70,17 +71,55 @@ R = b'{"seq":1,"khz":4,"n":9}'; L.packet(pk(1, 1, 1, R), 0., -40); L.follow.hear
 # the I/Q turns the right way
 y = [(lambda v: v[::2] + 1j * v[1::2])(np.frombuffer(w.modulate(bytes(range(200)), 1, 'qpsk12', k), '<i2').astype(float)) for k in (0., 50.)]; z = y[1] * y[0].conj(); fs = np.arange(-100, 101.); ok('+50 kHz are +50 kHz', fs[np.argmax([abs(np.sum(z * np.exp(-2e3j * np.pi * f * np.arange(len(z)) / w.rate))) for f in fs])] == 50)
 # the card, made up: it fits the driver's permission, and is closed whatever happens
-d = tempfile.mkdtemp(); keep = senders.P, senders.DRY, senders.DEV, senders.fcntl.ioctl; senders.P, senders.DRY, senders.DEV = d + '/', d + '/dry', d + '/dev'; put = lambda n, v: open(d + '/' + n, 'w').write(v); [put(n, v) for n, v in (('sdr_tx_fast', 'Y'), ('sdr_tx', 'N'), ('dev', ''))]
+d = tempfile.mkdtemp(); keep = senders.P, senders.DRY, senders.DEV, fcntl.ioctl; senders.P, senders.DRY, senders.DEV = d + '/', d + '/dry', d + '/dev'; put = lambda n, v: open(d + '/' + n, 'w').write(v); [put(n, v) for n, v in (('sdr_tx_fast', 'Y'), ('sdr_tx', 'N'), ('dev', ''))]
 def no(*a):
     try: senders.Card(*a); return False
     except RuntimeError: return True
 C1 = senders.Card(5825, 0, False); dry = open(d + '/dry').read(); ok('the driver must not be able to transmit in a dry run, and the other way round', no(5825, 0, True) and dry == 'Y' and not no(5825, 0, False) and (put('sdr_tx', 'Y'), no(5825, 0, False))[1])
-calls = []; args = {}; senders.fcntl.ioctl = lambda fd, n, *a: (os.fstat(fd), calls.append(n), args.update({n: a})); C1.fmt_rate = 7500000; fds = lambda: len(os.listdir('/proc/self/fd')); n0 = fds()
+calls = []; args = {}; fcntl.ioctl = lambda fd, n, *a: (os.fstat(fd), calls.append(n), args.update({n: a})); C1.fmt_rate = 7500000; fds = lambda: len(os.listdir('/proc/self/fd')); n0 = fds()
 def boom(): yield b'\0' * 400, .1; raise ValueError
 try: C1.stream(boom(), 0.); caught = False
 except ValueError: caught = True
-ok('an error while sending closes the card', caught and fds() == n0); C1.gain = 7; C1.stream(iter([(b'\0' * 400, .1)]), 12.); ok('tuned to the channel plus the offset, with the strength asked for', args[senders.TUNE][0] == struct.pack('<Q', 5825012000) and args[senders.TX_GAIN][0] == struct.pack('<I', 7)); ok('tuning, strength, start, stop, closed', calls[-6:] == [senders.TUNE, senders.TX_GAIN, senders.TX_AHEAD, senders.TX_LEAD, senders.TX_START, senders.TX_STOP] and fds() == n0); senders.fcntl.ioctl = keep[3]; senders.P, senders.DRY, senders.DEV = keep[:3]
-import glob; put('chip', '0x7961'); put('sdr_tx', 'Y'); put('dry', 'Y'); keep2 = glob.glob; glob.glob = lambda *a: [d + '/chip']; senders.P, senders.DRY = d + '/', d + '/dry'; ok('an MT7921 sends on any channel', not no(5825, 80, True) and open(d + '/dry').read() == 'N' and not no(5745, 80, True)); glob.glob = keep2; senders.P, senders.DRY = keep[:2]
+ok('an error while sending closes the card', caught and fds() == n0); C1.gain = 7; C1.stream(iter([(b'\0' * 400, .1)]), 12.); ok('tuned to the channel plus the offset, with the strength asked for', args[senders.TUNE][0] == struct.pack('<Q', 5825012000) and args[senders.TX_GAIN][0] == struct.pack('<I', 7)); ok('tuning, strength, start, stop, closed', calls[-6:] == [senders.TUNE, senders.TX_GAIN, senders.TX_AHEAD, senders.TX_LEAD, senders.TX_START, senders.TX_STOP] and fds() == n0); fcntl.ioctl = keep[3]; senders.P, senders.DRY, senders.DEV = keep[:3]
+import glob; put('chip', '0x7961'); put('sdr_tx', 'Y'); put('dry', 'Y'); keep2 = glob.glob; glob.glob = lambda *a: [d + '/chip']; senders.P, senders.DRY, senders.DEV = d + '/', d + '/dry', d + '/dev'; ok('an MT7921 sends on any channel', not no(5825, 80, True) and open(d + '/dry').read() == 'N' and not no(5745, 80, True)); glob.glob = keep2; senders.P, senders.DRY, senders.DEV = keep[:3]
+# the same without the module: a made-up helper
+class Vfio:
+    slow = True; made = []
+    def __init__(s): s.calls = []; s.open = True; Vfio.made.append(s)
+    fails = {}
+    def ctl(s, n, a):
+        s.calls.append(n); s.args = {**getattr(s, 'args', {}), n: s.args.get(n, []) + [bytes(a)] if hasattr(s, 'args') else [bytes(a)]}
+        if n in s.fails: raise OSError(s.fails[n], 'made up')
+        if n == senders.TX_STOP: a[:] = struct.pack(senders.RES, 5, 4, 3, 2, 1)
+        return 0
+    def write(s, p):
+        s.calls.append('w')
+        if 'w' in s.fails: raise OSError(s.fails['w'], 'made up')
+        return min(len(p), 300)
+    def close(s): s.open = False
+def says(env, on_air):
+    os.environ.pop('WSDR_MT_TX', None); env is None or os.environ.update(WSDR_MT_TX=env)
+    try: senders.Card(5745, 80, on_air); return ''
+    except RuntimeError as e: return str(e)
+senders.DEV = d + '/none'; keep3 = sdr_tx.Vfio; sdr_tx.Vfio = Vfio
+ok('without the module: nothing is opened unless WSDR_MT_TX fits', all(says(e, a) for e, a in ((None, False), (None, True), ('on', True), ('dry', False), ('dry,fast', True), ('on,dry,fast', True), ('on,fast', False), ('fast', True))) and not Vfio.made)
+ok('and it opens when it fits', not says('on, fast', True) and not says('dry,fast', False) and not says('on,dry,fast', False) and not says('fast,power=0', False) and len(Vfio.made) == 4)
+Vfio.made.clear(); C = senders.Card(5745, 80, False); C.fmt_rate = 5333333; one = [senders.TUNE, senders.TX_GAIN, senders.TX_AHEAD, senders.TX_LEAD, senders.TX_START, 'w', 'w', senders.TX_STOP]
+[C.stream(iter([(b'\0' * 400, .1)]), k) for k in (12., 0.)]; V = Vfio.made[0]; ok('one card for two streams', len(Vfio.made) == 1 and V.open and V.calls == one * 2 and V.args[senders.TUNE] == [struct.pack('<Q', 5745012000), struct.pack('<Q', 5745000000)] and C.rate == 16e6 / 3)
+try: C.stream(boom(), 0.); caught = False
+except ValueError: caught = True
+ok('an error while sending closes it, and the next stream opens it again', caught and not V.open and C.stream(iter([]), 0.) is not None and len(Vfio.made) == 2); C.close(); ok('closed at the end', not Vfio.made[1].open)
+def fail(**k):
+    Vfio.fails = {getattr(senders, n, n): e for n, e in k.items()}; Vfio.made.clear(); C.card = None; signal.setitimer(signal.ITIMER_REAL, 60)
+    try: r = C.stream(iter([(b'\0' * 400, .1)]), 0.)
+    except Exception as e: r = e
+    left = signal.setitimer(signal.ITIMER_REAL, 0)[0]; return r, Vfio.made[0].open, left > 0
+r, still, clock = fail(TX_GAIN=22); ok('too much strength: it says what allows it, and closes', isinstance(r, RuntimeError) and 'power=80' in str(r) and not still)
+r, still, clock = fail(TX_GAIN=19); ok('a card that is gone is no question of strength', isinstance(r, OSError) and r.errno == 19 and not still)
+r, still, clock = fail(w=32); ok('it ended by itself: the reason comes, and the card stays', r['end'] == 4 and r['samples'] == 5 and still and clock)
+r, still, clock = fail(TX_STOP=5); ok('a stop that fails: closed, without the clock that would end the program first', r['errno'] == 5 and not still and not clock)
+Vfio.fails = {}
+sdr_tx.Vfio = keep3; senders.DEV = keep[2]; os.environ.pop('WSDR_MT_TX', None)
 # what only the air needs
 ok('on the air the frequency is followed', link('--on-air', '--usb', '2-1', '--rxdemo', 'x').tracks and not link().tracks); L = link('--cable', 'x', '--drift', '0'); L.number = 65535; g = L.packets(); next(g); next(g); ok('packet numbers start over', L.number == 1)
 L = link('--cable', 'x', '--drift', '0'); [L.packet(pk(k, 1, 1, b'{"seq":%d,"khz":0,"n":13,"evm":-20}' % k), 0., -40) for k in range(1, 5)]; ok('heard poorly: the transmitter is begun anew, once', list(L.packets()) == [] and L.n['begun anew'] == 1 and next(L.packets()) and L.n['begun anew'] == 1)

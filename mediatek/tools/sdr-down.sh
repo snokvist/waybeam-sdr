@@ -28,9 +28,10 @@ fi
 modprobe btusb
 rfkill unblock bluetooth
 if [ -e /run/mt7922-bt-on ]; then	# it was on before sdr-up.sh; bluetoothd doesn't always switch it back on
-	for _ in $(seq 20); do
-		bluetoothctl show 2>/dev/null | grep -q 'Powered: yes' && break
-		sleep 0.5; bluetoothctl power on >/dev/null 2>&1
+	for _ in $(seq 10); do
+		bt=$(timeout 5 bluetoothctl show 2>/dev/null); [ $? = 124 ] && break	# (no bluetoothd)
+		[[ $bt == *'Powered: yes'* ]] && break
+		sleep 0.5; timeout 5 bluetoothctl power on >/dev/null 2>&1
 	done
 	rm -f /run/mt7922-bt-on
 fi

@@ -153,7 +153,7 @@ def main():
     L.t0 = now()
     print(f'wblink {o.end}: {o.name} up, {"ON AIR" if o.on_air else "cable"}, {o.format} {o.mode}, {fmt.rate / 1e6:.3f} MS/s', flush=True)
     try: res = L.run()
-    finally: receiver and receiver.stop()
+    finally: receiver and receiver.stop(); hasattr(tx, 'close') and tx.close()
     F = L.follow; print(json.dumps(dict(end=L.why, seconds=round(now() - L.t0, 1), **L.n, dropped=L.q.dropped, damaged=receiver.bad if receiver else 0, lo_ppm=None if F.cold is None else round(F.cold / o.tx_mhz * 1e3, 2), streams=res[-5:])), flush=True)
     os._exit(0 if L.why in ('the time is over', 'asked to') else 1)          # (a thread may still wait in read())
 
