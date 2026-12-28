@@ -342,3 +342,8 @@
 
 - `MT7921_SDR_TX_LEAD`: a packet after a pause goes over the silence waiting in the card, not behind it: 0.5 instead of 2.6 ms from write() to the DAC on an MT7922, 0.36 instead of 3.3 on an MT7921. Off by default; without it the driver does what it did (compared in a simulation, 895 random settings, and 600 more with the final version).
 - The driver looks whether the transmitter is still on before it reads the play position, not between that and placing a packet by it, nor between two pieces of a packet: the place was 0.1 ms and more too near every 10 ms (`evidence/2026-12-26-tx-lead/held-up.txt`).
+
+## 2026-12-27 — The transmit channel list is gone
+- The owner's decision: which frequencies may be used is for the user to know. The module transmits wherever TUNE goes in 2.4 and 5 GHz;
+  `Receiver::tx_ranges()` replaces `tx_frequencies()`; the link takes an MT7921 on any channel. Dry on both cards over both bands, on air
+  outside 5250 to 5725 MHz. The MT7921 is weak at 2.4 GHz. FINDINGS "Any frequency of 2.4 and 5 GHz", `evidence/2026-12-27-tx-any-frequency/`.

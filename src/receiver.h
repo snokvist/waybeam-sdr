@@ -262,28 +262,28 @@ public:
   bool is_open() const { return _open; }
   RxCaps caps() const { return _caps; }
 
-  // Transmit stream, MT7922 and MT7921, and only if RxCaps::tx: its module holds it to tx_frequencies(), for tests the owner has approved.
+  // Transmit stream, MT7922 and MT7921, and only if RxCaps::tx. On any frequency in tx_ranges(): which ones may be used is for the user to know.
   // Not while receiving (stop() first). Between tx_start and tx_stop the transmitter is on: what tx_write gets goes out as it comes,
   // up to 57 ms later at 5 MS/s, and silence while there is nothing. gain_db: 0 (the lowest power) to RxCaps::tx_gain_max, clamped;
   // measured with samples up to 1/4 of full scale. tx_start throws std::invalid_argument for a rate out of range or a
-  // frequency not in the list, std::runtime_error when it can't transmit.
+  // frequency outside tx_ranges(), std::runtime_error when it can't transmit.
   // ahead: for a short delay, how many samples may still wait when tx_write takes the next ones, 2048 to 262144 (no limit;
   // a module without MT7921_SDR_TX_AHEAD takes only that).
-  // freq: one of tx_frequencies(), Hz, or up to kTxOffHz beside it, for the difference between two crystals (in the LO, so that the
-  // leftover carrier stays at the signal's centre); an older module takes fewer of them (kTxHz always) and none beside, and throws there.
+  // freq: Hz. The difference between two crystals belongs here, not into the samples: the leftover carrier then stays at the signal's
+  // centre. An older module takes a few channels only (kTxHz always, on the MT7922) and throws elsewhere.
   void tx_start(double rate, double gain_db = 0, uint32_t ahead = 262144, double freq = kTxHz);
   // Against the carrier in the band of freq (2.4 or 5 GHz): added to all that is sent there from the next tx_start on, silence included; full scale is
   // 1, at most kTxNullMax each. It replaces what mediatek/tools/tx_null.py measured and set, and the module keeps it until sdr-down, for
   // other programs too.
   void tx_null(double i, double q, double freq = kTxHz);
   static constexpr double kTxNullMax = 0.125;
-  std::vector<double> tx_frequencies() const; // Hz; empty: this one doesn't transmit
+  std::vector<std::pair<double, double>> tx_ranges() const; // Hz, from and to; empty: this one doesn't transmit
   // Interleaved int16 I, Q, n samples: how many were taken (at most 131072), 0 after timeout_us, or -1: the stream has ended by
   // itself and the transmitter is off, unless the card failed; tx_stop() tells why, then tx_start() again.
   long tx_write(const int16_t *iq, size_t n, long timeout_us);
   bool tx_ready(long timeout_us); // the next tx_write takes 131072 samples at once, or says that the stream has ended
   TxResult tx_stop(); // sends what is left first. A receive stream right after it begins 0.3 s later (the module waits)
-  static constexpr double kTxHz = 5805e6, kTxMinRate = 50e3, kTxOffHz = 100e3; // (kTxHz: the MT7922's default; the MT7921's is 5745)
+  static constexpr double kTxHz = 5805e6, kTxHzMt7921 = 5745e6, kTxMinRate = 50e3; // (the defaults of the two cards)
 
   void start(BankSink sink); // worker thread; no-op if running (after Lost/Error: a new worker)
   void stop();               // joins the worker
