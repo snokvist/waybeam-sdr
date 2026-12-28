@@ -2,18 +2,20 @@
 # SPDX-License-Identifier: MIT
 """Take the carrier off the MT7922's transmit signal: measure what is left of it and give the driver the correction (MT7921_SDR_TX_NULL).
 TRANSMITS a tone for 1 s, then 0.4 s to check it; owner-approved tests only. SDR mode must be up with SDR_TX=1. The best value changes
-from one start of SDR mode to the next, so run it after each. The driver keeps it until sdr-down.
-It is right only where the receiver stands: elsewhere 3 to 4 steps were left (2026-12-25).
+from one start of SDR mode to the next, so run it after each. The driver keeps it until sdr-down. Without the driver (the card on vfio-pci) it would be gone
+with this program: there use sdr_tx.py --null, which does the same and then sends.
+It is right only where the receiver stands: elsewhere 3 to 4 steps were left (2026-12-25), or the carrier was 4 to 8 dB stronger than without a correction (2026-12-27,
+evidence/2026-12-27-carrier-elsewhere): measure where the signal is to be received.
 
 usage: tx_null.py RXTEST USB_BUS [--port P] [--mhz MHZ] [--gain GAIN] [--rxgain DB] [--dir DIR]     needs numpy
        tx_null.py --sim                                                                              only the arithmetic, nothing is sent
-RXTEST: wsdr_rxtest of wifi-sdr, which records with an RTL8812BU on USB_BUS, 5 MHz below MHZ (default 5805). DIR: for the recording, up to
+RXTEST: wsdr_rxtest of wifi-sdr, which records with an RTL8812BU on USB_BUS (USB 3, or wsdr_usbmode --to 3: over USB 2 the samples have gaps), 5 MHz below MHZ (default 5805). DIR: for the recording, up to
 2 GB, deleted afterwards. Take the 8812bu lock first. Nothing is sent if somebody else is on the channel for more than 5 % of the 0.8 s before.
 
 How: 1 MHz beside the carrier runs a tone; to it 0, +16, -16 DAC steps in I and +16, -16 in Q are added, a fifth of a second each. The carrier's five powers
 against the tone's give the two parts of what is left, to about half a step (the reading varies by 1 dB within a tone).
 """
-import argparse, fcntl, os, shutil, signal, struct, subprocess, sys, tempfile, time
+import argparse, os, shutil, signal, struct, subprocess, sys, tempfile, time
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sdr_tx as T
@@ -93,18 +95,30 @@ def sim():
     x = np.frombuffer(tone(5e6, [0, STEP], 1), '<i2'); print('tone', len(x) // 2, 'samples, highest', abs(x.astype(int)).max()); return worst < .2
 
 
-def main():
+def raster(mhz):
+    """The nearest frequency whose receiver, OFF below, is on its 5 MHz raster (else it stands beside, and the carrier isn't where it is looked for)"""
+    return 5 * round(mhz / 5) if mhz > 3000 else min(2477, max(2417, 2417 + 5 * round((mhz - 2417) / 5)))
+
+
+def options(argv=None):
     a = argparse.ArgumentParser(usage=__doc__.replace('%', '%%'), add_help=False); a.add_argument('rxtest'); a.add_argument('bus'); a.add_argument('--port', default='1'); a.add_argument('--mhz', type=int, default=5805)
-    a.add_argument('--gain', type=int, default=0); a.add_argument('--rxgain', default='0'); a.add_argument('--dir'); o = a.parse_args(); rate = 5e6; qg = (15729 if o.mhz > 3000 else 16938) / 16384
-    out = tempfile.mkdtemp(prefix='tx_null-', dir=o.dir or os.path.expanduser('~/.cache')); path = out + '/rx'; say = lambda *s: print(*s, flush=True); rx = None
+    a.add_argument('--gain', type=int, default=0); a.add_argument('--rxgain', default='0'); a.add_argument('--dir'); return a.parse_args(argv)
+
+
+def run(o, card=None):
+    """True: the correction is set. CARD: an open one (sdr_tx.Vfio), else the module's is opened for each step"""
+    say = lambda *s: print(*s, flush=True); rate = 5e6; qg = (15729 if o.mhz > 3000 else 16938) / 16384
+    if o.mhz != raster(o.mhz): say(f"tx_null.py: {o.mhz} MHz is not on the receiver's raster, {raster(o.mhz)} is"); return False
+    if card and card.slow: say('tx_null.py: not on an MT7921, whose carrier wanders'); return False
+    out = tempfile.mkdtemp(prefix='tx_null-', dir=o.dir or os.path.expanduser('~/.cache')); path = out + '/rx'; rx = None
 
     def null(i, q):
-        fd = os.open('/dev/mt7921_sdr', os.O_RDWR)
-        try: fcntl.ioctl(fd, T.TUNE, struct.pack('<Q', o.mhz * 1000000)); fcntl.ioctl(fd, TX_NULL, struct.pack('<hh', round(64 * i), round(64 * q)))
-        finally: os.close(fd)
+        c = card or T.Module()
+        try: c.ctl(T.TUNE, struct.pack('<Q', o.mhz * 1000000)); c.ctl(TX_NULL, struct.pack('<hh', round(64 * i), round(64 * q)))
+        finally: card or c.close()
 
-    def wait(t):
-        end = time.time() + 5
+    def wait(t, most=5):
+        end = time.time() + most
         while time.time() < end:
             try:
                 r = Recording(path)
@@ -115,19 +129,19 @@ def main():
         raise RuntimeError('the receiver does not run: ' + open(out + '/log').read()[-300:])
 
     def send(parts):
-        t0 = time.time(); r = T.stream([tone(rate, parts, qg)], rate, o.gain, mhz=o.mhz); t1 = time.time()
+        t0 = time.time(); r = T.stream([tone(rate, parts, qg)], rate, o.gain, mhz=o.mhz, card=card); t1 = time.time()
         if r['end'] != 1 or r['errno'] or r['cuts'] or r['gaps']: raise RuntimeError(f'not sent as it should be: {r}')
         return measure(wait(t1 + .1), t0, len(parts))
     ok = touched = False; first = []
     try:
         signal.signal(signal.SIGTERM, lambda *_: sys.exit('stopped'))
         if len(os.sched_getaffinity(0)) == os.cpu_count(): os.sched_setaffinity(0, T.quiet_cpus())
-        with open(out + '/log', 'w') as f: rx = subprocess.Popen([o.rxtest, '--pid', '0xb812', '--bus', o.bus, '--port', o.port, '--freq', str(int(o.mhz * 1e6 - OFF)), '--rate', '2', '--gain', o.rxgain, '--seconds', '15', '--rec', path, '--rec-format', 'u64'], stdout=f, stderr=subprocess.STDOUT)
+        with open(out + '/log', 'w') as f: rx = subprocess.Popen([o.rxtest, '--pid', '0xb812', '--bus', o.bus, '--port', o.port, '--freq', str(int(o.mhz * 1e6 - OFF)), '--rate', '2', '--gain', o.rxgain, '--seconds', '20', '--rec', path, '--rec-format', 'u64'], stdout=f, stderr=subprocess.STDOUT)
         def check(when):
             t = time.time(); r = wait(t + .8); i, j = np.searchsorted(r.t, [t, t + .8]); why = busy(r, i, j, float(o.rxgain)); l = line(r, i, j)
             if first and not why and l > first[0] + 6: why = f'a carrier is left, {l - first[0]:.0f} dB over before'
             first.append(l); say(f'{o.mhz} MHz {when}: {why or "quiet"}, strongest line at the carrier {l:.0f} dBFS'); return why
-        wait(time.time())
+        wait(time.time(), 12)                                               # (an RTL8812BU takes 5 s to start)
         if check('before'): raise RuntimeError('nothing sent')
         touched = True; null(0, 0)
         P = send(STEP * np.array([0, 1, -1, 1j, -1j])); i, q, size = solve(P); say(f'carrier against the tone: {db(np.array(P)).round(1)} dB; left: I {i:+.2f}, Q {q:+.2f} DAC steps')
@@ -141,13 +155,19 @@ def main():
     finally:            # Ctrl-C and SIGTERM too
         if touched and not ok:
             try: null(0, 0); say('no correction set')
-            except OSError as e: say(f'an unchecked correction may still be set: {e}')
+            except OSError as e: say('no correction set: the card is closed' if card else f'an unchecked correction may still be set: {e}')
         if rx and rx.poll() is None:
             rx.send_signal(signal.SIGINT)
             try: rx.wait(5)
             except subprocess.TimeoutExpired: rx.kill(); rx.wait()
         shutil.rmtree(out, ignore_errors=True)
-    sys.exit(not ok)
+    return ok
+
+
+def main():
+    o = options()
+    if not os.path.exists(T.DEV): sys.exit('tx_null.py: SDR mode is off (tools/sdr-up.sh). For a card on vfio-pci: sdr_tx.py --null')
+    sys.exit(not run(o))
 
 
 if __name__ == '__main__': sys.exit(not sim()) if sys.argv[1:] == ['--sim'] else main()

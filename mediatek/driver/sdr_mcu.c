@@ -30,6 +30,7 @@ bool sdr_cmd(struct mt7921_sdr *s, u32 cmd, unsigned int ms)
 		return false;
 	mt76_wr(dev, mb + SDR_MB_CMD, cmd);
 	for (;;) {
+		bool late = time_after(jiffies, end);	/* before the look: this thread may be held up between the two */
 		/* Under the ICAP grant a SYSRAM read returns a stale bus value; the canary,
 		 * read last, vouches for the two reads before it. */
 		u32 n = mt76_rr(dev, mb + SDR_MB_DONE), state = mt76_rr(dev, mb + SDR_MB_STATE);
@@ -40,7 +41,7 @@ bool sdr_cmd(struct mt7921_sdr *s, u32 cmd, unsigned int ms)
 			if (state != 1)
 				break;
 		}
-		if (time_after(jiffies, end))
+		if (late)
 			break;
 		/* A command takes the program well under a millisecond: poll finely for ~5 ms,
 		 * then every 10 ms as before (a GAIN is ~32 commands: at 10 ms each ~0.3 s). */

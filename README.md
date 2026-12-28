@@ -55,7 +55,7 @@ channels and 43 of 80 on one; switched off (`setDCOffsetMode`), 80 MS/s still ga
 of one channel does it by itself) halves the bus and CPU load. The Soapy module starts at 40 MS/s, `RxSettings` at 2.5; at 2.5 a frequency more than 1.25 MHz from the 5 MHz raster is out of reach. The load: on a Celeron J4125, a SoapySDR client included, 213 % of a core at 40 MS/s, 122 at 20, 109 at 10, 85 at 2.5; with both channels 231, 214, 192 and 169.
 ⁶ 2.4 GHz only, and through a class of its own (`src/cyw43.h`), not `Receiver` or the Soapy module: [`cypress/`](cypress/README.md).
 ⁷ `--pid 0x7961`, on 2.4 and 5 GHz, no kernel module and no vendor firmware: devourer starts the program (`DEVOURER_MT7921U`), `src/mt7921u/` does the rest.
-Not in a PC whose PCIe card is in SDR mode, unless `bus`, `port` or an fd picks it; one at a time in a program; receive only. The kernel's `mt7921u` is taken off the adapter and gets it back
+Not in a PC whose PCIe card is in SDR mode or on `vfio-pci`, unless `bus`, `port` or an fd picks it; one at a time in a program; receive only. The kernel's `mt7921u` is taken off the adapter and gets it back
 at the end. Both chains at 40 MS/s, or one at 80, are 320 MB/s, and about 326 is the most that came: a slower host or a shared hub may lose samples, and `RxSettings::one_chain` halves it at 40 MS/s too. Measured on one adapter, an EDUP AX3000 (Linux): 20 s of 320 MB/s without a loss, and analog video from both without the
 zero runs of FINDINGS.
 
@@ -120,11 +120,31 @@ packets with silence between them (`Receiver::tx_start`, and a TX channel in the
 with the chip's bus overclocked while transmitting (`SDR_TX_FAST=1 tools/sdr-up.sh`), which makes every rate cleaner.
 In SoapySDR and GNU Radio: stream argument `tx_convert=1` brings any signal to the highest rate (fewer and weaker copies beside it), the gain goes from -30 to 9.5 dB, and the DC offset takes the carrier off (0 leaves what
 `mediatek/tools/tx_null.py` has set, unless the program has set another value before). GNU Radio's sink drops the first tagged packet of a program: send one that doesn't matter first.
-It transmits on any frequency from 2390 to 2500 and 5150 to 5925 MHz (5805 by default; older kernel modules: a few channels only), from the lowest power (the default) to 9.5 dB above it (measured at 5805 MHz, with full samples only to 6), and only when loaded with `SDR_TX=1 mediatek/tools/sdr-up.sh`. **Nothing checks whether a frequency or power is legal where you are: that is for you to know.** 5250 to 5725 MHz is shared with radar in many countries, and nothing here looks for radar.
+It transmits on any frequency from 2390 to 2500 and 5150 to 5925 MHz (5805 by default; older kernel modules: a few channels only), from the lowest power (the default) to 9.5 dB above it (measured at 5805 MHz, with full samples only to 6), and only when loaded with `SDR_TX=1 mediatek/tools/sdr-up.sh` (without the module: `WSDR_MT_TX`, below). **Nothing checks whether a frequency or power is legal where you are: that is for you to know.** 5250 to 5725 MHz is shared with radar in many countries, and nothing here looks for radar.
 
 The MT7921 transmits in the same way (`pid=0x7961`; module loaded with `SDR_TX=1 SDR_TX_MT7921=1`, for more than the lowest power `SDR_TX_MT7921_POWER=80`), from 2390 to 2500 and 5150 to 5945 MHz (5745 by default; at 2.4 GHz it is much weaker): 50 kS/s to 3.95 MS/s, or 5.85 with
 `SDR_TX_FAST=1`. It is clean where a sample lasts a multiple of 8 of its processor's cycles (measured at 5.333, 2.667 and 1.333 MS/s): use `tx_convert=1`, which brings most rates up to exactly 5.333 MS/s, or to 3.2 without `SDR_TX_FAST=1`. Set `SDR_TX_FAST=1`: with it 2.667 MS/s gave 25 dB SNR, without it 3.2 MS/s gave 17 (whether the clock or the rate does it isn't known). Measured at the other end of a link: 20 dB SNR, as with `mediatek/tools/` (`evidence/mt7921-soapy-tx/`).
 Put the difference between two crystals into the frequency, not into the samples, or the leftover carrier lands on the signal.
+
+### The PCIe cards without the kernel module (experimental)
+
+On Linux an MT7922 or MT7921 that is bound to `vfio-pci` is used straight from the program (`WSDR_MT_VFIO`, on when the devourer submodule can start a program on them): no module, no `/dev/mt7921_sdr`. It needs an IOMMU, and
+the rights to `/dev/vfio`. The program has a second process, `mt-card-guard`, that puts the card back in order if it is killed; don't kill both. Transmitting is off unless `WSDR_MT_TX` allows it:
+
+| `WSDR_MT_TX=` | With the module |
+|:--|:--|
+| `on` | `SDR_TX=1` (and `SDR_TX_MT7921=1`) |
+| `on,fast` | `SDR_TX_FAST=1` as well |
+| `on,power=80` | `SDR_TX_MT7921_POWER=80`; here it limits the MT7922 too. Without it: 0 on the MT7921, 80 on the MT7922 |
+| `dry` | all but the transmitter |
+
+It is the module's own code (`mediatek/driver/sdr_tx.c`), so rates, frequencies and signal are the same. `mediatek/tools/sdr_tx.py` works there too, through a helper that has the card meanwhile (`cmake --build build --target wsdr_mtcard`), and SoapySDR lists the card. Differences: a carrier correction ends with the program, so instead of
+`tx_null.py` use `sdr_tx.py --null`, which measures it and then sends; `Receiver` and SoapySDR take a known one as before; without
+real-time rights (`rtprio` or CAP_SYS_NICE) a transmission may break off on a busy PC. Transmitting was tried on one MT7921 and one MT7922, at the lowest strength on air (2026-12-27). On the MT7921 use `on,fast`: without it the image of the signal is 8 dB stronger in about two of three start-ups, with the module too.
+
+**Receiving on an MT7922: a PC under heavy load may leave the card dead until the PC is switched off and unplugged,** and it is often the PC's own Wi-Fi and Bluetooth. Seen twice, both times with devourer's test program and a much
+smaller buffer than here (cause unknown: "Open" in devourer's `docs/mt7921.md`), not with this program. The buffer here lasts about 10 ms at full rate. So give the program real-time rights, don't load the PC to the limit meanwhile, and
+don't suspend the program (Ctrl-Z, a debugger) while it receives. A card that was on `vfio-pci` from boot, so that `mt7921e` never had it, is untried.
 
 ## Front ends
 

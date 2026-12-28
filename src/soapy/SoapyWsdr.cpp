@@ -9,7 +9,7 @@
 //   gqrx: device string  soapy=0,driver=wsdr      SDR++: SoapySDR source, device "wsdr"
 //   adapter: pid=0xb812 (8812BU, the default when several are plugged in), pid=0xc812 (8812CU), pid=0xa81a (8812EU)
 //            or pid=0x0616 (MT7922), pid=0x7961 (MT7921): listed while the kernel module in mediatek/ has it in SDR mode
-//            (/dev/mt7921_sdr);
+//            (/dev/mt7921_sdr), or while it is bound to vfio-pci (no module; needs the rights to /dev/vfio);
 //            bus=N [port=P] picks one of several (as SoapySDRUtil --find lists them)
 // The client opens the adapter itself, so it needs USB access: install tools/70-wsdr.rules (udev) or
 // run the client as root. Keep the rtw88 guard ON so the kernel driver does not claim the adapter.
@@ -811,7 +811,7 @@ private:
     SoapySDR::logf(lost || failed ? SOAPY_SDR_WARNING : SOAPY_SDR_INFO, "wsdr: %llu of %llu samples passed to the card, %u gaps%s",
                    static_cast<unsigned long long>(r.samples), static_cast<unsigned long long>(_tx_written), r.gaps,
                    r.end == 1 ? "" : r.end == 4 ? "; the PC fed it too slowly" : r.end == 6 ? "; nothing written for 10 s"
-                   : r.end == 7 ? "; the transmitter went off" : r.end == 0 ? "; the card failed and may still transmit: run sdr-down.sh" : "; cut off");
+                   : r.end == 7 ? "; the transmitter went off" : r.end == 0 ? "; the card failed and may still transmit: close the program, or run sdr-down.sh with the kernel module" : "; cut off");
     return failed ? SOAPY_SDR_STREAM_ERROR : lost ? SOAPY_SDR_UNDERFLOW : 0;
   }
   const char *link() const { return mt() ? "PCIe" : _caps.superspeed ? "USB 3" : "USB 2"; }
@@ -931,8 +931,14 @@ SoapySDR::KwargsList find_wsdr(const SoapySDR::Kwargs &args) {
   const uint16_t card = mt_card_pid();
   if (card && !args.count("bus") && !args.count("port") && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == card))
     out.push_back({{"driver", "wsdr"}, {"label", std::string(mt_chip(card).name) + " :: PCIe, SDR mode"}, {"pid", mt_chip(card).pid}});
-  else if (!card && !args.count("bus") && !args.count("port") && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == kPidMt7921) && mt_usb_present())
-    out.push_back({{"driver", "wsdr"}, {"label", "MT7921 :: USB"}, {"pid", mt_chip(kPidMt7921).pid}});
+  if (!card && !args.count("bus") && !args.count("port")) // in the order Receiver::open takes them in: without the module, then USB
+    for (const uint16_t pid : {kPidMt7922, kPidMt7921})
+      if (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == pid) {
+        if (const std::string bdf = mt_vfio_card(pid); !bdf.empty())
+          out.push_back({{"driver", "wsdr"}, {"label", std::string(mt_chip(pid).name) + " :: PCIe " + bdf + ", vfio-pci"}, {"pid", mt_chip(pid).pid}});
+        else if (pid == kPidMt7921 && mt_usb_present())
+          out.push_back({{"driver", "wsdr"}, {"label", "MT7921 :: USB"}, {"pid", mt_chip(kPidMt7921).pid}});
+      }
   return out;
 }
 
