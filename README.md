@@ -126,7 +126,7 @@ Put the difference between two crystals into the frequency, not into the samples
 
 ### The PCIe cards without the kernel module (experimental)
 
-On Linux an MT7922 or MT7921 that is bound to `vfio-pci` is used straight from the program (`WSDR_MT_VFIO`, on when the devourer submodule has `src/mt7921`): no module, no `/dev/mt7921_sdr`. It needs an IOMMU, and
+On Linux an MT7922 or MT7921 that is bound to `vfio-pci` is used straight from the program (`WSDR_MT_VFIO`, on when the devourer submodule can start a program on them): no module, no `/dev/mt7921_sdr`. It needs an IOMMU, and
 the rights to `/dev/vfio`. The program has a second process, `mt-card-guard`, that puts the card back in order if it is killed; don't kill both. Transmitting is off unless `WSDR_MT_TX` allows it:
 
 | `WSDR_MT_TX=` | With the module |

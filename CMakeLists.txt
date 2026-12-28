@@ -36,7 +36,7 @@ endif()
 # The PCIe cards without the kernel module: devourer's src/mt7921 over vfio-pci
 set(_wsdr_mt_vfio OFF)
 if(WSDR_MT7921U AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS ${DEVOURER_DIR}/src/mt7921/PcieBus.h)
-  file(STRINGS ${DEVOURER_DIR}/src/mt7921/PcieBus.h _wsdr_programs REGEX "bool take_over_events") # (one that can start a program on them)
+  file(STRINGS ${DEVOURER_DIR}/src/mt7921/PcieBus.h _wsdr_programs REGEX "bool loader_told") # (one that can start a program on them, and end it safely)
   if(_wsdr_programs)
     set(_wsdr_mt_vfio ON)
   endif()

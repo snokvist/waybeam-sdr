@@ -874,8 +874,10 @@ void clean_up(Usb *u, int (*boot)(struct mt792x_dev *) = mt7921e_sdr_boot) {
   bool stopped = false;
   int restored = 0;
   const bool answers = (stage == PcieGuard::kProgram || stage == PcieGuard::kLoading) && bus.take_over_events(); // else nothing of it may be read
-  if (stage == PcieGuard::kLoading && answers) // the loader waits for the rest even through a reset. (-1: it hadn't been told of any)
-    u->log->info("mt7921 guard: killed while the program was loaded, {} bytes were missing", bus.finish_load(SDR_DPLAY_RING));
+  if (stage == PcieGuard::kLoading && answers) { // the loader waits for the rest even through a reset
+    const int rest = bus.finish_load(SDR_DPLAY_RING);
+    rest < 0 ? u->log->error("mt7921 guard: killed while the program was loaded, and the loader can't be freed") : u->log->info("mt7921 guard: killed while the program was loaded, {} bytes were missing", rest);
+  }
   if (stage == PcieGuard::kProgram && !answers)
     u->log->error("mt7921 guard: the chip is in a reset that nobody began; its registers stay as they are");
   if (stage == PcieGuard::kProgram && answers) {
@@ -918,7 +920,7 @@ void clean_up(Usb *u, int (*boot)(struct mt792x_dev *) = mt7921e_sdr_boot) {
     sdr_undo_restore(&left);
   }
   const bool halted = stage == PcieGuard::kOpened || bus.halt();
-  // Killed while the chip was started or stopped: start it once more, undisturbed, and close it as always. An MT7922 whose start was only cut off
+  // Killed while the chip was started, loaded or stopped: start it once more, undisturbed, and close it as always. An MT7922 whose start was only cut off
   // did not come back (this process still has everything as it was before the first start)
   if ((stage == PcieGuard::kResetting || stage == PcieGuard::kLoading) && halted) {
     const int rc = boot(&u->dev);
@@ -948,13 +950,18 @@ std::unique_ptr<MtCard> mt_vfio_open(const Logger_t &log, const std::string &bdf
   c->u = std::move(own);
   u->pci = std::make_unique<PcieLink>(bdf, log);
   PcieLink::wait_free(bdf, std::chrono::seconds(8));
+  for (int fd; (fd = ::open("/dev/null", O_RDWR)) >= 0;) // the card's files must not become stdin, stdout or stderr: the guard has its own there
+    if (fd > 2) {
+      ::close(fd);
+      break;
+    }
   const auto before = PcieGuard::vfio_fds();
   if (!u->pci->bus.open())
     throw OpenError(OpenError::Busy, bdf + ": can't be opened through vfio-pci (the log says why)");
   auto fds = PcieGuard::vfio_fds();
   fds.erase(std::remove_if(fds.begin(), fds.end(), [&](int fd) { return std::count(before.begin(), before.end(), fd) > 0; }), fds.end());
   if (fds.size() != 3) // the container, the group, the device
-    throw std::runtime_error(bdf + ": which files of vfio's are the card's?");
+    throw std::runtime_error(bdf + ": can't tell which open files are the card's (/proc, /dev/vfio)");
   if (!u->guard.start(fds, [u] { clean_up(u); }))
     throw std::runtime_error(bdf + ": the guard process didn't start"); // (not without it: a card whose program dies would hang)
   if (const int rc = mt7921e_sdr_boot(&u->dev))

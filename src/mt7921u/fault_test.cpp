@@ -29,6 +29,8 @@ struct Faulty : Sim {
     }
     return a == kMb + SDR_MB_DONE && now_us() < blind ? 0x7777 : v;
   }
+  int pieces = -1; // of a download, that still go out
+  bool send_firmware(const uint8_t *buf, size_t n) override { return pieces && (pieces--, Sim::send_firmware(buf, n)); }
   void wr(uint32_t a, uint32_t v) override {
     asked |= a == kMb + SDR_MB_CMD;
     g_instream += g_chip->streaming && (a == 0x54000208 || a == kLoader || a == kLoader + 4 || a == _fwdl.regs + 8);
@@ -60,6 +62,7 @@ std::unique_ptr<UsbCard> make() {
   u->guard.stage(wsdr::PcieGuard::kResetting);
   if (!g_sim->start())
     std::abort();
+  g_chip->rom = g_chip->unused = 0; // (the program is loaded)
   Sim::at(kEventRing + 8) = 63;
   for (int i = 0; i < 64; i++)
     mt76_wr(sdr.dev, kMb + 4 * i, 0);
@@ -100,6 +103,21 @@ int main() {
   g_chip = static_cast<Chip *>(mmap(nullptr, sizeof(Chip), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0));
   mt7921_sdr_tx_result t{};
   std::vector<uint32_t> iq(20000, 0x10001000);
+  {
+    std::puts("the program can't be loaded: its second piece doesn't go out");
+    auto c = make();
+    c->u->pci->closing = true, c->u->pci->thread.join(); // (it reads the ROM's answers itself)
+    static const uint8_t image[12288] = {};
+    c->u->guard.stage(wsdr::PcieGuard::kResetting);
+    check("the chip starts", g_sim->start());
+    mt76_connac_mcu_init_download(nullptr, kEntry, 0, 0);
+    g_sim->pieces = 1;
+    check("the load fails", mt76_mcu_send_firmware(nullptr, 0, image, sizeof image) != 0);
+    check("and the loader waits for nothing", !(g_chip->loader >> 32) && !g_chip->unused);
+    g_sim->pieces = -1;
+    c->u->s = nullptr;
+    close(c);
+  }
   {
     std::puts("held up for 0.6 s while a command of TX_START is done");
     auto c = make();
