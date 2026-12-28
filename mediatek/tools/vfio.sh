@@ -6,6 +6,7 @@
 # The MT7922 shares its radio with the card's Bluetooth: that is off meanwhile, with every other Bluetooth adapter of the PC (btusb is unloaded). On an MT7921 it stays on.
 # If the program, or its mt-card-guard, said that the card doesn't answer: no `down`, but switch the PC off and pull the plug. The Wi-Fi driver could hang the PC with
 # such a card, and only one that is gone from the bus is noticed here. Bluetooth may be blocked after that: rfkill unblock bluetooth
+# After a reboot the card is back at its Wi-Fi driver without `down`, but Bluetooth may still be blocked: rfkill unblock bluetooth
 # vfio_test.sh tries it with a made-up PC (VFIO_SH_TEST: its folder).
 set -uo pipefail
 trap '' PIPE	# whoever reads what this says may leave: it still has to put things back
@@ -42,6 +43,7 @@ dev=$PCI/devices/$bdf
 [ -d "$dev" ] || die "no PCI device $bdf"
 name=$(chip "$bdf") || die "$bdf is no MT7922 or MT7921"
 was=$RUN/wsdr-vfio-$bdf	# there while Bluetooth is off because of this card: how it was before, on or off
+exec 9> "$RUN/wsdr-vfio.lock" && flock -w 15 9 || die "another vfio.sh is at work"
 nets() { ls "$dev/net" 2>/dev/null; }
 
 bt_on() {	# 2: no answer (without bluetoothd it would wait for ever; -k: `down` ignores TERM, and so does what it starts)
@@ -79,20 +81,36 @@ give_back() {	# to the driver the PC would have chosen. 2: the card is gone
 	local n
 	[ "$(od -An -tx1 -N2 "$dev/config" 2>/dev/null | tr -d ' ')" != ffff ] || { echo "vfio.sh: $bdf no longer answers on the bus. It stays where it is: switch the PC off and pull the plug" >&2; return 2; }
 	put "" "$dev/driver_override"
+	[ -d "$SYS/module/mt7921e" ] || modprobe mt7921e
 	[ "$(driver "$bdf")" = none ] || put "$bdf" "$dev/driver/unbind"
 	put "$bdf" "$PCI/drivers_probe"
 	for _ in $(seq 60); do [ -n "$(nets)" ] && break; sleep 0.5; done
 	n=$(nets); n=${n%%$'\n'*}
 	[ -n "$n" ] || { echo "vfio.sh: no Wi-Fi interface came back on $bdf ($(driver "$bdf")); see dmesg, and don't run 'up' now" >&2; return 1; }
-	command -v nmcli >/dev/null && timeout -k 1 5 nmcli device set "$n" managed yes 2>/dev/null
+	if [ -e "$RUN/wsdr-unmanaged-$bdf" ]; then rm -f "$RUN/wsdr-unmanaged-$bdf"
+	else command -v nmcli >/dev/null && timeout -k 1 5 nmcli device set "$n" managed yes 2>/dev/null; fi
 	echo "$name $bdf: Wi-Fi back, $n (if the network doesn't return by itself: nmcli device connect $n)"
 }
 
+in_use() {	# the PC, or somebody who is logged in over it, would be cut off: says how
+	local n r u
+	for n in $(nets); do
+		r=$(ip -o address show dev "$n" scope global 2>&1) || { echo "can't tell whether $n is in use: $r"; return 0; }
+		[ -z "$r" ] || { echo "$n is connected ($(awk '{print $4; exit}' <<<"$r")). Disconnect it first: nmcli device disconnect $n   (and after 'down': nmcli device connect $n)"; return 0; }
+		for u in "$dev/net/$n"/upper_*; do [ ! -e "$u" ] || { echo "$n is part of ${u##*/upper_} (a bridge, bond or VLAN)"; return 0; }; done
+		[ "$(cat "$dev/net/$n/type")" = 1 ] || { echo "$n is in monitor mode: a program may be using it"; return 0; }
+		[ "$(cat "$dev/net/$n/carrier" 2>/dev/null)" != 1 ] || { echo "$n is connected, without an address (yet), or an access point. Disconnect it first"; return 0; }
+	done
+	return 1
+}
 undo() { give_back; [ $? = 2 ] || bt_back; }
 
 if [ $mode = up ]; then
 	case $(driver "$bdf") in
-	vfio-pci) echo "$name $bdf is on vfio-pci already"; exit 0 ;;
+	vfio-pci)
+		echo "$name $bdf is on vfio-pci already"
+		[ "$name" != MT7922 ] || [ -e "$was" ] || [ ! -d "$SYS/module/btusb" ] || echo "vfio.sh: its Bluetooth is on (not bound by this script?): 'down' and 'up' switch it off" >&2
+		exit 0 ;;
 	mt7921e) ;;
 	*) die "$bdf is on '$(driver "$bdf")', not on mt7921e, which has to have started it" ;;
 	esac
@@ -103,24 +121,23 @@ if [ $mode = up ]; then
 		[ "$b" = "$bdf" ] || case $(cat "$d/class" 2>/dev/null) in 0x0604*) ;; *) die "$b is in the same IOMMU group: vfio can't have $bdf alone" ;; esac
 	done
 	[ -n "$(nets)" ] || die "$bdf has no Wi-Fi interface: mt7921e hasn't started it (yet)"
-	for n in $(nets); do	# in use: the PC, or somebody who is logged in over it, would be cut off
-		r=$(ip -o address show dev "$n" scope global 2>&1) || die "can't tell whether $n is in use: $r"
-		[ -z "$r" ] || die "$n is connected ($(awk '{print $4; exit}' <<<"$r")). Disconnect it first: nmcli device disconnect $n   (and after 'down': nmcli device connect $n)"
-		for u in "$dev/net/$n"/upper_*; do [ ! -e "$u" ] || die "$n is part of ${u##*/upper_} (a bridge, bond or VLAN)"; done
-		[ "$(cat "$dev/net/$n/type")" = 1 ] || die "$n is in monitor mode: a program may be using it"
-	done
+	r=$(in_use) && die "$r"
 	modprobe vfio-pci || die "no vfio-pci"
-	trap 'trap "" INT TERM HUP; echo "vfio.sh: stopped, undoing it" >&2; undo; exit 130' INT TERM HUP
+	trap 'trap "" INT TERM HUP QUIT; echo "vfio.sh: stopped, undoing it" >&2; undo; exit 130' INT TERM HUP QUIT
 	if [ "$name" = MT7922 ]; then bt_off || { bt_back; die "btusb can't be unloaded"; }; fi
+	r=$(in_use) && { bt_back; die "$r"; }	# (connected since; the card itself is untouched so far)
+	for n in $(nets); do command -v nmcli >/dev/null && [[ $(timeout -k 1 5 nmcli -g GENERAL.STATE device show "$n" 2>/dev/null) == "10 "* ]] && touch "$RUN/wsdr-unmanaged-$bdf"; done	# (not NetworkManager's: `down` leaves it so)
 	put vfio-pci "$dev/driver_override"
 	put "$bdf" "$dev/driver/unbind"
 	put "$bdf" "$PCI/drivers_probe"
 	[ "$(driver "$bdf")" = vfio-pci ] || { undo; die "$bdf did not go to vfio-pci"; }
-	trap - INT TERM HUP
+	trap - INT TERM HUP QUIT
 	echo "$name $bdf is on vfio-pci, /dev/vfio/$(basename "$(readlink -f "$dev/iommu_group")")$([ -e "$was" ] && echo ', Bluetooth off'). Back: tools/vfio.sh down"
 else
 	case $(driver "$bdf") in
-	mt7921e) put "" "$dev/driver_override"; bt_back; echo "$name $bdf is on mt7921e already"; exit 0 ;;
+	mt7921e) put "" "$dev/driver_override"; bt_back; echo "$name $bdf is on mt7921e already"
+		[[ $(rfkill list bluetooth 2>/dev/null) != *"Soft blocked: yes"* ]] || echo "Bluetooth is blocked. If that is from before a reboot: rfkill unblock bluetooth"
+		exit 0 ;;
 	vfio-pci|none) ;;
 	*) die "$bdf is on '$(driver "$bdf")'" ;;
 	esac
@@ -129,7 +146,7 @@ else
 	p=$(find "${VFIO_SH_TEST:-}"/proc/[0-9]*/fd \( "${open[@]}" \) -print 2>/dev/null)	# a program, or mt-card-guard, which puts the card in order after one
 	p=${p%%$'\n'*}; p=${p#"${VFIO_SH_TEST:-}/proc/"}; p=${p%%/*}
 	[ -z "$p" ] || die "$(cat "${VFIO_SH_TEST:-}/proc/$p/comm" 2>/dev/null) ($p) still has the card"
-	trap '' INT TERM HUP
+	trap '' INT TERM HUP QUIT
 	give_back; ret=$?
 	[ $ret != 2 ] && { [ $ret = 0 ] || [ "$(driver "$bdf")" != vfio-pci ]; } || exit 1	# (gone, or still ours: Bluetooth stays off)
 	bt_back

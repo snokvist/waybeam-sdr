@@ -12,7 +12,7 @@ Ended by force (kills.sh), s after the start; each time nothing was left running
 WSDR_MT_TX "on", "dry", "" and "on,fast" without --on-air: refused before the card is opened
 vfio.sh down while the link ran: refused. Afterwards: Wi-Fi back
 
-With the module (built from this commit, sdr_tx=N sdr_tx_fast=Y sdr_tx_mt7921_power=80)
+With the module (built from this branch, sdr_tx=N sdr_tx_fast=Y sdr_tx_mt7921_power=80)
 16 s, --drift 40 and -25: 392 of 392 pings with 1200 bytes, 1.36 ms; b tuned once, 606 out, 562 in, 0 lost, 0 late. Without sdr_tx_mt7921_power: refused, and it says why
 
 The runs above were before the review. Once more with senders.py as it is now, and vfio.sh as it was after the first review
@@ -27,7 +27,7 @@ SIGKILL to wblink.py at 0.3, 1.1 (both before the stream), 2.5, 4 s; to wsdr_mtc
 4 s once more: 147 packets out, 0 late. vfio.sh down: Wi-Fi interface and Bluetooth (on) back. The network did not come back by itself within 20 s, although autoconnect was on; `nmcli device connect` did it. Not looked into: probably the disconnecting by hand
 Not tried: the card under load, receiving, on the air
 
-MT7921, end b alone (nobody at the other end), with all scripts as they are now (but for comments)
+MT7921, end b alone (nobody at the other end), with the scripts after the third review (sdr-up.sh as it is now)
 sdr-up.sh, 5 s, sdr-down.sh: 124 packets, 0 late. vfio.sh up, 5 s, down: 124 packets, 2024 samples late (0.4 ms), the only run of this day with any
 Looked for again, without the module: 7 runs of 5 s, 4 of 8 s with pings (about 345 packets each), 5 of 4 s right after vfio.sh up: 0 late in all 16. With the module, 4 of 4 s right after sdr-up.sh: 0 late
 On the air it would damage a packet. The cause isn't known; with the module the MT7922 had it in 2 of 9 rehearsals (2026-12-26-short-delay/packet-sizes.txt), the MT7921 never

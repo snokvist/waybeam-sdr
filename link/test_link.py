@@ -103,7 +103,7 @@ def says(env, on_air):
     except RuntimeError as e: return str(e)
 senders.DEV = d + '/none'; keep3 = sdr_tx.Vfio; sdr_tx.Vfio = Vfio
 ok('without the module: nothing is opened unless WSDR_MT_TX fits', all(says(e, a) for e, a in ((None, False), (None, True), ('on', True), ('dry', False), ('dry,fast', True), ('on,dry,fast', True), ('on,fast', False), ('fast', True))) and not Vfio.made)
-ok('and it opens when it fits', not says('on, fast', True) and not says('dry,fast', False) and not says('on,dry,fast', False) and not says('fast,power=0', False) and len(Vfio.made) == 4)
+ok('and it opens when it fits', not says('on, fast', True) and not says('dry,fast', False) and not says('on,dry,fast', False) and not says('dry,fast,power=0', False) and len(Vfio.made) == 4)
 Vfio.made.clear(); C = senders.Card(5745, 80, False); C.fmt_rate = 5333333; one = [senders.TUNE, senders.TX_GAIN, senders.TX_AHEAD, senders.TX_LEAD, senders.TX_START, 'w', 'w', senders.TX_STOP]
 [C.stream(iter([(b'\0' * 400, .1)]), k) for k in (12., 0.)]; V = Vfio.made[0]; ok('one card for two streams', len(Vfio.made) == 1 and V.open and V.calls == one * 2 and V.args[senders.TUNE] == [struct.pack('<Q', 5745012000), struct.pack('<Q', 5745000000)] and C.rate == 16e6 / 3)
 try: C.stream(boom(), 0.); caught = False
