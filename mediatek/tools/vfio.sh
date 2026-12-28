@@ -81,9 +81,10 @@ give_back() {	# to the driver the PC would have chosen. 2: the card is gone
 	local n
 	[ "$(od -An -tx1 -N2 "$dev/config" 2>/dev/null | tr -d ' ')" != ffff ] || { echo "vfio.sh: $bdf no longer answers on the bus. It stays where it is: switch the PC off and pull the plug" >&2; return 2; }
 	put "" "$dev/driver_override"
-	[ -d "$SYS/module/mt7921e" ] || modprobe mt7921e
-	[ "$(driver "$bdf")" = none ] || put "$bdf" "$dev/driver/unbind"
-	put "$bdf" "$PCI/drivers_probe"
+	[ "$(driver "$bdf")" != mt7921e ] || return 0	# (`up` hadn't come to it yet)
+	[ -d "$SYS/module/mt7921e" ] || modprobe mt7921e	# (takes a card without a driver by itself)
+	[ "$(driver "$bdf")" != vfio-pci ] || put "$bdf" "$dev/driver/unbind"
+	[ "$(driver "$bdf")" = mt7921e ] || put "$bdf" "$PCI/drivers_probe"
 	for _ in $(seq 60); do [ -n "$(nets)" ] && break; sleep 0.5; done
 	n=$(nets); n=${n%%$'\n'*}
 	[ -n "$n" ] || { echo "vfio.sh: no Wi-Fi interface came back on $bdf ($(driver "$bdf")); see dmesg, and don't run 'up' now" >&2; return 1; }
