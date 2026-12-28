@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "receiver.h"
+#include "mt_card.h"
 
 #include <algorithm>
 #include <atomic>
@@ -235,8 +236,8 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int bus, const std:
     _st.state = RxState::Opening;
     _gain_retries = 0;
   }
-  if (mt_pid(pid)) { // (bus, port, sys_fd: not USB)
-    mt_open(pid);
+  if (mt_pid(pid)) { // (bus, port, sys_fd: for an MT7921 on USB)
+    mt_open(pid, bus, port, sys_fd);
     return;
   }
   const bool cu = jaguar3_pid(pid); // 8812CU and 8812EU: the 8822C path throughout
@@ -315,15 +316,13 @@ void Receiver::close() {
   stop();
   _open = false;
   _s.reset();
-  if (_mt_fd >= 0)
-    ::close(_mt_fd);
-  _mt_fd = -1;
+  _mt.reset();
   std::lock_guard<std::mutex> l(_m);
   _st.state = RxState::Closed;
 }
 
 void Receiver::start(BankSink sink) {
-  if (!_s && _mt_fd < 0)
+  if (!_s && !_mt)
     throw std::logic_error("Receiver::start before open");
   if (_worker.joinable()) {
     {
@@ -341,7 +340,7 @@ void Receiver::start(BankSink sink) {
   }
   _active = true;
   _restart = false;
-  _worker = std::thread([this] { _mt_fd >= 0 ? mt_worker() : worker(); });
+  _worker = std::thread([this] { _mt ? mt_worker() : worker(); });
 }
 
 void Receiver::stop() {
@@ -363,10 +362,10 @@ void Receiver::set(const RxSettings &s) {
     const auto hw = [&](const RxSettings &x) {
       const int w = width_of(x, _caps.cu);
       // (a gain the running stream follows by itself is no hardware change)
-      return std::make_tuple(channel_for(x.freq, w, _mt_fd >= 0), w, x.rate_sel, x.agc,
+      return std::make_tuple(channel_for(x.freq, w, _mt != nullptr), w, x.rate_sel, x.agc,
                              live_gain(x, !_sweep.empty()) ? 0. : applied_gain_db(x), // (-1: AGC)
-                             x.depth, _mt_fd >= 0 && x.rate_sel > 1 && x.one_chain,
-                             _mt_fd >= 0 && (x.rate_sel < 1 || (x.rate_sel > 1 && x.one_chain)) && x.chain == 1);
+                             x.depth, _mt && mt_one_chain(x),
+                             _mt && (x.rate_sel < 1 || mt_one_chain(x)) && x.chain == 1);
     };
     bool same_hw = hw(n) == hw(_set);
     RxSettings k = n;
@@ -375,7 +374,7 @@ void Receiver::set(const RxSettings &s) {
       // Only the frequency moved, against the running centre (RxSettings::max_shift_hz may have kept one
       // that is not _set's nearest): the nearest centre is still the running one, or max_shift_hz keeps
       // it, and the restart to the nearest one comes once the changes stop.
-      const bool here = channel_for(n.freq, width_of(n, _caps.cu), _mt_fd >= 0) == _st.channel;
+      const bool here = channel_for(n.freq, width_of(n, _caps.cu), _mt != nullptr) == _st.channel;
       same_hw = here || (n.max_shift_hz > 0 && std::abs(n.freq - _st.centre_hz) < n.max_shift_hz);
       // (only a frequency that moves puts the restart off: a repeated one or a live gain change does not)
       if (here)

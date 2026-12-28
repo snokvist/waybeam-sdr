@@ -38,6 +38,8 @@
 
 namespace wsdr {
 
+struct MtCard; // mt_card.h
+
 // kPid8812bu/cu/eu, jaguar3_pid() and the OEM alias table: session.h
 
 struct RxSettings {
@@ -64,7 +66,7 @@ struct RxSettings {
                         // (SoapySDR): each step across the 5 MHz raster otherwise ends the run. 0: always the
                         // nearest centre (shift at most 2.5 MHz). The band edge on the shifted side is aliased.
   int chain = 0;        // MT7922, MT7921 where one chain streams (80 and 160 MS/s; one_chain): 0 or 1, delivered as path A (BankMeta::chain)
-  bool one_chain = false; // MT7922, MT7921 below 40 MS/s: only the chain above, as path A (BankMeta::paths 1), for half the bus and CPU load
+  bool one_chain = false; // MT7922, MT7921 below 40 MS/s, MT7921AU at 40 too: only the chain above, as path A (BankMeta::paths 1), for half the bus and CPU load
   int depth = 0;        // bulk-IN transfers kept queued (~16 kB each); 0: 256 at >= 20 MS/s and on the 8812CU,
                         // else 64; at most 1024. More rides out longer stalls of the stream thread on a busy
                         // host (a Quest 3S with every core loaded: 768, 31 ms at 40 MS/s, 12 MB). All adapters
@@ -389,14 +391,16 @@ private:
   // The stream run for these settings follows _live_igi (StreamCfg::live_igi).
   // Not in a sweep: a step's banks keep one gain, as a set() restarts the step. Not on the 8812EU: not tried.
   bool live_gain(const RxSettings &x, bool sweeping) const {
-    if (_mt_fd >= 0)
+    if (_mt)
       return _mt_live && !x.agc && !sweeping && x.rate_sel >= _caps.min_rate_sel;
-    return _mt_fd < 0 && _caps.pid != kPid8812eu && !x.agc && x.rate_sel >= _caps.min_rate_sel && !sweeping;
+    return _caps.pid != kPid8812eu && !x.agc && x.rate_sel >= _caps.min_rate_sel && !sweeping;
   }
   // MT7922, MT7921 (receiver_mt7922.cpp): open() and the worker for /dev/mt7921_sdr
-  void mt_open(uint16_t pid);
+  void mt_open(uint16_t pid, int bus, const std::string &port, int sys_fd);
+  void mt_open_usb(int bus, const std::string &port, int sys_fd);
+  void mt_opened();
   void mt_worker();
-  int _mt_fd = -1;
+  std::unique_ptr<MtCard> _mt;
 
   Logger_t _log;
   std::unique_ptr<Session> _s;
@@ -421,6 +425,8 @@ private:
   std::atomic<int> _live_igi{0}; // IGI of _set.gain_db, for the running stream
   std::atomic<double> _live_gain_db{0}; // _set.gain_db, for the running stream of an MT7922 / MT7921
   bool _mt_live = false; // its module changes a fixed gain without stopping the stream (MT7921_SDR_GAIN_AT)
+  bool _mt_usb = false; // the card is on USB, where 40 MS/s of one chain is worth having: half of what the link can just carry
+  bool mt_one_chain(const RxSettings &x) const { return x.one_chain && x.rate_sel >= (_mt_usb ? 1 : 2); }
   std::atomic<unsigned> _gain_retries{0}; // StreamCfg::gain_retries (RxStatus::gain_retries)
   std::thread _worker;
 };

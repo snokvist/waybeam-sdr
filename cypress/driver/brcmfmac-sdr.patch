@@ -1,0 +1,284 @@
+diff -ru a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c
+@@ -281,6 +281,36 @@
+ 		*ret = retval;
+ }
+ 
++/* wsdr: 16-bit backplane access (d11 registers) */
++u16 brcmf_sdiod_wsdr_readw(struct brcmf_sdio_dev *sdiodev, u32 addr, int *ret)
++{
++	*ret = brcmf_sdiod_set_backplane_window(sdiodev, addr);
++	if (*ret)
++		return 0;
++	return sdio_readw(sdiodev->func1, addr & SBSDIO_SB_OFT_ADDR_MASK, ret);
++}
++
++void brcmf_sdiod_wsdr_writew(struct brcmf_sdio_dev *sdiodev, u32 addr, u16 v,
++			     int *ret)
++{
++	*ret = brcmf_sdiod_set_backplane_window(sdiodev, addr);
++	if (*ret)
++		return;
++	sdio_writew(sdiodev->func1, v, addr & SBSDIO_SB_OFT_ADDR_MASK, ret);
++}
++
++int brcmf_sdiod_wsdr_bulk(struct brcmf_sdio_dev *sdiodev, u32 addr, u8 *b,
++			  u32 n, bool fixed)
++{
++	int err = brcmf_sdiod_set_backplane_window(sdiodev, addr);
++
++	if (err)
++		return err;
++	addr = (addr & SBSDIO_SB_OFT_ADDR_MASK) | SBSDIO_SB_ACCESS_2_4B_FLAG;
++	return fixed ? sdio_readsb(sdiodev->func1, b, addr, n) :
++		       sdio_memcpy_fromio(sdiodev->func1, b, addr, n);
++}
++
+ static int brcmf_sdiod_skbuff_read(struct brcmf_sdio_dev *sdiodev,
+ 				   struct sdio_func *func, u32 addr,
+ 				   struct sk_buff *skb)
+diff -ru a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwvid.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwvid.c
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwvid.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwvid.c
+@@ -66,7 +66,7 @@
+ 
+ 		mutex_unlock(&fwvid_list_lock);
+ 
+-		ret = request_module("brcmfmac-%s", fwvid_list[fwvid].name);
++		ret = 0; /* wsdr: sdr-up.sh loads the vendor module of this build itself */
+ 		if (ret)
+ 			goto fail;
+ 
+diff -ru a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c
+@@ -3407,6 +3407,218 @@
+ 	return 0;
+ }
+ 
++/* wsdr debug hook: wsdr_mem = chip memory (file offset = backplane address),
++ * wsdr_ops = write an array of {op,addr,val}, read back the u32 results.
++ */
++u16 brcmf_sdiod_wsdr_readw(struct brcmf_sdio_dev *sdiodev, u32 addr, int *ret);
++void brcmf_sdiod_wsdr_writew(struct brcmf_sdio_dev *sdiodev, u32 addr, u16 v,
++			     int *ret);
++
++struct wsdr_op { u32 op, addr, val; };
++#define WSDR_MAX_OPS	4096
++#define WSDR_MAX_RES	65536
++static u32 *wsdr_res;
++static u32 wsdr_nres;
++static DEFINE_MUTEX(wsdr_lock);
++
++static ssize_t wsdr_mem_read(struct file *f, char __user *ub, size_t n,
++			     loff_t *pos)
++{
++	struct brcmf_sdio *bus = f->private_data;
++	u32 a = (u32)*pos;
++	u8 *b;
++	int err;
++
++	if (*pos < 0 || *pos > 0xffffffffLL || (a & 3))
++		return -EINVAL;
++	n = min_t(size_t, n, 2048) & ~3;
++	if (!n)
++		return -EINVAL;
++	b = kzalloc(n, GFP_KERNEL);
++	if (!b)
++		return -ENOMEM;
++	sdio_claim_host(bus->sdiodev->func1);
++	brcmf_sdio_bus_sleep(bus, false, false);
++	err = brcmf_sdiod_ramrw(bus->sdiodev, false, a, b, n);
++	sdio_release_host(bus->sdiodev->func1);
++	if (!err && copy_to_user(ub, b, n))
++		err = -EFAULT;
++	kfree(b);
++	if (err)
++		return err;
++	*pos += n;
++	return n;
++}
++
++static ssize_t wsdr_ops_write(struct file *f, const char __user *ub, size_t n,
++			      loff_t *pos)
++{
++	struct brcmf_sdio *bus = f->private_data;
++	struct brcmf_sdio_dev *sd = bus->sdiodev;
++	struct wsdr_op *o;
++	u32 i, k, v, cnt = n / sizeof(*o);
++	int err = 0;
++
++	if (!cnt || cnt > WSDR_MAX_OPS || n % sizeof(*o))
++		return -EINVAL;
++	o = memdup_user(ub, n);
++	if (IS_ERR(o))
++		return PTR_ERR(o);
++	mutex_lock(&wsdr_lock);
++	if (!wsdr_res)
++		wsdr_res = vzalloc(WSDR_MAX_RES * 4);
++	if (!wsdr_res) {
++		err = -ENOMEM;
++		goto out;
++	}
++	wsdr_nres = 0;
++	sdio_claim_host(sd->func1);
++	brcmf_sdio_bus_sleep(bus, false, false);
++	/* The firmware may stand still from here on: once asleep, nothing would
++	 * wake the bus. (Until the chip is started anew.)
++	 */
++	bus->idletime = 0;
++	for (i = 0; i < cnt && !err; i++) {
++		switch (o[i].op) {
++		case 0: /* read16 */
++			v = brcmf_sdiod_wsdr_readw(sd, o[i].addr, &err);
++			if (wsdr_nres < WSDR_MAX_RES)
++				wsdr_res[wsdr_nres++] = v;
++			break;
++		case 1: /* read32, val times (a data port when > 1) */
++			for (k = 0; k < max(o[i].val, 1u) && !err; k++) {
++				v = brcmf_sdiod_readl(sd, o[i].addr, &err);
++				if (wsdr_nres < WSDR_MAX_RES)
++					wsdr_res[wsdr_nres++] = v;
++			}
++			break;
++		case 2:
++			brcmf_sdiod_wsdr_writew(sd, o[i].addr, o[i].val, &err);
++			break;
++		case 3:
++			brcmf_sdiod_writel(sd, o[i].addr, o[i].val, &err);
++			break;
++		case 4: /* delay, us */
++			usleep_range(min(o[i].val, 100000u),
++				     min(o[i].val, 100000u) + 20);
++			break;
++		default:
++			err = -EINVAL;
++		}
++	}
++	sdio_release_host(sd->func1);
++out:
++	mutex_unlock(&wsdr_lock);
++	kfree(o);
++	return err ? err : n;
++}
++
++static ssize_t wsdr_ops_read(struct file *f, char __user *ub, size_t n,
++			     loff_t *pos)
++{
++	ssize_t r;
++
++	mutex_lock(&wsdr_lock);
++	r = wsdr_res ? simple_read_from_buffer(ub, n, pos, wsdr_res,
++					       wsdr_nres * 4) : 0;
++	mutex_unlock(&wsdr_lock);
++	return r;
++}
++
++static const struct file_operations wsdr_mem_fops = {
++	.owner = THIS_MODULE, .open = simple_open, .read = wsdr_mem_read,
++	.llseek = default_llseek,
++};
++static const struct file_operations wsdr_ops_fops = {
++	.owner = THIS_MODULE, .open = simple_open, .read = wsdr_ops_read,
++	.write = wsdr_ops_write, .llseek = default_llseek,
++};
++
++/* wsdr_ring: a ring in the chip's memory as a stream. Write {base, bytes (a power
++ * of two), address of its write counter (bytes, free running)}, which also sets
++ * the reader to counter 0; then read().
++ */
++#define WSDR_BULK 32704
++int brcmf_sdiod_wsdr_bulk(struct brcmf_sdio_dev *sdiodev, u32 addr, u8 *b,
++			  u32 n, bool fixed);
++static u32 wsdr_cfg[3], wsdr_rd;
++
++static ssize_t wsdr_ring_write(struct file *f, const char __user *ub, size_t n,
++			       loff_t *pos)
++{
++	if (n != sizeof(wsdr_cfg) || copy_from_user(wsdr_cfg, ub, n))
++		return -EINVAL;
++	wsdr_rd = 0;
++	return n;
++}
++
++/* What is there, in whole 512-byte units; waits up to 100 ms (then 0). -EPIPE:
++ * the chip has lapped the reader.
++ */
++static ssize_t wsdr_ring_read(struct file *f, char __user *ub, size_t n,
++			      loff_t *pos)
++{
++	struct brcmf_sdio *bus = f->private_data;
++	struct brcmf_sdio_dev *sd = bus->sdiodev;
++	u32 wr, have, at, k, done = 0;
++	unsigned long end = jiffies + HZ / 10;
++	int err = 0;
++	u8 *b;
++
++	if (!wsdr_cfg[1])
++		return -EINVAL;
++	b = kmalloc(WSDR_BULK, GFP_KERNEL);
++	if (!b)
++		return -ENOMEM;
++	sdio_claim_host(sd->func1);
++	brcmf_sdio_bus_sleep(bus, false, false);
++	while (n - done >= 512) {
++		wr = brcmf_sdiod_readl(sd, wsdr_cfg[2], &err);
++		if (err)
++			break;
++		have = wr - wsdr_rd;
++		if (have > wsdr_cfg[1]) {
++			err = -EPIPE;
++			break;
++		}
++		k = min3(have, (u32)(n - done), (u32)32256) & ~511;
++		if (k < 512 || (k < 8192 && !done && time_before(jiffies, end))) {
++			if (done || time_after(jiffies, end))
++				break;
++			sdio_release_host(sd->func1);
++			usleep_range(200, 400);
++			sdio_claim_host(sd->func1);
++			continue;
++		}
++		at = wsdr_rd % wsdr_cfg[1];
++		k = min(k, wsdr_cfg[1] - at);
++		k = min_t(u32, k, 0x8000 - ((wsdr_cfg[0] + at) & 0x7fff));
++		err = brcmf_sdiod_wsdr_bulk(sd, wsdr_cfg[0] + at, b, k, false);
++		if (err)
++			break;
++		if (copy_to_user(ub + done, b, k)) {
++			err = -EFAULT;
++			break;
++		}
++		wsdr_rd += k;
++		done += k;
++	}
++	/* a block read while the writer lapped it is bad: check once more */
++	if (!err && done) {
++		wr = brcmf_sdiod_readl(sd, wsdr_cfg[2], &err);
++		if (!err && wr - wsdr_rd > wsdr_cfg[1] - done)
++			err = -EPIPE;
++	}
++	sdio_release_host(sd->func1);
++	kfree(b);
++	return err ? (ssize_t)err : (ssize_t)done;
++}
++
++static const struct file_operations wsdr_ring_fops = {
++	.owner = THIS_MODULE, .open = simple_open, .read = wsdr_ring_read,
++	.write = wsdr_ring_write, .llseek = noop_llseek,
++};
++
+ static void brcmf_sdio_debugfs_create(struct device *dev)
+ {
+ 	struct brcmf_bus *bus_if = dev_get_drvdata(dev);
+@@ -3425,6 +3637,9 @@
+ 				brcmf_debugfs_sdio_count_read);
+ 	debugfs_create_u32("console_interval", 0644, dentry,
+ 			   &bus->console_interval);
++	debugfs_create_file("wsdr_mem", 0400, dentry, bus, &wsdr_mem_fops);
++	debugfs_create_file("wsdr_ring", 0600, dentry, bus, &wsdr_ring_fops);
++	debugfs_create_file("wsdr_ops", 0600, dentry, bus, &wsdr_ops_fops);
+ }
+ #else
+ static int brcmf_sdio_checkdied(struct brcmf_sdio *bus)

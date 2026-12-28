@@ -24,6 +24,15 @@ endforeach()
 foreach(opt JAGUAR2_8822B JAGUAR3_8822C JAGUAR3_8822E)
   set(DEVOURER_${opt} ON CACHE BOOL "" FORCE)
 endforeach()
+# The MT7921AU (USB): devourer starts it, src/mt7921u/ does the rest, without a kernel module
+set(_wsdr_mt7921u OFF)
+if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$" AND EXISTS ${DEVOURER_DIR}/src/mt7921u/include/mt7921u/mt7921u.h)
+  set(_wsdr_mt7921u ON)
+endif()
+option(WSDR_MT7921U "MediaTek MT7921AU USB adapters" ${_wsdr_mt7921u})
+if(WSDR_MT7921U)
+  set(DEVOURER_MT7921U ON CACHE BOOL "" FORCE)
+endif()
 add_subdirectory(${DEVOURER_DIR} devourer EXCLUDE_FROM_ALL)
 
 # ---- on-chip programs: foo.S -> foo.bin (linked at the chip's load address) -> fw/foo.h (C array) ----
@@ -64,11 +73,23 @@ endif()
 add_library(wsdrcore STATIC src/rtlreg.cpp src/session.cpp src/la88xx.cpp src/cpu88xx.cpp src/c2h88xx.cpp
             src/stream88xx.cpp src/cpu8822c.cpp src/stream_cu.cpp src/receiver.cpp src/receiver_mt7922.cpp src/usbmode.cpp src/recording.cpp
             src/vtx.cpp src/ntsc_compose.cpp)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(wsdrcore PRIVATE src/cyw43.cpp) # the CYW43439 on SDIO (cypress/)
+endif()
 target_include_directories(wsdrcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src ${DEVOURER_DIR}/examples/common
                            ${WSDR_FW_OUT})
 target_link_libraries(wsdrcore PUBLIC devourer)
 add_dependencies(wsdrcore wsdr_fw)
 target_compile_options(wsdrcore PRIVATE -Wall -Wextra)
+if(WSDR_MT7921U)
+  # the kernel module's own tuning, gain and bring-up, over src/mt7921u/kernel instead of the kernel
+  set(_mt_driver mediatek/driver/sdr_mcu.c mediatek/driver/sdr_rf.c)
+  target_sources(wsdrcore PRIVATE src/mt7921u/card.cpp ${_mt_driver})
+  set_source_files_properties(${_mt_driver} PROPERTIES COMPILE_OPTIONS "-std=gnu11;-Wno-sign-compare;-Wno-unused-parameter")
+  set_source_files_properties(src/mt7921u/card.cpp ${_mt_driver} PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src/mt7921u/kernel;${DEVOURER_DIR}/src/mt7921u/include")
+  target_compile_definitions(wsdrcore PRIVATE WSDR_HAVE_MT7921U=1)
+endif()
 
 find_package(Threads REQUIRED)
 add_library(iqdsp STATIC src/iqdsp.cpp src/txshape.cpp)
@@ -109,6 +130,9 @@ add_executable(mt_words_test src/mt_words_test.cpp) # offline: the MediaTek card
 target_include_directories(mt_words_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_executable(iqdsp_test src/iqdsp_test.cpp)
 target_link_libraries(iqdsp_test iqdsp)
+
+add_executable(wsdr_cyw43 src/wsdr_cyw43.cpp) # the CYW43439: record, test the stream (cypress/)
+target_link_libraries(wsdr_cyw43 wsdrcore Threads::Threads)
 
 add_executable(wsdr_tcp src/wsdr_tcp.cpp)
 target_link_libraries(wsdr_tcp wsdrcore iqdsp Threads::Threads)
