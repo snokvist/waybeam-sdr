@@ -34,6 +34,13 @@
 #  *+0x38 banks skipped (seeded 0)
 #  *+0x100, +0x140 bank 0 / 1 records: +0 bank CPU base, +4 + 8k {descriptor CPU addr, request}
 #   +0x200 bank bytes [0, 128), on their way to the trailer
+# Built with HOPS=1 as well (stream8822b_hop, StreamCfg::hops), for a receiver that follows a hopping link. The host leaves orders in
+# REG 0x1d0, 0x1d4, 0x1d8, 0x1dc in turns (HMEBOX0..3; the vendor firmware that would read them is not running): [31:28] the order's
+# number, its low bits, [27:24] the synthesizer's channel byte (2407 + 5 x MHz), [15:0] when: bits 17..2 of REG 0x568, so up to 131 ms ahead.
+# The next one is looked for once a bank, while none is in hand, and carried out to some us, also while a bank ships.
+#   +0x3c the order in hand: [31] there is one, [15:0] when   +0x40, +0x44 its RF 0x18 words, paths A and B   +0x48 hops done
+#   +0x4c when the last one was (us)   *+0x54, *+0x58 those words with a channel byte of 0   *+0x5c the next order's number
+# and the trailer then has two more words: +40 hops done, +44 when the last one was.
 # Trailer payload (RX SRAM, CPU 0xb8701018): 128 B prefix, then ten words: seq, target5, start5, end5,
 # RX DMA pulses given (+16, see TAKEN), when each of the four data packets was taken (+20..+32), banks skipped
 # (+36) (fpvDROID's TrailerStamps layout).
@@ -52,6 +59,32 @@
         addu    $2, $2, $3
         .endm
 
+        # The order in hand carried out if its time has come (clobbers v0, v1).
+        .macro  HOP
+        .ifdef  HOPS
+        lw      $2, 0x3c($16)
+        beqz    $2, 89f
+        sll     $2, $2, 16
+        lw      $3, 0x568($17)
+        sll     $3, $3, 14
+        subu    $3, $3, $2
+        slti    $3, 0                   # T = not yet (signed)
+        btnez   89f
+        lw      $2, 0x40($16)
+        sw      $2, 0xc90($17)
+        lw      $2, 0x44($16)
+        sw      $2, 0xe90($17)
+        lw      $2, 0x568($17)
+        sw      $2, 0x4c($16)
+        li      $2, 0
+        sw      $2, 0x3c($16)
+        lw      $2, 0x48($16)
+        addiu   $2, 1
+        sw      $2, 0x48($16)
+89:
+        .endif
+        .endm
+
         # Write the C2H request in v0 (clobbers v1).
         .macro  REQUEST
         sw      $2, 0x294($17)
@@ -68,7 +101,8 @@
         # 16 KiB packet in 38..49 us at USB 3. The packet so freed comes with its own start twice; the
         # host puts it back together (stream88xx.cpp).
         .macro  TAKEN
-99:     lw      $2, 0x294($17)
+99:     HOP
+        lw      $2, 0x294($17)
         lui     $3, 1
         and     $2, $3
         beqz    $2, 97f                 # taken: done
@@ -163,7 +197,8 @@ bank:   lw      $3, 0x24($16)
         li      $2, 0x40
         xor     $7, $2                  # other bank record (continuous only: gapped seeds skip5 = 0)
         b       5b
-2:      NOW5
+2:      HOP
+        NOW5
         subu    $2, $2, $5
         slti    $2, 0                   # T = now5 < target5
         btnez   2b
@@ -235,6 +270,12 @@ bank:   lw      $3, 0x24($16)
         sw      $2, 36($6)              # banks skipped so far
         lw      $2, 0x30($16)
         sw      $2, 16($6)              # RX DMA pulses given so far (see TAKEN)
+        .ifdef  HOPS
+        lw      $2, 0x48($16)
+        sw      $2, 40($6)
+        lw      $2, 0x4c($16)
+        sw      $2, 44($6)
+        .endif
         lw      $6, 0($7)
         LI32    $2, 0xfff8
         addu    $6, $6, $2              # a2 = last sample of the bank
@@ -245,6 +286,38 @@ bank:   lw      $3, 0x24($16)
         LI32    $2, 0x00011000          # trailer: RX SRAM 0x1000
         SEND
 
+        .ifdef  HOPS
+        lw      $2, 0x3c($16)
+        bnez    $2, 88f                 # the last one's time has not come yet
+        lw      $5, 0x5c($16)
+        li      $2, 3
+        and     $2, $5
+        sll     $2, $2, 2
+        addu    $2, $2, $17
+        lw      $4, 0x1d0($2)           # is the next one there?
+        srl     $2, $4, 28
+        li      $3, 15
+        and     $3, $5
+        xor     $2, $3
+        bnez    $2, 88f
+        addiu   $5, 1
+        sw      $5, 0x5c($16)
+        srl     $5, $4, 24
+        li      $2, 15
+        and     $5, $2                  # the channel byte
+        lw      $2, 0x54($16)
+        addu    $2, $2, $5
+        sw      $2, 0x40($16)
+        lw      $2, 0x58($16)
+        addu    $2, $2, $5
+        sw      $2, 0x44($16)
+        sll     $4, $4, 16
+        srl     $4, $4, 16
+        lui     $2, 0x8000
+        or      $4, $2
+        sw      $4, 0x3c($16)
+88:
+        .endif
         lw      $2, 4($16)
         addiu   $2, 1
         sw      $2, 4($16)              # seq++
