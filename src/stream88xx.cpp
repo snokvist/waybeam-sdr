@@ -248,6 +248,8 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
   // order's number comes last, when the others have been read back: the chip never sees half an order.
   uint32_t order = 0, orders = 0, hops_done = 0, start_byte = 0; // orders: given this run
   int order_ph = -1, order_fails = 0;
+  std::deque<uint8_t> order_bytes; // of those the chip has not done yet
+  uint8_t hop_byte = 0;
   const auto live_hop = [&](uint32_t now_us) { // false: nothing to do
     if (order_ph < 0) {
       if (orders - hops_done >= kOrders)
@@ -283,7 +285,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
     }
     if (back < 0) {
       if (++order_ph == 8)
-        order_ph = -1, orders++;
+        order_ph = -1, orders++, order_bytes.push_back(order >> 24 & 15);
       return true;
     }
     hops->again++, order_ph = back;
@@ -344,7 +346,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
       }
       for (unsigned k = 0; k < kOrders; k++) // no order in any: number k comes first here
         r.w32(static_cast<uint16_t>(kOrderReg + 4 * k), (k + 12) << 28);
-      orders = hops_done = 0, order_ph = -1;
+      orders = hops_done = 0, order_ph = -1, order_bytes.clear();
     }
     cpu.dmem_write(kStateOff, state, sizeof state);
     uint32_t rec[2][16] = {};
@@ -645,7 +647,9 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
           if (hops) {
             uint32_t h[2];
             std::memcpy(h, pd + 24 + kTrailerPayload, sizeof h);
-            hops_done = bi.hops = h[0], bi.hop_us = h[1], bi.start_byte = static_cast<uint8_t>(start_byte);
+            for (; hops_done != h[0] && !order_bytes.empty(); hops_done++)
+              hop_byte = order_bytes.front(), order_bytes.pop_front();
+            hops_done = bi.hops = h[0], bi.hop_us = h[1], bi.hop_byte = hop_byte, bi.start_byte = static_cast<uint8_t>(start_byte);
           }
           bi.late_us = static_cast<int32_t>(ts.start5 - ts.target5) / 5.0;
           bi.ship_us = static_cast<int32_t>(ts.end5 - ts.start5) / 5.0;

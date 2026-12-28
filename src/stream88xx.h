@@ -118,6 +118,7 @@ struct BankInfo {
   uint32_t arm_us = 0;     // REG 0x568 when the run's sample 0 was taken; bank seq begins seq * kBankSamples samples later
   uint32_t hops = 0, hop_us = 0; // StreamCfg::hops: how many the chip has done this run, and when the last one was (REG 0x568)
   uint8_t start_byte = 0;  // StreamCfg::hops: the channel byte the run began on
+  uint8_t hop_byte = 0;    // ... and the last hop's
   int igi = -1;            // fixed gain the bank was captured at, both paths (-1: chip AGC, or a live
                            // gain change may be part-way through the bank)
 };

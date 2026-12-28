@@ -54,9 +54,14 @@ elrs-pocket's Packer: sticks that change with each packet, sync packets, slots l
   Not tried: the PC's program killed, or USB pulled out, while it sends.
 - Calculated by a reviewer: the copies go on each 5 MHz, so some lie outside the band (sending on 2414.4 MHz: one at 2399.4; on 2474.4: one at 2484.4, both about -14 dB).
 
-**The synthesizer's plain steps are 2407 + 5 n MHz for n = 1 to 13 only.** 14 is Wi-Fi's channel 14, 2484 MHz, and 0 is none. The first run of its sender
-(`hoptx`, now `send`; 8 s) used both by mistake, so some 6 % of its packets went out about 2482 to 2486 MHz and 6 % where nobody knows; since then it is silent there.
-So the sender lacks channels 0 to 9 and 75 to 79. The receiver hears them within its 40 MHz: not tested.
+**The synthesizer's steps on 2.4 GHz** (byte 0 of RF 0x18), MEASURED with a carrier from the other adapter, 2026-12-29: 2407 + 5 n MHz for n = 1 to 13 and 15, 16, 17
+(2482, 2487, 2492: beyond Wi-Fi's channels, locked in every run); 14 is Wi-Fi's channel 14, 2484 MHz. 0 and 253 to 255 (-1 to -3) do not lock steadily, 18 and 19 were not
+heard where they should be. So the lowest carrier is 2412 MHz. A receiver of 40 MHz hears the whole band all the same, one of 20 MHz lacks the three lowest channels of ExpressLRS. The sender, which
+reaches 2.5 MHz to each side, lacks channels 0 to 9 and 75 to 78. Its first run (8 s) used 0 and 14 by mistake: some 6 % of its packets went out about 2482 to 2486 MHz and
+6 % where nobody knows.
+
+In fpvNOW (branch elrs-window, `tests/elrs_live`): elrs::Scanner with its window moved along (Receiver, RxSettings::hops), 500 Hz, counted on the channels where the sender's
+copies are weak: 57 % of the packets with a window of 40 MHz that stays, 94 % with one that moves, 94 to 95 % with one of 20 MHz (41 % of a core in place of 79 %, half the USB data).
 
 **Not tried:** a real ExpressLRS receiver or radio; receiving a real answer; channels 0 to 9 and 75 to 79; range; power in dBm; a second card's null; temperature.
 

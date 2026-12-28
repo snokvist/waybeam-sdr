@@ -39,6 +39,7 @@
 namespace wsdr {
 
 struct MtCard; // mt_card.h
+struct LiveHops; // stream88xx.h
 
 // kPid8812bu/cu/eu, jaguar3_pid() and the OEM alias table: session.h
 
@@ -67,6 +68,8 @@ struct RxSettings {
                         // nearest centre (shift at most 2.5 MHz). The band edge on the shifted side is aliased.
   int chain = 0;        // MT7922, MT7921 where one chain streams (80 and 160 MS/s; one_chain): 0 or 1, delivered as path A (BankMeta::chain)
   bool one_chain = false; // MT7922, MT7921 below 40 MS/s, MT7921AU at 40 too: only the chain above, as path A (BankMeta::paths 1), for half the bus and CPU load
+  LiveHops *hops = nullptr; // 8812BU, in the 2.4 GHz band, continuous: the synthesizer follows these orders while it streams (stream88xx.h;
+                        // BankMeta::chip_us, hop_at). It outlives the Receiver, or a later set() without it and the next bank
   int depth = 0;        // bulk-IN transfers kept queued (~16 kB each); 0: 256 at >= 20 MS/s and on the 8812CU,
                         // else 64; at most 1024. More rides out longer stalls of the stream thread on a busy
                         // host (a Quest 3S with every core loaded: 768, 31 ms at 40 MS/s, 12 MB). All adapters
@@ -123,9 +126,14 @@ struct BankMeta {
   uint32_t gen = 0;      // stream run (changes on every restart: reset DSP state when it does)
   uint32_t cfg = 0;      // settings generation (changes only when the caller changed settings)
   double fs = 0;         // sample rate
-  double centre_hz = 0;  // hardware centre frequency
+  double centre_hz = 0;  // hardware centre frequency (with RxSettings::hops: at the bank's first sample)
   double shift_hz = 0;   // requested freq - hardware centre; Nco::set(shift_hz, fs) brings the requested
                          // frequency to 0 Hz (as the Soapy module does)
+  // RxSettings::hops: the chip's clock (REG 0x568, us, modulo 2^32) at the first sample; and if the synthesizer began to move in this bank, at which
+  // sample and to where (Hz; 0: it did not)
+  uint32_t chip_us = 0;
+  size_t hop_at = 0;
+  double hop_hz = 0;
   int paths = 1;
   int chain = 0;         // the chain path A holds: 1 only with RxSettings::chain 1 and paths 1
   bool cu = false;
