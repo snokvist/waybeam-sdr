@@ -531,7 +531,13 @@ stream_limit:
     swi $r3, [$r0 + 8]
     movi $r2, 0
     swi $r2, [$r0 + 12]
+.ifdef USB
+    /* USB takes 4 bytes past the event's length too: out of the header's slot (zeros), so that the ring is read for the payload alone.
+     * Read there, now and then a later line came with its first 8 bytes twice and without its last 8 (BirriaSDR, MT7961). */
+    load32 $r2, ((48 << 16) | (1 << 14) | PKT)
+.else
     load32 $r2, ((44 << 16) | (1 << 14) | (PKT + 4))   /* SDL0 44, LS1, SDL1 PKT + 4 */
+.endif
     swi $r2, [$r0 + 4]
     dsb
     addi $r5, $r5, 1

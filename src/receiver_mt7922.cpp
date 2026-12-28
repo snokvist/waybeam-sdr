@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Receiver on a MediaTek MT7922 or MT7921 (PCIe) in SDR mode: the kernel module's /dev/mt7921_sdr
+// Receiver on a MediaTek MT7922 or MT7921 (PCIe) in SDR mode: the kernel module's /dev/mt7921_sdr (or an MT7921AU on USB, without a
+// module: mt_card.h; one chain, at most 40 MS/s)
 // (mediatek/; the ioctls in mt7921_sdr_ioctl.h). The module is loaded by
 // that repo's tools/sdr-up.sh, which takes the host's Wi-Fi and Bluetooth off the card until sdr-down.sh:
 // nothing here loads or unloads it.
@@ -47,6 +48,7 @@
 #endif
 
 #include "halve.h"
+#include "mt_card.h"
 #include "mt_chip.h"
 #include "mt_words.h"
 #include "stream88xx.h"
@@ -76,7 +78,83 @@ std::string mt_mac() {
 
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 
-void Receiver::mt_open(uint16_t pid) {
+namespace {
+struct KernelCard : MtCard {
+  explicit KernelCard(int fd) : _fd(fd) {}
+  ~KernelCard() override { ::close(_fd); }
+  int ctl(unsigned long cmd, const void *arg) override { return ::ioctl(_fd, cmd, arg); }
+  int wait(int ms, short *revents) override {
+    pollfd p{_fd, POLLIN, 0};
+    const int n = ::poll(&p, 1, ms);
+    *revents = p.revents;
+    return n;
+  }
+  ssize_t read(void *to, size_t bytes) override { return ::read(_fd, to, bytes); }
+  int fd() const override { return _fd; }
+  int _fd;
+};
+} // namespace
+
+#ifndef WSDR_HAVE_MT7921U
+bool mt_usb_present() { return false; }
+#endif
+std::unique_ptr<MtCard> mt_kernel_card(int fd) { return std::make_unique<KernelCard>(fd); }
+
+// The MT7921AU: a PCIe card's SDR mode comes first, unless bus, port or fd ask for a USB one
+void Receiver::mt_open_usb(int bus, const std::string &port, int sys_fd) {
+#ifdef WSDR_HAVE_MT7921U
+  const MtChip &chip = mt_chip(kPidMt7921);
+  bool ss = false;
+  try {
+    _mt = mt_usb_card(_log, bus, port, sys_fd, &ss);
+  } catch (...) {
+    set_state(RxState::Closed);
+    throw;
+  }
+  _caps = {};
+  _caps.pid = kPidMt7921;
+  _caps.superspeed = ss;
+  _caps.chip = chip.name;
+  _caps.min_rate_sel = 0; // 80 MS/s, or 40 of both chains, are 320 MB/s; about 326 is the most that came (the endpoint has no bursts)
+  _caps.max_rate_sel = 5;
+  _caps.gapped_min_rate_sel = 6;
+  _caps.paths = 2;
+  _mt_usb = true;
+  _caps.gain_step = chip.lpf_step;
+  _caps.gain_max = chip.gain_max();
+  _mt_live = true;
+  mt_opened();
+  if (!ss)
+    _log->warn("MT7921AU: on a USB 2 link, which can't carry its 160 MB/s: samples will be lost");
+#else
+  (void)bus, (void)port, (void)sys_fd;
+  set_state(RxState::Closed);
+  throw OpenError(OpenError::NotFound, "MT7921AU: built without it (WSDR_MT7921U)");
+#endif
+}
+
+void Receiver::mt_opened() {
+  _hw_channel = 0;
+  _gen = gen_max(); // (the first run is numbered above every earlier one)
+  _open = true;
+  std::lock_guard<std::mutex> l(_m);
+  _sweep.clear();
+  _sweep_step = 0;
+  _sweep_pass = 0;
+  _set = normalized(_set);
+  _live_gain_db = _set.gain_db;
+  _st.state = RxState::Closed;
+}
+
+void Receiver::mt_open(uint16_t pid, int bus, const std::string &port, int sys_fd) {
+#ifdef WSDR_HAVE_MT7921U
+  if (pid == kPidMt7921 && (sys_fd >= 0 || bus >= 0 || !port.empty() || (!mt_card_pid() && mt_usb_present()))) {
+    mt_open_usb(bus, port, sys_fd);
+    return;
+  }
+#else
+  (void)bus, (void)port, (void)sys_fd;
+#endif
   const MtChip &chip = mt_chip(pid);
   const uint16_t card = mt_card_pid();
   if (card && card != pid) {
@@ -101,7 +179,8 @@ void Receiver::mt_open(uint16_t pid) {
     set_state(RxState::Closed);
     throw std::runtime_error(std::string(kMt7922Dev) + ": INFO failed: " + std::strerror(e));
   }
-  _mt_fd = fd;
+  _mt = mt_kernel_card(fd);
+  _mt_usb = false;
   _caps = {};
   _caps.pid = pid;
   _caps.superspeed = true; // (PCIe: as fast as a USB 3 link for every rate it has)
@@ -134,16 +213,7 @@ void Receiver::mt_open(uint16_t pid) {
     std::ifstream("/sys/module/mt7921e/parameters/sdr_tx_mt7921_power") >> most;
     _caps.tx_gain_max *= std::clamp(most, 0, kTxGainSteps) / static_cast<double>(kTxGainSteps);
   }
-  _hw_channel = 0;
-  _gen = gen_max(); // (the first run is numbered above every earlier one)
-  _open = true;
-  std::lock_guard<std::mutex> l(_m);
-  _sweep.clear();
-  _sweep_step = 0;
-  _sweep_pass = 0;
-  _set = normalized(_set);
-  _live_gain_db = _set.gain_db;
-  _st.state = RxState::Closed;
+  mt_opened();
 }
 
 std::vector<double> Receiver::tx_frequencies() const {
@@ -153,7 +223,7 @@ std::vector<double> Receiver::tx_frequencies() const {
 }
 
 void Receiver::tx_start(double rate, double gain_db, uint32_t ahead, double freq) {
-  if (_mt_fd < 0 || !_caps.tx)
+  if (!_mt || !_caps.tx)
     throw std::runtime_error("tx: transmit is not available (an MT7922 with transmit allowed: SDR_TX=1 tools/sdr-up.sh, an MT7921: SDR_TX_MT7921=1 as well)");
   if (_active)
     throw std::runtime_error("tx: stop the receive stream first");
@@ -166,14 +236,14 @@ void Receiver::tx_start(double rate, double gain_db, uint32_t ahead, double freq
   // (fmin / fmax: NaN is 0)
   const uint32_t gain = static_cast<uint32_t>(std::lround(std::fmin(std::fmax(gain_db, 0.0), _caps.tx_gain_max) / kTxGainMax * kTxGainSteps));
   const uint32_t r = static_cast<uint32_t>(std::lround(rate));
-  if (::ioctl(_mt_fd, MT7921_SDR_TX_AHEAD, &ahead) != 0 && ahead != 262144)
+  if (::ioctl(_mt->fd(), MT7921_SDR_TX_AHEAD, &ahead) != 0 && ahead != 262144)
     throw std::runtime_error(std::string("tx: limit of waiting samples: ") + (errno == ENOTTY ? "this kernel module (mediatek/) has none yet" : std::strerror(errno)));
   mt7921_sdr_tx_null null{};
   const auto &set = _tx_null[freq > 3e9];
   if (set)
     null = {set->first, set->second};
-  if (::ioctl(_mt_fd, MT7921_SDR_TUNE, &hz) != 0 || (_caps.tx_gain_max > 0 && ::ioctl(_mt_fd, MT7921_SDR_TX_GAIN, &gain) != 0) ||
-      (set && ::ioctl(_mt_fd, MT7921_SDR_TX_NULL, &null) != 0) || ::ioctl(_mt_fd, MT7921_SDR_TX_START, &r) != 0)
+  if (::ioctl(_mt->fd(), MT7921_SDR_TUNE, &hz) != 0 || (_caps.tx_gain_max > 0 && ::ioctl(_mt->fd(), MT7921_SDR_TX_GAIN, &gain) != 0) ||
+      (set && ::ioctl(_mt->fd(), MT7921_SDR_TX_NULL, &null) != 0) || ::ioctl(_mt->fd(), MT7921_SDR_TX_START, &r) != 0)
     throw std::runtime_error(std::string("tx: ") + (errno == ENOTTY   ? "this kernel module (mediatek/) has no transmit stream or no carrier correction yet"
                                                  : errno == ERANGE ? "this kernel module (mediatek/) is too old for " + std::to_string(static_cast<double>(hz) / 1e6) + " MHz"
                                                                    : std::strerror(errno)));
@@ -186,20 +256,20 @@ void Receiver::tx_null(double i, double q, double freq) {
 }
 
 bool Receiver::tx_ready(long timeout_us) {
-  pollfd p{_mt_fd, POLLOUT, 0}; // (a write of 131072 samples doesn't wait after POLLOUT)
+  pollfd p{_mt->fd(), POLLOUT, 0}; // (a write of 131072 samples doesn't wait after POLLOUT)
   return ::poll(&p, 1, static_cast<int>((std::clamp(timeout_us, 0L, 1000000000L) + 999) / 1000)) > 0;
 }
 
 long Receiver::tx_write(const int16_t *iq, size_t n, long timeout_us) {
   if (!tx_ready(timeout_us))
     return 0;
-  const ssize_t w = ::write(_mt_fd, iq, std::min(n, size_t{131072}) * 4);
+  const ssize_t w = ::write(_mt->fd(), iq, std::min(n, size_t{131072}) * 4);
   return w >= 0 ? static_cast<long>(w / 4) : errno == EINTR ? 0 : -1;
 }
 
 TxResult Receiver::tx_stop() {
   mt7921_sdr_tx_result t{};
-  if (::ioctl(_mt_fd, MT7921_SDR_TX_STOP, &t) != 0 && errno != EINTR)
+  if (::ioctl(_mt->fd(), MT7921_SDR_TX_STOP, &t) != 0 && errno != EINTR)
     t.end = 0; // (the results may be filled in)
   return {t.samples, t.end, t.gaps};
 }
@@ -251,26 +321,26 @@ void Receiver::mt_worker() {
     // (a host that can't catch up goes on after a second: its loss then shows)
     for (bool caught_up = false; clk::now() < end + std::chrono::seconds(caught_up ? 0 : 1) ||
                                  (until > 0 && steady_now() < until && _active && !_restart && !clock_stepped(ahead));) {
-      pollfd p{_mt_fd, POLLIN, 0};
-      if (::poll(&p, 1, 5) <= 0 || !(p.revents & POLLIN)) {
+      short has = 0;
+      if (_mt->wait(5, &has) <= 0 || !(has & POLLIN)) {
         caught_up = true;
         continue;
       }
-      ::ioctl(_mt_fd, MT7921_SDR_INFO, &info0);
-      const ssize_t n = ::read(_mt_fd, buf.data(), buf.size() * 4);
+      _mt->ctl(MT7921_SDR_INFO, &info0);
+      const ssize_t n = _mt->read(buf.data(), buf.size() * 4);
       if (n < 0 && errno != EINTR && errno != EAGAIN)
         break;
       if (n > 0) {
         odd ^= (n / 4) & 1;
         got += static_cast<uint64_t>(n);
-        caught_up = run_rate < _caps.min_rate_sel ? ::poll(&p, 1, 0) == 0 : static_cast<size_t>(n) < buf.size() * 4;
+        caught_up = run_rate < _caps.min_rate_sel ? _mt->wait(0, &has) == 0 : static_cast<size_t>(n) < buf.size() * 4;
       }
     }
   };
   const auto stop_drain = [&] {
-    ::ioctl(_mt_fd, MT7921_SDR_STOP);
-    for (pollfd p{_mt_fd, POLLIN, 0}; ::poll(&p, 1, 0) > 0 && (p.revents & POLLIN);)
-      if (::read(_mt_fd, buf.data(), buf.size() * 4) <= 0)
+    _mt->ctl(MT7921_SDR_STOP);
+    for (short has = 0; _mt->wait(0, &has) > 0 && (has & POLLIN);)
+      if (_mt->read(buf.data(), buf.size() * 4) <= 0)
         break;
     odd = false;
   };
@@ -341,7 +411,7 @@ void Receiver::mt_worker() {
     const int width = width_of(cur, false);
     const int ch = channel_for(cur.freq, width, true);
     const double centre = centre_of(ch);
-    const bool both = cur.rate_sel == 1 || (cur.rate_sel > 1 && !cur.one_chain), gapped = cur.rate_sel < _caps.min_rate_sel;
+    const bool both = cur.rate_sel >= 1 && !mt_one_chain(cur), gapped = cur.rate_sel < _caps.min_rate_sel;
     const int halvings = std::max(0, cur.rate_sel - 1), card_sel = cur.rate_sel - halvings;
     const double fs = rate_of(cur.rate_sel), card_fs = rate_of(card_sel);
     const int band = mt_band(chip, centre);
@@ -377,15 +447,15 @@ void Receiver::mt_worker() {
       // the same rate, band, chain and gain: retune the running stream (if the centre moved at all)
       if (centre != run_centre) {
         const uint64_t hz = static_cast<uint64_t>(std::llround(centre));
-        ok = retuned = ::ioctl(_mt_fd, MT7921_SDR_TUNE, &hz) == 0;
+        ok = retuned = _mt->ctl(MT7921_SDR_TUNE, &hz) == 0;
       }
     } else {
       if (running)
         stop_drain();
       running = false;
       const mt7921_sdr_start st{static_cast<uint32_t>(std::lround(card_fs / 1e6)), static_cast<uint32_t>(std::lround(centre / 1e6))};
-      ok = ::ioctl(_mt_fd, MT7921_SDR_CHAIN, &chain) == 0 && ::ioctl(_mt_fd, MT7921_SDR_GAIN, &gs) == 0 &&
-           ::ioctl(_mt_fd, MT7921_SDR_START, &st) == 0;
+      ok = _mt->ctl(MT7921_SDR_CHAIN, &chain) == 0 && _mt->ctl(MT7921_SDR_GAIN, &gs) == 0 &&
+           _mt->ctl(MT7921_SDR_START, &st) == 0;
       info0 = {};
       got = 0;
       gains.start(cur.agc ? -1 : g.db);
@@ -466,7 +536,7 @@ void Receiver::mt_worker() {
         if (static_cast<uint32_t>(w.lna) != run_gain.lna || static_cast<uint32_t>(w.lpf) != run_gain.lpf) {
           const mt7921_sdr_gain to{1, static_cast<uint32_t>(w.lna), static_cast<uint32_t>(w.lpf), 0};
           mt7921_sdr_gain_at where{};
-          if (::ioctl(_mt_fd, MT7921_SDR_GAIN, &to) != 0 || ::ioctl(_mt_fd, MT7921_SDR_GAIN_AT, &where) != 0) {
+          if (_mt->ctl(MT7921_SDR_GAIN, &to) != 0 || _mt->ctl(MT7921_SDR_GAIN_AT, &where) != 0) {
             why = std::string("gain: ") + std::strerror(errno);
             lost = errno == ENODEV;
             break;
@@ -482,14 +552,14 @@ void Receiver::mt_worker() {
       }
       if (!gapped && step < 0 && !behind)
         rx_rest();
-      pollfd p{_mt_fd, POLLIN, 0};
-      const int pr = ::poll(&p, 1, 50);
+      short has = 0;
+      const int pr = _mt->wait(50, &has);
       if (pr < 0 && errno != EINTR) {
         why = std::string("poll: ") + std::strerror(errno);
         break;
       }
-      if (pr <= 0 || !(p.revents & POLLIN)) {
-        if (p.revents & (POLLERR | POLLHUP)) {
+      if (pr <= 0 || !(has & POLLIN)) {
+        if (has & (POLLERR | POLLHUP)) {
           why = "device gone";
           lost = true;
           break;
@@ -500,7 +570,7 @@ void Receiver::mt_worker() {
         }
         continue;
       }
-      const ssize_t n = ::read(_mt_fd, buf.data(), buf.size() * 4);
+      const ssize_t n = _mt->read(buf.data(), buf.size() * 4);
       if (n < 0) {
         if (errno == EINTR || errno == EAGAIN)
           continue;
@@ -514,14 +584,14 @@ void Receiver::mt_worker() {
       behind = static_cast<size_t>(n) == buf.size() * 4;
       if (gapped) {
         uint32_t now = 0;
-        if (::ioctl(_mt_fd, MT7921_SDR_BREAKS, &now) != 0 || now != piece)
+        if (_mt->ctl(MT7921_SDR_BREAKS, &now) != 0 || now != piece)
           fill = 0, fresh = true;
         piece = now;
       }
       // The card's own loss counters, before anything of this read goes out: what follows a loss is not continuous.
       // (gapped: the device's gaps are part of it)
       mt7921_sdr_info info{};
-      if (::ioctl(_mt_fd, MT7921_SDR_INFO, &info) == 0 &&
+      if (_mt->ctl(MT7921_SDR_INFO, &info) == 0 &&
           (info.drops != info0.drops || info.seq_gaps != info0.seq_gaps || (!gapped && info.dev_gaps != info0.dev_gaps))) {
         why = "samples lost (drops " + std::to_string(info.drops - info0.drops) + " B, seq gaps " +
               std::to_string(info.seq_gaps - info0.seq_gaps) + ", device gaps " +
@@ -648,14 +718,15 @@ void Receiver::mt_worker() {
 double Receiver::applied_gain_db(const RxSettings &s) const {
   if (s.agc)
     return -1;
-  if (_mt_fd >= 0)
+  if (_mt)
     return mt_gain(mt_chip(_caps.pid), s.gain_db).db;
   return gain_of(igi_for(s.gain_db, _caps.cu), _caps.cu);
 }
 
 #else
 
-void Receiver::mt_open(uint16_t) { throw OpenError(OpenError::NotFound, "MT7922 / MT7921: Linux only"); }
+bool mt_usb_present() { return false; }
+void Receiver::mt_open(uint16_t, int, const std::string &, int) { throw OpenError(OpenError::NotFound, "MT7922 / MT7921: Linux only"); }
 void Receiver::mt_worker() {}
 std::vector<double> Receiver::tx_frequencies() const { return {}; }
 void Receiver::tx_start(double, double, uint32_t, double) { throw std::runtime_error("tx: MT7922 on Linux only"); }

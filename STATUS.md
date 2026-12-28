@@ -11,7 +11,7 @@ What happened when: [LOG.md](LOG.md). The first two days' phase-by-phase record 
 - **Transmit:** any I/Q on the MT7922, and on the MT7921 at 5745 and 5180 to 5240 MHz (`Receiver::tx_start`, the Soapy module's TX channel); not while receiving. The 8812BU sends analog FM video as
   a test source (`wsdr_vtx`). The Realtek chips have no path for arbitrary I/Q (`notes/tx-feasibility.md`),
   only a rough copy inside Wi-Fi packets (`tools/shape_ht40.py`).
-- **devourer** (chip bring-up) is the pinned submodule, at upstream's master of 2026-12-26 (14b1642).
+- **devourer** (chip bring-up) is the pinned submodule, at upstream's master of 2026-12-28 (5fb28d7).
 
 ## Bench (2026-12-25)
 | Adapter | USB id | Where | Link |

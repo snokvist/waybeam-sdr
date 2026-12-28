@@ -97,6 +97,7 @@
 
 #include "iqdsp.h"
 #include "logger.h"
+#include "mt_card.h"
 #include "mt_chip.h"
 #include "receiver.h"
 #include "session.h"
@@ -930,6 +931,8 @@ SoapySDR::KwargsList find_wsdr(const SoapySDR::Kwargs &args) {
   const uint16_t card = mt_card_pid();
   if (card && !args.count("bus") && !args.count("port") && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == card))
     out.push_back({{"driver", "wsdr"}, {"label", std::string(mt_chip(card).name) + " :: PCIe, SDR mode"}, {"pid", mt_chip(card).pid}});
+  else if (!card && !args.count("bus") && !args.count("port") && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == kPidMt7921) && mt_usb_present())
+    out.push_back({{"driver", "wsdr"}, {"label", "MT7921 :: USB"}, {"pid", mt_chip(kPidMt7921).pid}});
   return out;
 }
 

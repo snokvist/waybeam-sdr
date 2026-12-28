@@ -29,12 +29,12 @@ def checksum(data):
     return state
 
 
-def assemble(source, tool, chip):
+def assemble(source, tool, chip, usb=False):
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         (d / 'l.ld').write_text(f'ENTRY(_start)\nSECTIONS {{ .text {CHIPS[chip]:#x} : {{ *(.text.entry) *(.text*) }} }}\n')
         subprocess.run([tool('as'), '-EL', '-march=v3', '-mreduced-regs', '-mno-all-relax',
-                        '--defsym', f'{chip.upper()}=1', '-o', d / 'p.o', source], check=True)
+                        '--defsym', f'{chip.upper()}=1', *(['--defsym', 'USB=1'] if usb else []), '-o', d / 'p.o', source], check=True)
         subprocess.run([tool('ld'), '--no-relax', '-T', d / 'l.ld', '-o', d / 'p.elf', d / 'p.o'], check=True)
         subprocess.run([tool('objcopy'), '-O', 'binary', '-j', '.text', d / 'p.elf', d / 'p.bin'], check=True)
         code = (d / 'p.bin').read_bytes()
@@ -61,13 +61,16 @@ def main():
     p.add_argument('header')
     p.add_argument('--cross', default='nds32le-elf-',
                    help='binutils prefix (an nds32 binutils build with gas)')
+    p.add_argument('--usb', action='store_true', help='the MT7961 on USB (MT7921AU) alone, for src/receiver_mt7921u.cpp')
     for t in ('as', 'ld', 'objcopy'):
         p.add_argument(f'--{t}', dest=t, help=f'path to {t}, overriding --cross')
     a = p.parse_args()
     src = Path(a.source).read_text()
     equ = dict(re.findall(r'^\.equ (\w+), (0x[0-9a-fA-F]+)', src, re.M))
     tool = lambda t: getattr(a, t) or a.cross + t  # noqa: E731
-    images = ''.join(image_c(chip, assemble(a.source, tool, chip)) for chip in CHIPS)
+    images = ''.join(image_c(chip, assemble(a.source, tool, chip, a.usb)) for chip in (['mt7961'] if a.usb else CHIPS))
+    if a.usb:
+        images = '#include <stdint.h>\n\n' + images.replace('static const u8 ', 'static const uint8_t ')
     mb = '\n'.join(f'#define SDR_{k}\t{int(v, 16):#05x}' for k, v in equ.items() if k.startswith('MB_'))
     Path(a.header).write_text(
         f'/* SPDX-License-Identifier: MIT */\n'
