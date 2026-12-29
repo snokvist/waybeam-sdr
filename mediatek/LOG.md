@@ -347,3 +347,7 @@
 - The owner's decision: which frequencies may be used is for the user to know. The module transmits wherever TUNE goes in 2.4 and 5 GHz;
   `Receiver::tx_ranges()` replaces `tx_frequencies()`; the link takes an MT7921 on any channel. Dry on both cards over both bands, on air
   outside 5250 to 5725 MHz. The MT7921 is weak at 2.4 GHz. FINDINGS "Any frequency of 2.4 and 5 GHz", `evidence/2026-12-27-tx-any-frequency/`.
+
+## 2026-12-29 — Both chains at 20 MS/s, folded
+- The owner's OK for a modified module and for the first load. START 20 with CHAIN 2 and `MT7921_SDR_LOWEST`; reviewed first, then run step by step. For ExpressLRS in fpvNOW: half the data, both antennas.
+  FINDINGS "Both chains at 20 MS/s", `evidence/2026-12-29-both-at-20/`. Every sdr-down put all registers back.

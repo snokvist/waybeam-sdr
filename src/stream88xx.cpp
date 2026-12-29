@@ -15,6 +15,7 @@
 #include "c2h88xx.h"
 #include "cpu88xx.h"
 #include "stream8822b.h"
+#include "stream8822b_hop.h"
 
 namespace wsdr {
 
@@ -29,6 +30,10 @@ constexpr uint32_t kTrailerOcp = 0x18701000u; // RX SRAM; C2H address 0x1000
 // window on this page, so register kIgiTabReg + v reads v while the stream runs.
 constexpr uint32_t kIgiTabOcp = kTrailerOcp + 0x800;
 constexpr uint16_t kIgiTabReg = 0x8800;
+constexpr uint16_t kRestReg = 0x01F0;  // HMEBOX_E0: not 0: the program comes to rest after its bank (stream8822b.S), and says so with
+constexpr uint32_t kAtRest = 0x5A;     // ... this
+constexpr uint16_t kOrderReg = 0x01D0; // HMEBOX0..3: orders for the synthesizer (stream8822b.S)
+constexpr unsigned kOrders = 4;
 constexpr uint32_t kBankCpu[2] = {0xB87A0000u, 0xB87B0000u};
 constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000 aliases
 constexpr uint8_t kSentinel[8] = {0xE1, 0xF1, 0x47, 0x5E, 0xA5, 0xA5, 0xA5, 0xA5}; // stream8822b.S
@@ -146,7 +151,9 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
 
   uint8_t data_desc[24], trl_desc[24];
   desc(data_desc, kChunk);
-  desc(trl_desc, kTrailerPayload);
+  LiveHops *const hops = _c.gapped || _c.synthetic ? nullptr : _c.hops;
+  const size_t trl_payload = kTrailerPayload + (hops ? 8 : 0);
+  desc(trl_desc, trl_payload);
   std::vector<uint8_t> bank(kBankBytes);
   std::vector<uint8_t> mend(2 * kFull); // a packet freed by an RX DMA pulse, as it came (pulsed_packet_at)
   bool seen[2] = {false, false};
@@ -239,6 +246,55 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
       again();
     }
   };
+  // An order for the onboard program, one transfer a bank as above: each byte read from the table, then written. The one with the
+  // order's number comes last, when the others have been read back: the chip never sees half an order.
+  uint32_t order = 0, orders = 0, hops_done = 0, start_byte = 0; // orders: given this run
+  int order_ph = -1, order_fails = 0;
+  std::deque<uint8_t> order_bytes; // of those the chip has not done yet
+  uint8_t hop_byte = 0;
+  const auto live_hop = [&](uint32_t now_us) { // false: nothing to do
+    if (order_ph < 0) {
+      if (orders - hops_done >= kOrders)
+        return false;
+      std::lock_guard<std::mutex> l(hops->m);
+      if (hops->q.empty() || static_cast<int32_t>(hops->q.front().at_us - now_us) > LiveHops::kAheadUs)
+        return false;
+      const LiveHops::Order o = hops->q.front();
+      hops->q.pop_front();
+      // (one long past would look like one to come: the chip compares 18 bits)
+      const uint32_t at = static_cast<int32_t>(o.at_us - now_us) < 0 ? now_us : o.at_us;
+      order = (orders & 15) << 28 | (o.byte & 15u) << 24 | (at >> 2 & 0xffff), order_ph = order_fails = 0;
+    }
+    const uint16_t box = static_cast<uint16_t>(kOrderReg + 4 * (orders % kOrders));
+    const auto tab = [&](int k) { r.r8(static_cast<uint16_t>(kIgiTabReg + (order >> (8 * k) & 0xff))); };
+    const auto put = [&](int k) { r.w8(static_cast<uint16_t>(box + k), static_cast<uint8_t>(order >> (8 * k))); };
+    int back = -1; // to this step: it did not hold
+    try {
+      switch (order_ph) {
+      case 0: tab(0); break;
+      case 1: put(0); break;
+      case 2: tab(1); break;
+      case 3: put(1); break;
+      case 4: back = (r.r32(box) & 0xffff) == (order & 0xffff) ? -1 : 0; break;
+      case 5: tab(3); break;
+      case 6: put(3); break;
+      case 7: back = r.r8(static_cast<uint16_t>(box + 3)) == order >> 24 ? -1 : 5; break;
+      }
+    } catch (const UsbError &e) {
+      if (e.code != LIBUSB_ERROR_PIPE)
+        throw;
+      back = order_ph < 5 ? 0 : 5;
+    }
+    if (back < 0) {
+      if (++order_ph == 8)
+        order_ph = -1, orders++, order_bytes.push_back(order >> 24 & 15);
+      return true;
+    }
+    hops->again++, order_ph = back;
+    if (++order_fails > 16)
+      throw std::runtime_error("live hop: the order does not hold");
+    return true;
+  };
   // The gain of a bank just delivered, before live_gain() acts on it.
   const auto bank_gain = [&](uint64_t seq) {
     if (mixed && live_ph < 0 && seq >= write_bound)
@@ -247,7 +303,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
   };
   // The whole start sequence; repeatable (load() halts and platform-resets the CPU first).
   const auto start = [&](bool rxdma_cycle = false) {
-    cpu.load(stream8822b_bin, stream8822b_bin_len);
+    hops ? cpu.load(stream8822b_hop_bin, stream8822b_hop_bin_len) : cpu.load(stream8822b_bin, stream8822b_bin_len);
     mark(&Marks::loaded);
     // MEASURED (2026-11-30, USB 3, ~1 per 25-90 s at any rate): the MAC RX DMA can wedge mid-transfer;
     // bulk-IN then gets nothing, and a CPU reload does not bring it back (a re-open did). Cycling
@@ -276,14 +332,25 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
         r.sram_write(La8822b::kRingOcp + static_cast<uint32_t>(b) * kBankBytes, pat.data(), pat.size());
       }
     }
-    uint8_t trl[24 + kTrailerPayload] = {};
+    uint8_t trl[24 + kTrailerPayload + 8] = {};
     std::memcpy(trl, trl_desc, 24);
     r.sram_write(kTrailerOcp, trl, sizeof trl);
 
     // +0x28 the RX DMA pulse limit (us), +0x2C its clock, +0x30 the pulses given, +0x34 skip5, +0x38 the banks skipped
-    uint32_t state[15] = {0, 0, 0, 0, 0, _c.synthetic ? 0u : 1u, period5, static_cast<uint32_t>(guard5), 0,
+    // (and for the hops, from +0x3c on: stream8822b.S)
+    uint32_t state[24] = {0, 0, 0, 0, 0, _c.synthetic ? 0u : 1u, period5, static_cast<uint32_t>(guard5), 0,
                           _c.gapped ? 1u : 0u, _c.rxdma_pulse_us, 0, 0, skip5, 0};
     std::memcpy(&state[8], data_desc, 4);
+    if (hops) {
+      for (int path = 0; path < 2; path++) {
+        const uint32_t v = r.r32(static_cast<uint16_t>((path ? 0x2C00 : 0x2800) + 4 * 0x18)) & 0xFFFFF;
+        state[21 + path] = 0x18u << 20 | (v & ~0xFFu), start_byte = v & 0xFF;
+      }
+      for (unsigned k = 0; k < kOrders; k++) // no order in any: number k comes first here
+        r.w32(static_cast<uint16_t>(kOrderReg + 4 * k), (k + 12) << 28);
+      orders = hops_done = 0, order_ph = -1, order_bytes.clear();
+    }
+    r.w32(kRestReg, 0);
     cpu.dmem_write(kStateOff, state, sizeof state);
     uint32_t rec[2][16] = {};
     for (int b = 0; b < 2; b++) {
@@ -361,7 +428,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
       return -1;
     };
     // StreamCfg::drop_late: whether bank seq may be dropped. After the first banks, not when more than a
-    // kDropShare-th of the banks of the last kDropWindowS (64 banks at least) would then be dropped.
+    // StreamCfg::drop_share-th of the banks of the last kDropWindowS (64 banks at least) would then be dropped.
     const uint32_t window = std::max<uint32_t>(64, static_cast<uint32_t>(kDropWindowS * 1e6 / period_us()));
     std::deque<uint32_t> recent; // the banks dropped within the window
     const auto may_drop = [&](uint32_t seq) {
@@ -371,7 +438,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
         return true;
       while (!recent.empty() && seq - recent.front() >= window)
         recent.pop_front();
-      if ((recent.size() + 1) * kDropShare > window)
+      if ((recent.size() + 1) * _c.drop_share >= window)
         return false;
       recent.push_back(seq);
       return true;
@@ -484,7 +551,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
         // is clear), its bank comes a part short and is dropped; the trailer's seq still says whether the
         // stream is in step.
         const bool piece = c2h && _c.drop_late && static_cast<size_t>(pl) != 24 + kChunk &&
-                           static_cast<size_t>(pl) != 24 + kTrailerPayload;
+                           static_cast<size_t>(pl) != 24 + trl_payload;
         if (!c2h || piece) {
           if (piece)
             overrun(framing() + " (a piece of a packet)");
@@ -504,7 +571,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
         bool trailer = part == 4;
         // The trailer a part early: an overrun made the chip end the bank short (the trailer still says
         // which bank it ends). The bank is incomplete.
-        if (!trailer && static_cast<size_t>(pl) == 24 + kTrailerPayload && std::memcmp(pd, trl_desc, 12) == 0) {
+        if (!trailer && static_cast<size_t>(pl) == 24 + trl_payload && std::memcmp(pd, trl_desc, 12) == 0) {
           overrun(framing() + " (the trailer after " + std::to_string(part) + " of 4 data parts)");
           trailer = true;
         }
@@ -520,7 +587,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
           continue;
         }
         const uint8_t *want = trailer ? trl_desc : data_desc;
-        const size_t want_len = 24 + (trailer ? kTrailerPayload : kChunk);
+        const size_t want_len = 24 + (trailer ? trl_payload : kChunk);
         if (static_cast<size_t>(pl) != want_len)
           throw std::runtime_error(framing());
         if (std::memcmp(pd, want, 12) != 0) {
@@ -578,6 +645,15 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
             st.skipped = ts.skipped;
             overrun("bank " + std::to_string(seq) + ": the chip's skip count moved without a seq jump");
           }
+          // (5 t_arm, exactly, modulo 2^32: divided by 5 there)
+          bi.arm_us = (ts.target5 - static_cast<uint32_t>(guard5) - (seq + 1) * period5) * 0xCCCCCCCDu;
+          if (hops) {
+            uint32_t h[2];
+            std::memcpy(h, pd + 24 + kTrailerPayload, sizeof h);
+            for (; hops_done != h[0] && !order_bytes.empty(); hops_done++)
+              hop_byte = order_bytes.front(), order_bytes.pop_front();
+            hops_done = bi.hops = h[0], bi.hop_us = h[1], bi.hop_byte = hop_byte, bi.start_byte = static_cast<uint8_t>(start_byte);
+          }
           bi.late_us = static_cast<int32_t>(ts.start5 - ts.target5) / 5.0;
           bi.ship_us = static_cast<int32_t>(ts.end5 - ts.start5) / 5.0;
           bi.end_us = static_cast<int32_t>(ts.end5 - ts.target5) / 5.0;
@@ -618,8 +694,10 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
       st.ship_max_us = std::max(st.ship_max_us, bi.ship_us);
       st.end_max_us = std::max(st.end_max_us, bi.end_us);
       bi.igi = bank_gain(seq);
-      if (live)
-        live_gain(seq);
+      // (one of the two at a time, from its table read to its read-back)
+      if (!hops || live_ph >= 0 || !live_hop(bi.arm_us + static_cast<uint32_t>(static_cast<double>(seq + 1) * period_us())))
+        if (live)
+          live_gain(seq);
       if (!on_bank(bank.data(), bi))
         break;
     }
@@ -628,8 +706,30 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
   }
   st.wall_s = std::chrono::duration<double>(clk::now() - t0).count();
   mark(&Marks::stopping);
+  bool rests = false;
   try {
-    cpu.halt();
+    // The program to rest, and the CPU stays on until the next one is loaded: the LTE-coex mailbox answers only while it is, and the IQK of a
+    // channel set goes through that. With the CPU off it waited for minutes, or ended with no TX IQK and now and then no RX IQK.
+    // MEASURED, 5806 MHz <-> 2.4 GHz: 7 of 82 IQKs after 40 MS/s and 52 of 52 after 5 MS/s with the CPU switched off, none of 241 so.
+    // (While it streams a write often lands with the data of the control read before it: so one that is not 0)
+    // Only once it says so is it at rest: it looks after each bank, and waits for the DMA before that (up to 200 ms in a stall)
+    if (st.error.empty() && r.r32(0x0100) != 0) {
+      r.w32(kRestReg, 1);
+      const auto until = clk::now() + std::chrono::microseconds(static_cast<int>(2 * period_us()) + 10000);
+      while (!rests && clk::now() < until) {
+        try {
+          rests = r.r32(kRestReg) == kAtRest;
+        } catch (...) { // (the chip refuses a control transfer now and then: asked again)
+        }
+        if (!rests)
+          std::this_thread::sleep_for(std::chrono::microseconds(50));
+      }
+    }
+  } catch (...) {
+  }
+  try {
+    if (!rests)
+      cpu.halt();
   } catch (...) {
   }
   mark(&Marks::halted);

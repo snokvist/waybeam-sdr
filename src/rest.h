@@ -14,8 +14,8 @@ inline long rest_us() {
   }();
   return us;
 }
-inline void rx_rest() {
-  if (rest_us())
-    std::this_thread::sleep_for(std::chrono::microseconds(rest_us()));
+inline void rx_rest(long us = 0) { // (us: what the program asks for itself, RxSettings::rest_us)
+  if (us = std::max(rest_us(), std::min(us, 1000L)); us > 0)
+    std::this_thread::sleep_for(std::chrono::microseconds(us));
 }
 } // namespace wsdr

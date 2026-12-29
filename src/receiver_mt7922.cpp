@@ -251,6 +251,8 @@ void Receiver::mt_open(uint16_t pid, int bus, const std::string &port, int sys_f
   _caps.max_rate_sel = 5;
   uint32_t piece;
   _caps.gapped_min_rate_sel = pid == kPidMt7922 && ::ioctl(fd, MT7921_SDR_BREAKS, &piece) == 0 ? -1 : 6;
+  uint32_t slowest = 40; // MS/s
+  _caps.folds20 = ::ioctl(fd, MT7921_SDR_LOWEST, &slowest) == 0 && slowest <= 20;
   _caps.paths = 2;
   _caps.mac = mt_mac();
   _caps.gain_step = chip.lpf_step;
@@ -378,7 +380,7 @@ void Receiver::mt_worker() {
   // Both chains: the card's words alternate chain 0, chain 1 from a START on, and reads may end on either.
   // odd: the next word the card sends is chain 1's (kept across a retune, cleared by a stop).
   bool odd = false;
-  int run_rate = 0; // rate_sel of the running stream, as the card has it: 1 for all the slower ones
+  int run_rate = 0; // rate_sel of the running stream, as the card has it: 1 for all the slower ones (2: folded)
   uint64_t got = 0; // bytes read of it
   // After a retune on the running stream: throw away what the card sent before it and while the synthesizer
   // settled, until a read comes back short (the reader has caught up; gapped, where every read ends at a break:
@@ -483,7 +485,8 @@ void Receiver::mt_worker() {
     const int ch = channel_for(cur.freq, width, true);
     const double centre = centre_of(ch);
     const bool both = cur.rate_sel >= 1 && !mt_one_chain(cur), gapped = cur.rate_sel < _caps.min_rate_sel;
-    const int halvings = std::max(0, cur.rate_sel - 1), card_sel = cur.rate_sel - halvings;
+    const bool folds = cur.folds && cur.rate_sel == 2 && both && _caps.folds20; // (the card's own 20 MS/s)
+    const int halvings = folds ? 0 : std::max(0, cur.rate_sel - 1), card_sel = cur.rate_sel - halvings;
     const double fs = rate_of(cur.rate_sel), card_fs = rate_of(card_sel);
     const int band = mt_band(chip, centre);
     if (band < 0) {
@@ -622,7 +625,7 @@ void Receiver::mt_worker() {
         }
       }
       if (!gapped && step < 0 && !behind)
-        rx_rest();
+        rx_rest(cur.rest_us);
       short has = 0;
       const int pr = _mt->wait(50, &has);
       if (pr < 0 && errno != EINTR) {

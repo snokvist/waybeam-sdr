@@ -264,7 +264,7 @@ static long sdr_fioctl(struct file *f, unsigned int cmd, unsigned long arg)
 			ret = -EFAULT;
 			break;
 		}
-		if (chain > 2 || (chain == 2 && s->streaming && s->rate == 320)) {
+		if (chain > 2 || (s->streaming && s->rate == (chain == 2 ? 320 : 20))) {
 			ret = -EINVAL;
 			break;
 		}
@@ -327,6 +327,9 @@ static long sdr_fioctl(struct file *f, unsigned int cmd, unsigned long arg)
 	case MT7921_SDR_GAIN_AT:
 		if (copy_to_user(uarg, &s->gain_at, sizeof(s->gain_at)))
 			ret = -EFAULT;
+		break;
+	case MT7921_SDR_LOWEST:
+		ret = put_user(s->chip->mt7961 ? 40 : 20, (u32 __user *)uarg);
 		break;
 	case MT7921_SDR_BREAKS:
 		ret = put_user(r->read_brk, (u32 __user *)uarg);

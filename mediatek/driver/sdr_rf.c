@@ -395,14 +395,17 @@ static void sdr_filter_mt7961(struct mt7921_sdr *s, bool wide)
  * Capture route by s->chain: 0/1 = mode 0x13, tap 4/5 (one chain, after the digital gain); 2 = mode
  * 0x11, SEL 0x0e (both chains, words alternate chain 0 / chain 1, before the digital gain), its own
  * rate field RATE0 [17:16] = divider - 1 so each chain runs at rate (FINDINGS "Two chains at once").
- * The MT7921 is an 80 MHz chip: 40 and 80 MSps only. There RATE0 is the divider itself (FINDINGS "MT7921"). */
+ * The MT7921 is an 80 MHz chip: 40 and 80 MSps only. There RATE0 is the divider itself (FINDINGS "MT7921").
+ * 20: the MT7922's both chains at 20 MSps each behind the 80 MHz filters, nothing in between: the band folds onto itself four times. The
+ * mux as in evidence/2026-12-18-dual/sel0e_rates.txt, "START 80, RATE0 3". */
 int sdr_rf_rate(struct mt7921_sdr *s, u32 rate)
 {
-	int div = rate == 40 ? 3 : rate == 80 ? 2 : rate == 160 ? 1 : rate == 320 ? 0 : -1;
+	int div = rate == 40 ? 3 : rate == 80 || rate == 20 ? 2 : rate == 160 ? 1 : rate == 320 ? 0 : -1;
 	u32 w = div == 3 ? 1 : div == 2 ? 2 : 3;
-	bool both = s->chain == 2;
+	bool both = s->chain == 2, folds = rate == 20;
+	u32 rate0 = folds ? 3 : div - !s->chip->mt7961;
 
-	if (div < 0 || (both && div == 0) || (s->chip->mt7961 && div < 2))
+	if (div < 0 || (both && div == 0) || (s->chip->mt7961 && div < 2) || (folds && (!both || s->chip->mt7961)))
 		return -EINVAL;
 	s->err = 0;
 	sdr_rf_upd(s, 0, 0x160, 0xc0000000, w << 30);
@@ -413,7 +416,7 @@ int sdr_rf_rate(struct mt7921_sdr *s, u32 rate)
 		sdr_filter_mt7961(s, div == 2);
 	sdr_phy_upd(s, 0x830ad448, 0x000c0000, div << 18);
 	sdr_phy_upd(s, 0x830ad440, 0xff, both ? 0x11 : 0x13);
-	sdr_phy_upd(s, 0x830ad448, 0x00a3ffff, both ? 0x00200000 | (div - !s->chip->mt7961) << 16 | 0x0e :
+	sdr_phy_upd(s, 0x830ad448, 0x00a3ffff, both ? 0x00200000 | rate0 << 16 | 0x0e :
 						  0x00800000 | (4 + s->chain) << 8);
 	if (s->err)
 		return -EIO;

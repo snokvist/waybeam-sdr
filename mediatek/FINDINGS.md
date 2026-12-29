@@ -989,3 +989,12 @@ at 320 MHz, and a dry stream of 7.5 MS/s for 15 s. 10 MS/s stays out of reach.**
 - **14 minutes on each chip**, 180000 and 173000 packets over silence (420000 and a million pieces, as they are sent to the card): none late, none broke off. With the radio link's programs beside it (`link/`), transmitters off, a packet or two were late on the MT7922 in 2 of 9 runs of 40 s before that
   change and in 1 of 30 after it, that one with a busy computer. By turns on a quiet one there was none in 10 before and none in 10 after: that the change makes them rarer is likely by the times above, but not shown.
 - `lead_bench.py` measures it with the driver that `probe.patch` gives (it fits commit 5227612; `trace.patch` measures the same and fits the driver as it is now); `results.txt` has the runs.
+
+## Both chains at 20 MS/s, 80 MHz wide, 2026-12-29 (`evidence/2026-12-29-both-at-20/`)
+
+- **START 20 (MT7922, CHAIN 2 only): 160 MB/s, half of every other mode.** The mux of `2026-12-18-dual/sel0e_rates.txt` "START 80, RATE0 3" (`0x830ad448` `002b000e`): the filters stay at 80 MHz and nothing filters before
+  the samples are thinned out, so the band folds onto itself four times. For signals that are on one narrow channel at a time (ExpressLRS). `MT7921_SDR_LOWEST` says whether a module can; the library: `RxSettings::folds` at rate_sel 2, `RxCaps::folds20`.
+- First run (`first_run.txt`): 40.0 M words/s, no gaps, longest poll 2 us; refused with one chain; retuned, gain changed and sent to 5805 MHz and back while it ran; 344 A-die and 37 PHY registers put back, none failed. The program is unchanged.
+- An independent review before the first load found nothing in the change, and one hazard from before: STOP gives up after 3 s, but a program whose samples stop may need longer to let go of the grant (estimated 3 to 10 s), and sdr-down then
+  undoes registers under it. Not seen. `first_run.py` waits and keeps the file open instead.
+- Not tried: an MT7921 (its RATE0 counts otherwise: 40 is its lowest), hours in one piece, 5 GHz beyond a pass of 0.4 s.

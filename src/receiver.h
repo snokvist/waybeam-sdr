@@ -39,6 +39,7 @@
 namespace wsdr {
 
 struct MtCard; // mt_card.h
+struct LiveHops; // stream88xx.h
 
 // kPid8812bu/cu/eu, jaguar3_pid() and the OEM alias table: session.h
 
@@ -57,6 +58,11 @@ struct RxSettings {
   bool narrow = true;   // 8812BU below 20 MS/s: a 10 MHz channel at 10 MS/s and a 5 MHz one at 5 and 2.5 MS/s
                         // (devourer's narrowband re-clock divides the baseband and the LA clock by 2 / 4: the
                         // width is the anti-alias filter). false: a 20 MHz channel, folded 2 / 4 / 8 times
+  bool folds = false;   // at 5 MS/s: an 80 MHz channel, nothing filtered: 16 times 5 MHz on each other, so all of the 2.4 GHz band for a
+                        // signal that is on one narrow channel at a time and strong enough (ExpressLRS). Both chips.
+                        // An MT7922 whose module can (RxCaps::folds20) at 20 MS/s: both chains, 4 times 20 MHz
+  int rest_us = 0;      // MT7922, MT7921, continuous: the samples come in batches of about so many us (at most 1000), so much later: at 80 MS/s that
+                        // halves the receiving thread's work. Changed alone, from the next start on
   bool agc = false;     // true: chip AGC; false: fixed gain (OFDM CCA off, IGI pinned)
   double gain_db = 30;
   bool allow_gapped = false; // rate_sel below min_rate_sel streams gapped (see BankMeta::gapped)
@@ -67,6 +73,8 @@ struct RxSettings {
                         // nearest centre (shift at most 2.5 MHz). The band edge on the shifted side is aliased.
   int chain = 0;        // MT7922, MT7921 where one chain streams (80 and 160 MS/s; one_chain): 0 or 1, delivered as path A (BankMeta::chain)
   bool one_chain = false; // MT7922, MT7921 below 40 MS/s, MT7921AU at 40 too: only the chain above, as path A (BankMeta::paths 1), for half the bus and CPU load
+  LiveHops *hops = nullptr; // 8812BU, in the 2.4 GHz band, continuous: the synthesizer follows these orders while it streams (stream88xx.h;
+                        // BankMeta::chip_us, hop_at). It outlives the Receiver, or a later set() without it and the next bank
   int depth = 0;        // bulk-IN transfers kept queued (~16 kB each); 0: 256 at >= 20 MS/s and on the 8812CU,
                         // else 64; at most 1024. More rides out longer stalls of the stream thread on a busy
                         // host (a Quest 3S with every core loaded: 768, 31 ms at 40 MS/s, 12 MB). All adapters
@@ -85,6 +93,10 @@ struct RxCaps {
                             // its due time (BankInfo::end_us; 0: not measured)
   int gapped_min_rate_sel = 6; // fastest rate in gapped mode (8812BU: 0; 8812CU: 1; MT7922: -1); 6 = none
   int max_rate_sel = 5;     // slowest rate (MT7922, MT7921: 2 to 5 made on the host)
+  bool folds20 = false;     // RxSettings::folds at 20 MS/s
+  // min_rate_sel, but folded 5 MS/s on every 8812BU's link: on a USB 2 one a little too slow for it some banks, at worst every other one, are missing (BankMeta::gap), and at 2.5 there is no folding
+  // (an 8822C's stream ends at a late bank instead: not there)
+  int fastest(const RxSettings &s) const { return s.folds && !cu ? std::min(min_rate_sel, 4) : min_rate_sel; }
   int paths = 1;            // 2: path A and path B (kDmaBothPaths)
   double gain_max = 0, gain_step = 1;
   bool tx = false;          // Receiver::tx_start works (MT7922 or MT7921 whose module was loaded with transmit allowed, or without the module WSDR_MT_TX: mt_card.h)
@@ -123,9 +135,14 @@ struct BankMeta {
   uint32_t gen = 0;      // stream run (changes on every restart: reset DSP state when it does)
   uint32_t cfg = 0;      // settings generation (changes only when the caller changed settings)
   double fs = 0;         // sample rate
-  double centre_hz = 0;  // hardware centre frequency
+  double centre_hz = 0;  // hardware centre frequency (with RxSettings::hops: at the bank's first sample)
   double shift_hz = 0;   // requested freq - hardware centre; Nco::set(shift_hz, fs) brings the requested
                          // frequency to 0 Hz (as the Soapy module does)
+  // RxSettings::hops: the chip's clock (REG 0x568, us, modulo 2^32) at the first sample; and if the synthesizer began to move in this bank, at which
+  // sample and to where (Hz; 0: it did not)
+  uint32_t chip_us = 0;
+  size_t hop_at = 0;
+  double hop_hz = 0;
   int paths = 1;
   int chain = 0;         // the chain path A holds: 1 only with RxSettings::chain 1 and paths 1
   bool cu = false;
@@ -327,6 +344,8 @@ public:
       return 160;
     if (s.rate_sel == 0 && !cu)
       return 80;
+    if (s.folds && (s.rate_sel == 4 || s.rate_sel == 2))
+      return 80;
     if (s.rate_sel > 2)
       return cu || !s.narrow ? 20 : s.rate_sel == 3 ? 10 : 5;
     if (!s.wide)
@@ -336,10 +355,14 @@ public:
     return s.rate_sel == 1 || (!cu && channel_for(s.freq, 40) == channel_for(s.freq, 20)) ? 40 : 20;
   }
   int lowest_rate_sel(const RxSettings &s) const {
-    return s.allow_gapped ? std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel) : _caps.min_rate_sel;
+    return s.allow_gapped ? std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel) : _caps.fastest(s);
   }
   // The settings as the hardware takes them (open() and set() apply this; check reach on the result).
   RxSettings normalized(RxSettings s) const {
+    // Folded: only where it is, and an 8822C's 80 MHz channel is always above its primary one (devourer), so not below 2442 MHz
+    if (mt_pid(_caps.pid) ? !(_caps.folds20 && s.rate_sel == 2 && !mt_one_chain(s))
+                          : s.rate_sel != 4 || (_caps.cu && (_caps.min_rate_sel > 4 || channel_for(s.freq, 80) < 7)))
+      s.folds = false;
     s.rate_sel = std::clamp(s.rate_sel, lowest_rate_sel(s), _caps.max_rate_sel);
     s.gain_db = std::clamp(s.gain_db, 0.0, _caps.gain_max);
     return s;
@@ -392,8 +415,8 @@ private:
   // Not in a sweep: a step's banks keep one gain, as a set() restarts the step. Not on the 8812EU: not tried.
   bool live_gain(const RxSettings &x, bool sweeping) const {
     if (_mt)
-      return _mt_live && !x.agc && !sweeping && x.rate_sel >= _caps.min_rate_sel;
-    return _caps.pid != kPid8812eu && !x.agc && x.rate_sel >= _caps.min_rate_sel && !sweeping;
+      return _mt_live && !x.agc && !sweeping && x.rate_sel >= _caps.fastest(x);
+    return _caps.pid != kPid8812eu && !x.agc && x.rate_sel >= _caps.fastest(x) && !sweeping;
   }
   // MT7922, MT7921 (receiver_mt7922.cpp): open() and the worker for /dev/mt7921_sdr
   void mt_open(uint16_t pid, int bus, const std::string &port, int sys_fd);

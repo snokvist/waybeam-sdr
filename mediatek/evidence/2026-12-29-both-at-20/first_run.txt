@@ -1,0 +1,24 @@
+SDR up: /dev/mt7921_sdr
+lowest rate: 20
+ok   both at 40, 2442 (a known mode, the new module): 80.0 M words/s, state 1, 0 gaps, backlog 3760, poll 2 us, DMA err 0x0, 0 seq gaps, 0 B dropped
+ok   20 with chain 0 alone is refused: Invalid argument
+ok   20 with chain 1 alone is refused: Invalid argument
+ok   both at 20, 2437, short: 40.0 M words/s, state 1, 0 gaps, backlog 2892, poll 2 us, DMA err 0x0, 0 seq gaps, 0 B dropped
+ok   both at 20, 2442: 40.0 M words/s, state 1, 0 gaps, backlog 2892, poll 2 us, DMA err 0x0, 0 seq gaps, 0 B dropped
+ok   one chain while it streams at 20 is refused: Invalid argument
+ok   retuned in the band while it ran: 40.1 M words/s, state 1, 0 gaps, backlog 2892, poll 2 us, DMA err 0x0, 0 seq gaps, 0 B dropped
+ok   manual gain, twice while it ran: 40.0 M words/s, state 1, 0 gaps, backlog 2892, poll 9 us, DMA err 0x0, 0 seq gaps, 0 B dropped
+ok   to 5805 MHz and back: 40.0 M words/s, state 1, 0 gaps, backlog 2892, poll 2 us, DMA err 0x0, 0 seq gaps, 0 B dropped
+ok   both at 40, 5805, as for a picture: 80.0 M words/s, state 1, 0 gaps, backlog 3760, poll 2 us, DMA err 0x0, 0 seq gaps, 0 B dropped
+ok   again 1: 40.0 M words/s, state 1, 0 gaps, backlog 2892, poll 2 us, DMA err 0x0, 0 seq gaps, 0 B dropped
+ok   again 2: 40.0 M words/s, state 1, 0 gaps, backlog 2892, poll 2 us, DMA err 0x0, 0 seq gaps, 0 B dropped
+ok   again 3: 40.0 M words/s, state 1, 0 gaps, backlog 2892, poll 2 us, DMA err 0x0, 0 seq gaps, 0 B dropped
+ok   again 4: 40.0 M words/s, state 1, 0 gaps, backlog 2892, poll 2 us, DMA err 0x0, 0 seq gaps, 0 B dropped
+ok   again 5: 40.0 M words/s, state 1, 0 gaps, backlog 2892, poll 2 us, DMA err 0x0, 0 seq gaps, 0 B dropped
+ok   one at 80, 2442: 80.0 M words/s, state 1, 0 gaps, backlog 3760, poll 2 us, DMA err 0x0, 0 seq gaps, 0 B dropped
+all ok
+stream stopped (state 1): 46679 packets, 0 device gaps, max backlog 3760, max poll 2 us, DMA err 0x0; host 46679 packets, 0 seq gaps, 0 B dropped
+undo: restored 344 rf, 37 mcu registers, 0 failed
+WiFi back: wlp2s0
+wlp2s0:wifi:connecting (configuring)
+	Powered: yes
