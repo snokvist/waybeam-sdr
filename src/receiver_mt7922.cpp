@@ -14,6 +14,7 @@
 //   of about 0.5 ms. A bank is made from one piece only (MT7921_SDR_BREAKS; a module without it: no 160 MS/s).
 //   MT7922 only.
 //   rate_sel 2 to 5: 20, 10, 5, 2.5 MS/s, both chains, or one (RxSettings::one_chain) at half the work: the card at 40 MS/s, filtered and halved here (halve.h), good to 80 % of the rate.
+//   But 2 with RxSettings::folds on an MT7922 (RxCaps::folds20): the card's own 20 MS/s, both chains, the band folded four times.
 //   The banks keep 12 bits: at the lowest gains their rounding is about as strong as the noise in so narrow a band.
 // The hardware centre is the 8812BU's for the same settings (channel_for / centre_of, the 5 MHz raster), so
 // shift_hz, reach and offset tuning mean what they mean on an 8812BU; it must also lie in one of the card's
@@ -412,8 +413,9 @@ void Receiver::mt_worker() {
       }
     }
   };
+  bool stopped = true; // no STOP has failed since the last START: else the card may still stream, and refuses what comes next
   const auto stop_drain = [&] {
-    _mt->ctl(MT7921_SDR_STOP);
+    stopped = _mt->ctl(MT7921_SDR_STOP) == 0;
     for (short has = 0; _mt->wait(0, &has) > 0 && (has & POLLIN);)
       if (_mt->read(buf.data(), buf.size() * 4) <= 0)
         break;
@@ -526,7 +528,7 @@ void Receiver::mt_worker() {
         ok = retuned = _mt->ctl(MT7921_SDR_TUNE, &hz) == 0;
       }
     } else {
-      if (running)
+      if (running || !stopped)
         stop_drain();
       running = false;
       const mt7921_sdr_start st{static_cast<uint32_t>(std::lround(card_fs / 1e6)), static_cast<uint32_t>(std::lround(centre / 1e6))};

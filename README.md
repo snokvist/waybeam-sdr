@@ -51,7 +51,7 @@ directly over USB (`wsdr_probe`, `wsdr_tcp`) do not take it.
 80 MS/s on one run without a loss, on a Celeron J4125 too. The Soapy module needs more CPU: there its DC removal (on by default) left 37 of 40 MS/s on two
 channels and 43 of 80 on one; switched off (`setDCOffsetMode`), 80 MS/s still gave 78. At 40 MS/s strong signals from outside the 40 MHz fold in
 (LOG 2026-12-20).
-⁶ The MediaTek cards stream 40 MS/s or more; 20, 10, 5 and 2.5 MS/s are filtered and halved from 40 on the host (`src/halve.h`), good over 80 % of the rate. A program that needs one channel only (`RxSettings::one_chain`; a SoapySDR stream
+⁶ The MediaTek cards stream 40 MS/s or more (an MT7922 also 20, unfiltered: `RxSettings::folds`); 20, 10, 5 and 2.5 MS/s are filtered and halved from 40 on the host (`src/halve.h`), good over 80 % of the rate. A program that needs one channel only (`RxSettings::one_chain`; a SoapySDR stream
 of one channel does it by itself) halves the bus and CPU load. The Soapy module starts at 40 MS/s, `RxSettings` at 2.5; at 2.5 a frequency more than 1.25 MHz from the 5 MHz raster is out of reach. The load: on a Celeron J4125, a SoapySDR client included, 213 % of a core at 40 MS/s, 122 at 20, 109 at 10, 85 at 2.5; with both channels 231, 214, 192 and 169.
 ⁶ 2.4 GHz only, and through a class of its own (`src/cyw43.h`), not `Receiver` or the Soapy module: [`cypress/`](cypress/README.md).
 ⁷ `--pid 0x7961`, on 2.4 and 5 GHz, no kernel module and no vendor firmware: devourer starts the program (`DEVOURER_MT7921U`), `src/mt7921u/` does the rest.
@@ -144,7 +144,7 @@ real-time rights (`rtprio` or CAP_SYS_NICE) a transmission may break off on a bu
 
 **Receiving on an MT7922: a PC under heavy load may leave the card dead until the PC is switched off and unplugged,** and it is often the PC's own Wi-Fi and Bluetooth. Seen twice, both times with devourer's test program and a much
 smaller buffer than here (cause unknown: "Open" in devourer's `docs/mt7921.md`), not with this program. Both times the card's DMA may have stood before a full buffer while the PC read the card's memory. Here
-the card now sends only what the buffer has room for, and after a stop its memory is read only once the buffer is empty and nothing has come for 1 ms. Whether that was the reason isn't known; it has run once on an MT7922, about 3 minutes with stalls, load and kills, without a fault (2026-12-28).
+the card now sends only what the buffer has room for, and after a stop its memory is read only once the buffer is empty and nothing has come for 1 ms. Whether that was the reason isn't known; on an MT7922 it has run for about 3 minutes with stalls, load and kills (2026-12-28), and less than a minute at 20 MS/s folded (2026-12-29), without a fault.
 So still: give the program real-time rights, don't load the PC to the limit meanwhile, and don't suspend the program (Ctrl-Z, a debugger) while it receives. The buffer lasts about 10 ms at the full rate, less on a busy PC; held up for longer, a stream loses samples (one gap) and goes on. A card that was on `vfio-pci` from boot, so that `mt7921e` never had it, is untried.
 
 ## Front ends

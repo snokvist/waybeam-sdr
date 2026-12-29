@@ -248,10 +248,16 @@ int main() {
     uint32_t chain = 0;
     check("not with one chain", c->ctl(MT7921_SDR_CHAIN, &chain) == 0 && refused(MT7921_SDR_START, &st) && !g_chip->streaming);
     chain = 2;
-    check("with both", c->ctl(MT7921_SDR_CHAIN, &chain) == 0 && (can ? c->ctl(MT7921_SDR_START, &st) == 0 && g_chip->streaming : refused(MT7921_SDR_START, &st)));
-    chain = 1;
-    check("not to one chain while it runs", !can || (refused(MT7921_SDR_CHAIN, &chain) && g_chip->streaming));
-    check("it stops", c->ctl(MT7921_SDR_STOP, nullptr) == 0 && !g_chip->streaming);
+    check(can ? "with both" : "nor with both", c->ctl(MT7921_SDR_CHAIN, &chain) == 0 && (can ? c->ctl(MT7921_SDR_START, &st) == 0 && g_chip->streaming : refused(MT7921_SDR_START, &st)));
+    if (can) {
+      chain = 1;
+      check("not to one chain while it runs", refused(MT7921_SDR_CHAIN, &chain) && g_chip->streaming);
+      check("it stops", c->ctl(MT7921_SDR_STOP, nullptr) == 0 && !g_chip->streaming);
+      st.rate_msps = 320, chain = 2;
+      uint32_t one = 0;
+      check("and not to both while one runs at 320", c->ctl(MT7921_SDR_CHAIN, &one) == 0 && c->ctl(MT7921_SDR_START, &st) == 0 && refused(MT7921_SDR_CHAIN, &chain) && g_chip->streaming);
+      check("it stops", c->ctl(MT7921_SDR_STOP, nullptr) == 0 && !g_chip->streaming);
+    }
     close(c);
   }
   {
