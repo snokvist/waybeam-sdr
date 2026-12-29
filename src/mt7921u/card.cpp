@@ -550,9 +550,9 @@ struct UsbCard : wsdr::MtCard {
     }
     case MT7921_SDR_CHAIN: {
       const uint32_t chain = *static_cast<const uint32_t *>(arg);
-      if (chain > 2)
-        return fail(-EINVAL);
       const bool was = s->streaming;
+      if (chain > 2 || (was && s->rate == (chain == 2 ? 320 : 20)))
+        return fail(-EINVAL);
       const int ret = was ? stream_stop(u.get()) : 0;
       if (!ret)
         s->chain = chain;
@@ -577,6 +577,11 @@ struct UsbCard : wsdr::MtCard {
     case MT7921_SDR_GAIN_AT:
       std::memcpy(out, &s->gain_at, sizeof s->gain_at);
       return 0;
+    case MT7921_SDR_LOWEST: {
+      const uint32_t slowest = s->chip->mt7961 ? 40 : 20;
+      std::memcpy(out, &slowest, sizeof slowest);
+      return 0;
+    }
     case MT7921_SDR_BREAKS:
       std::memcpy(out, &r->read_brk, 4);
       return 0;

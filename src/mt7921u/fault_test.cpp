@@ -121,8 +121,8 @@ struct Faulty : Sim {
 };
 Faulty *g_sim;
 
-std::unique_ptr<UsbCard> make() {
-  static const struct sdr_chip chip = {"sim", 0x7961, true, kRing, 1024, 10, 4, 3950000, 5850000, 0, nullptr, 0, {}, 0};
+std::unique_ptr<UsbCard> make(bool mt7922 = false) {
+  static const struct sdr_chip chips[] = {{"sim", 0x7961, true, kRing, 1024, 10, 4, 3950000, 5850000, 0, nullptr, 0, {}, 0}, {"sim", 0x7922, false, kRing, 1024, 10, 4, 3950000, 5850000, 0, nullptr, 0, {}, 0}};
   std::memset(static_cast<void *>(g_chip), 0, sizeof *g_chip);
   Sim::at(kReset) = 0x11;
   auto c = std::make_unique<UsbCard>();
@@ -138,7 +138,7 @@ std::unique_ptr<UsbCard> make() {
     std::abort();
   static struct mt7921_sdr sdr;
   sdr = {};
-  sdr.dev = &u->dev, sdr.quiet = true, sdr.chip = &chip, sdr.hz = 5805000000, sdr.band = 1;
+  sdr.dev = &u->dev, sdr.quiet = true, sdr.chip = &chips[mt7922], sdr.hz = 5805000000, sdr.band = 1;
   u->s = &sdr;
   mutex_init(&sdr.lock);
   u->guard.stage(wsdr::PcieGuard::kResetting);
@@ -237,6 +237,22 @@ int main() {
     close(c);
     check("the loader was left alone while it received", g_instream == 0);
     check("the mailbox was read only once the ring was empty", g_chip->peeked == 0);
+  }
+  for (const bool can : {true, false}) {
+    std::puts(can ? "both chains at 20 MS/s: an MT7922" : "... and not an MT7921");
+    auto c = make(can);
+    const auto refused = [&](unsigned long cmd, const void *arg) { return c->ctl(cmd, arg) != 0 && errno == EINVAL; };
+    uint32_t slowest = 0;
+    check("it says how slow it can", c->ctl(MT7921_SDR_LOWEST, &slowest) == 0 && slowest == (can ? 20 : 40));
+    mt7921_sdr_start st{20, 5805};
+    uint32_t chain = 0;
+    check("not with one chain", c->ctl(MT7921_SDR_CHAIN, &chain) == 0 && refused(MT7921_SDR_START, &st) && !g_chip->streaming);
+    chain = 2;
+    check("with both", c->ctl(MT7921_SDR_CHAIN, &chain) == 0 && (can ? c->ctl(MT7921_SDR_START, &st) == 0 && g_chip->streaming : refused(MT7921_SDR_START, &st)));
+    chain = 1;
+    check("not to one chain while it runs", !can || (refused(MT7921_SDR_CHAIN, &chain) && g_chip->streaming));
+    check("it stops", c->ctl(MT7921_SDR_STOP, nullptr) == 0 && !g_chip->streaming);
+    close(c);
   }
   {
     std::puts("it receives, and nobody reads for a while");

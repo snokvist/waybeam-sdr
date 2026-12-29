@@ -59,7 +59,7 @@ struct RxSettings {
                         // width is the anti-alias filter). false: a 20 MHz channel, folded 2 / 4 / 8 times
   bool folds = false;   // at 5 MS/s: an 80 MHz channel, nothing filtered: 16 times 5 MHz on each other, so all of the 2.4 GHz band for a
                         // signal that is on one narrow channel at a time and strong enough (ExpressLRS). Both chips.
-                        // An MT7922 whose module can (RxCaps::folds20) at 20 MS/s: both chains, 4 times 20 MHz
+                        // An MT7922, without the module or with one that can (RxCaps::folds20), at 20 MS/s: both chains, 4 times 20 MHz
   int rest_us = 0;      // MT7922, MT7921, continuous: the samples come in batches of about so many us (at most 1000), so much later: at 80 MS/s that
                         // halves the receiving thread's work. Changed alone, from the next start on
   bool agc = false;     // true: chip AGC; false: fixed gain (OFDM CCA off, IGI pinned)

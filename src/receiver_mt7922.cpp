@@ -197,6 +197,8 @@ void Receiver::mt_open(uint16_t pid, int bus, const std::string &port, int sys_f
     _caps.min_rate_sel = 0;
     _caps.max_rate_sel = 5;
     _caps.gapped_min_rate_sel = pid == kPidMt7922 ? -1 : 6;
+    uint32_t slowest = 40; // MS/s
+    _caps.folds20 = _mt->ctl(MT7921_SDR_LOWEST, &slowest) == 0 && slowest <= 20;
     _caps.paths = 2;
     _caps.gain_step = chip.lpf_step;
     _caps.gain_max = chip.gain_max();

@@ -998,3 +998,6 @@ at 320 MHz, and a dry stream of 7.5 MS/s for 15 s. 10 MS/s stays out of reach.**
 - An independent review before the first load found nothing in the change, and one hazard from before: STOP gives up after 3 s, but a program whose samples stop may need longer to let go of the grant (estimated 3 to 10 s), and sdr-down then
   undoes registers under it. Not seen. `first_run.py` waits and keeps the file open instead.
 - Not tried: an MT7921 (its RATE0 counts otherwise: 40 is its lowest), hours in one piece, 5 GHz beyond a pass of 0.4 s.
+- **Without the module (vfio-pci) as well**, 2026-12-29, by the same `sdr_rf_rate()`. fpvNOW's `elrs_live` on a 100 Hz ExpressLRS link that was on the air (one slot in four free for answers), an RTL8812BU beside it on the same link,
+  by turns and twice each, 9 s compared: both chains at 20 MS/s read 685 of 686 and 708 of 708 packets that either of the two heard, one chain at 80 MS/s 684 of 684 and 691 of 691. 3227 pairs compared: not one byte different. 31 % of a core
+  in place of 45 to 47, no bank lost. The link's level over the noise, as fpvNOW says it: 36 dB with both chains, 29 and 30 with one (a strong link near by; a weak one was not tried). The card was back at Wi-Fi after it.
