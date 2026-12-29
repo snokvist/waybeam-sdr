@@ -60,6 +60,8 @@ struct RxSettings {
                         // width is the anti-alias filter). false: a 20 MHz channel, folded 2 / 4 / 8 times
   bool folds = false;   // at 5 MS/s: an 80 MHz channel, nothing filtered: 16 times 5 MHz on each other, so all of the 2.4 GHz band for a
                         // signal that is on one narrow channel at a time and strong enough (ExpressLRS). Both chips
+  int rest_us = 0;      // MT7922, MT7921, continuous: the samples come in batches of about so many us (at most 1000), so much later: at 80 MS/s that
+                        // halves the receiving thread's work
   bool agc = false;     // true: chip AGC; false: fixed gain (OFDM CCA off, IGI pinned)
   double gain_db = 30;
   bool allow_gapped = false; // rate_sel below min_rate_sel streams gapped (see BankMeta::gapped)

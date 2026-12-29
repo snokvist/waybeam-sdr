@@ -554,7 +554,7 @@ void Receiver::mt_worker() {
         }
       }
       if (!gapped && step < 0 && !behind)
-        rx_rest();
+        rx_rest(cur.rest_us);
       short has = 0;
       const int pr = _mt->wait(50, &has);
       if (pr < 0 && errno != EINTR) {
