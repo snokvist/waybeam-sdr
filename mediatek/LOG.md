@@ -351,3 +351,8 @@
 ## 2026-12-29 — Both chains at 20 MS/s, folded
 - The owner's OK for a modified module and for the first load. START 20 with CHAIN 2 and `MT7921_SDR_LOWEST`; reviewed first, then run step by step. For ExpressLRS in fpvNOW: half the data, both antennas.
   FINDINGS "Both chains at 20 MS/s", `evidence/2026-12-29-both-at-20/`. Every sdr-down put all registers back.
+
+## 2026-12-29 — A USB adapter's driver no longer stops the switch to SDR mode
+- `mt7921u` (an MT7921AU's; `mt7921s` too) uses `mt7921-common`, also after the adapter is unplugged. `sdr-up.sh` then stopped half way: `mt7921e` and Bluetooth gone, no SDR mode. Now it unloads them first and `sdr-down.sh` loads them again, also one that came with an adapter plugged in meanwhile. That adapter has no Wi-Fi in between.
+- `sdr-down.sh` also puts things back after a `sdr-up.sh` that stopped half way (a module that does not load, an adapter plugged in at that moment). Before, it gave up because `mt7921e` was gone already, each time, and only `modprobe` by hand helped. Found by the review.
+- **Tried with stand-in commands only** (the version before stops as described there, this one goes there and back); not with the real modules.

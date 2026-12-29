@@ -19,11 +19,23 @@ for ko in mt7921-common.ko mt7921e.ko; do
 	[ "$have" = "$want" ] || { echo "$mods/$ko is for '$have', running $want: rebuild"; exit 1; }
 done
 
+# A USB or SDIO adapter's driver (an MT7921AU's) holds mt7921_common too, and stays loaded when that is unplugged: away with it before
+# anything else is, else the switch stops half way. Its Wi-Fi is gone until sdr-down.sh
+others_off() {
+	for m in mt7921u mt7921s; do
+		[ -e /sys/module/$m/initstate ] || continue
+		rmmod $m || { echo "$m can't be unloaded: run tools/sdr-down.sh"; exit 1; }
+		echo $m >>/run/mt7921-others	# for sdr-down.sh
+		echo "$m unloaded: an adapter that uses it has no Wi-Fi until tools/sdr-down.sh"
+	done
+}
+others_off
+
 # Bluetooth shares the connectivity subsystem (TOP, CONN_INFRA) with WiFi: keep it out of the way.
 [[ $(timeout 5 bluetoothctl show 2>/dev/null) == *'Powered: yes'* ]] && touch /run/mt7922-bt-on	# for sdr-down.sh (without bluetoothd it would wait for ever)
 rfkill block bluetooth; sleep 1
 rmmod btusb btmtk 2>/dev/null; sleep 1
-if [ -e /sys/module/btusb/initstate ]; then echo "btusb still loaded"; exit 1; fi	# (not there where it is built in)
+if [ -e /sys/module/btusb/initstate ]; then echo "btusb still loaded: run tools/sdr-down.sh"; exit 1; fi	# (not there where it is built in)
 
 mac=	# the card's permanent address, so programs can tell cards apart in SDR mode
 for n in /sys/bus/pci/drivers/mt7921e/*/net/*; do
@@ -32,6 +44,7 @@ for n in /sys/bus/pci/drivers/mt7921e/*/net/*; do
 	mac=${mac:-$(cat "$n/address")}
 	break
 done
+others_off	# (one plugged in just now)
 rmmod mt7921e mt7921_common || exit 1	# not modprobe -r: keep mt76 and mt792x-lib loaded
 insmod "$mods/mt7921-common.ko" sdr=1 || exit 1
 insmod "$mods/mt7921e.ko" ${mac:+sdr_mac=$mac} $([ "${SDR_TX:-}" = 1 ] && echo sdr_tx=1) $([ "${SDR_TX_FAST:-}" = 1 ] && echo sdr_tx_fast=1) $([ "${SDR_TX_MT7921:-}" = 1 ] && echo sdr_tx_mt7921=1) ${SDR_TX_MT7921_POWER:+sdr_tx_mt7921_power=$SDR_TX_MT7921_POWER} || exit 1	# SDR_TX=1: allow transmitting (MT7921_SDR_TX, TX_START)
