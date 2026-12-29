@@ -94,6 +94,8 @@ struct RxCaps {
   int gapped_min_rate_sel = 6; // fastest rate in gapped mode (8812BU: 0; 8812CU: 1; MT7922: -1); 6 = none
   int max_rate_sel = 5;     // slowest rate (MT7922, MT7921: 2 to 5 made on the host)
   bool folds20 = false;     // RxSettings::folds at 20 MS/s
+  // min_rate_sel, but folded 5 MS/s on every link: on a USB 2 one a little too slow for it some banks are missing (BankMeta::gap), and at 2.5 there is no folding
+  int fastest(const RxSettings &s) const { return s.folds ? std::min(min_rate_sel, 4) : min_rate_sel; }
   int paths = 1;            // 2: path A and path B (kDmaBothPaths)
   double gain_max = 0, gain_step = 1;
   bool tx = false;          // Receiver::tx_start works (MT7922 or MT7921 whose module was loaded with transmit allowed)
@@ -352,7 +354,7 @@ public:
     return s.rate_sel == 1 || (!cu && channel_for(s.freq, 40) == channel_for(s.freq, 20)) ? 40 : 20;
   }
   int lowest_rate_sel(const RxSettings &s) const {
-    return s.allow_gapped ? std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel) : _caps.min_rate_sel;
+    return s.allow_gapped ? std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel) : _caps.fastest(s);
   }
   // The settings as the hardware takes them (open() and set() apply this; check reach on the result).
   RxSettings normalized(RxSettings s) const {
@@ -408,8 +410,8 @@ private:
   // Not in a sweep: a step's banks keep one gain, as a set() restarts the step. Not on the 8812EU: not tried.
   bool live_gain(const RxSettings &x, bool sweeping) const {
     if (_mt)
-      return _mt_live && !x.agc && !sweeping && x.rate_sel >= _caps.min_rate_sel;
-    return _caps.pid != kPid8812eu && !x.agc && x.rate_sel >= _caps.min_rate_sel && !sweeping;
+      return _mt_live && !x.agc && !sweeping && x.rate_sel >= _caps.fastest(x);
+    return _caps.pid != kPid8812eu && !x.agc && x.rate_sel >= _caps.fastest(x) && !sweeping;
   }
   // MT7922, MT7921 (receiver_mt7922.cpp): open() and the worker for /dev/mt7921_sdr
   void mt_open(uint16_t pid, int bus, const std::string &port, int sys_fd);
