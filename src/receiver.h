@@ -94,8 +94,9 @@ struct RxCaps {
   int gapped_min_rate_sel = 6; // fastest rate in gapped mode (8812BU: 0; 8812CU: 1; MT7922: -1); 6 = none
   int max_rate_sel = 5;     // slowest rate (MT7922, MT7921: 2 to 5 made on the host)
   bool folds20 = false;     // RxSettings::folds at 20 MS/s
-  // min_rate_sel, but folded 5 MS/s on every link: on a USB 2 one a little too slow for it some banks are missing (BankMeta::gap), and at 2.5 there is no folding
-  int fastest(const RxSettings &s) const { return s.folds ? std::min(min_rate_sel, 4) : min_rate_sel; }
+  // min_rate_sel, but folded 5 MS/s on every 8812BU's link: on a USB 2 one a little too slow for it some banks are missing (BankMeta::gap), and at 2.5 there is no folding
+  // (an 8822C's stream ends at a late bank instead: not there)
+  int fastest(const RxSettings &s) const { return s.folds && !cu ? std::min(min_rate_sel, 4) : min_rate_sel; }
   int paths = 1;            // 2: path A and path B (kDmaBothPaths)
   double gain_max = 0, gain_step = 1;
   bool tx = false;          // Receiver::tx_start works (MT7922 or MT7921 whose module was loaded with transmit allowed)

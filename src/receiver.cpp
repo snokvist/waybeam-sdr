@@ -182,8 +182,8 @@ Receiver::Primary Receiver::primary_for(int centre, int width) {
   const bool g2 = centre <= 14;
   if (width == 40)
     return !g2 || centre >= 3 ? Primary{centre - 2, 1} : Primary{centre + 2, 2};
-  // (80 MHz: the 8822B only; devourer's 8822C/E path ignores the offset there, always +6, and
-  // width_of keeps those at 40 MHz)
+  // (80 MHz: devourer's 8822C/E path ignores the offset there, always +6; for those only with RxSettings::folds, whose
+  // centre, 2442 MHz, is channel 1 + 6)
   if (!g2 || centre >= 7)
     return {centre - 6, 1};
   return centre >= 3 ? Primary{centre - 2, 2} : Primary{centre + 2, 3};
