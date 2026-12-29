@@ -365,7 +365,7 @@ void Receiver::set(const RxSettings &s) {
       return std::make_tuple(channel_for(x.freq, w, _mt != nullptr), w, x.rate_sel, x.agc,
                              live_gain(x, !_sweep.empty()) ? 0. : applied_gain_db(x), // (-1: AGC)
                              x.depth, _mt && mt_one_chain(x),
-                             _mt && (x.rate_sel < 1 || mt_one_chain(x)) && x.chain == 1, x.hops);
+                             _mt && (x.rate_sel < 1 || mt_one_chain(x)) && x.chain == 1);
     };
     bool same_hw = hw(n) == hw(_set);
     RxSettings k = n;
@@ -597,7 +597,7 @@ void Receiver::worker() {
     try {
       if (ch != _hw_channel || width != _hw_width) {
         const Primary p = primary_for(ch, width);
-        if (step >= 0 && !_caps.cu && _hw_channel) // a sweep step on the 8822B: FastRetune where it applies (not where only the chip knows its channel)
+        if (step >= 0 && !_caps.cu && _hw_channel) // a sweep step on the 8822B: FastRetune where it applies (not from a channel that is not known)
           _s->hop(p.channel, width, p.offset);
         else
           _s->tune(p.channel, width, p.offset);
@@ -640,11 +640,6 @@ void Receiver::worker() {
     after_fault = false;
     c.live_igi = live_gain(cur, step >= 0) ? &_live_igi : nullptr;
     c.gain_retries = &_gain_retries;
-    c.hops = _caps.cu || c.gapped || step >= 0 || centre > 2.5e9 ? nullptr : cur.hops;
-    if (c.hops) {
-      std::lock_guard<std::mutex> l(c.hops->m);
-      c.hops->q.clear(); // (they were for the run before)
-    }
     if (cur.folds) // (packets of a millisecond: half of the banks are better than a restart)
       c.drop_share = 1;
     c.drop_late = true; // a bank the host collected too late is dropped, not a restart (BankMeta::gap)
@@ -696,10 +691,8 @@ void Receiver::worker() {
     CaptureClock cclock(bank_s, c.gapped);
     uint64_t run_banks = 0;
     int64_t last_seq = -1; // the run's last delivered bank (BankInfo::seq), -1: none yet
-    uint32_t hops = 0;     // the run's, and one that was told of early: it began in the next bank
-    double hop_us = -1, hop_hz = 0;
     clk::time_point run_t0{};
-    bool step_done = false, run_first = true;
+    bool step_done = false;
     const auto on_bank = [&](const uint8_t *bank, const BankInfo &bi) {
       if (!clean_start) {
         clean_start = true;
@@ -725,29 +718,6 @@ void Receiver::worker() {
       meta.gap = gap;
       meta.gain_db = bi.igi < 0 ? -1 : gain_of(bi.igi, _caps.cu);
       meta.stale = bi.stale;
-      if (c.hops) {
-        const auto hz = [](int byte) { return (2407 + 5.0 * byte) * 1e6; };
-        if (meta.hop_hz > 0) // (the bank before's)
-          meta.centre_hz = meta.hop_hz;
-        else if (run_first)
-          meta.centre_hz = hz(bi.start_byte);
-        run_first = false;
-        meta.hop_hz = 0, meta.hop_at = 0;
-        const double from = static_cast<double>(bi.seq) * bank_s * 1e6; // us since the run's first sample
-        meta.chip_us = bi.arm_us + static_cast<uint32_t>(static_cast<uint64_t>(from));
-        if (bi.hops != hops) {
-          if (hop_us >= 0) // (two at once: the first was in a bank that was lost)
-            meta.centre_hz = hop_hz;
-          hops = bi.hops, hop_us = std::max(0.0, from + static_cast<int32_t>(bi.hop_us - meta.chip_us)), hop_hz = hz(bi.hop_byte);
-        }
-        if (hop_us >= 0 && hop_us < from + bank_s * 1e6 - 0.5) {
-          if (hop_us < from) // (in a bank that was lost)
-            meta.centre_hz = hop_hz;
-          else
-            meta.hop_at = static_cast<size_t>((hop_us - from) * 1e-6 * fs), meta.hop_hz = hop_hz;
-          hop_us = -1;
-        }
-      }
       {
         std::lock_guard<std::mutex> l(_m);
         _st.banks++;
@@ -786,8 +756,6 @@ void Receiver::worker() {
     } catch (const std::exception &e) {
       ss.error = e.what();
     }
-    if (c.hops)
-      _hw_channel = 0; // (it is wherever the last hop took it: tuned afresh for the next run)
     warm = step_done && ss.error.empty() && !_restart;
     if (ss.depth && ss.depth < static_cast<unsigned>(c.depth) && ss.depth != short_depth) {
       short_depth = ss.depth;
