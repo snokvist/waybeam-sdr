@@ -1,6 +1,6 @@
 # link: a two-way radio link as a network interface, with an exchangeable signal format
 
-One end is a computer with two adapters: an MT7922 or MT7921 (driver in `mediatek/`) sends I/Q on one channel, an RTL8812BU receives on another, both at the same time. The link appears as `wblink0`; ping, ssh or any other program uses it unchanged.
+One end is a computer with two adapters: an MT7922 or MT7921 (with the driver in `mediatek/`, or without it on `vfio-pci`) sends I/Q on one channel, an RTL8812BU receives on another, both at the same time. The link appears as `wblink0`; ping, ssh or any other program uses it unchanged.
 
 **State, 2026-12-26: five runs on the air at close range, 1, 10, 2.5 and twice 0.7 minutes.**
 - With the driver as it is now (`evidence/2026-12-26-short-delay/final-run.txt`, 44 s): **ping 2.5 ms alone** (mean), 4.4 with 672 bytes, 7.7 with 1372, 3.0 beside 1 Mbit/s and 7.3 beside 4 Mbit/s both ways. 0 and 3 packets of 4731 and 2231 lost.
@@ -24,6 +24,15 @@ Not tried: further away, 7 Mbit/s both ways on the air.
     sudo SDR_TX_FAST=1 mediatek/tools/sdr-up.sh                                       # without SDR_TX=1 the card can't transmit
     sudo python3 -I link/wblink.py a --cable OTHER_HOST --card --seconds 60           # the other one: b --cable THIS_HOST
     ping 10.77.0.2
+
+**Without the kernel driver:** build `wsdr_mtcard` (`cmake --build build --target wsdr_mtcard`), then
+
+    sudo mediatek/tools/vfio.sh up
+    sudo WSDR_MT_TX=dry,fast,power=80 python3 -I link/wblink.py a --cable OTHER_HOST --card --seconds 60
+    sudo mediatek/tools/vfio.sh down
+
+`WSDR_MT_TX` has to say the same as the options: `dry,fast,power=80`, or `on,fast,power=80` with `--on-air`. An MT7921 is asked for strength 80 unless `--gain` says less, so it needs the `power=80` (with the driver: `SDR_TX_MT7921_POWER=80`). The card stays open from the start to the end of the program. Tried on one MT7921 and one MT7922, each against a stand-in for the other card, over the cable, transmitter off (2026-12-28,
+`evidence/2026-12-28-without-the-driver/`): 4 Mbit/s both ways for 9 or 10 s, no packet lost, none late, the frequency followed; in one of 17 short runs of the MT7921 afterwards 0.4 ms of samples came too late, cause unknown; the program or its helper ended at 8 moments, 6 of them by SIGKILL: nothing left running, no error logged. Not tried: on the air without the driver.
 
 `--drift 40` lets the other end seem 40 kHz off, so the frequency is followed and the card tuned; `--hear` runs the receiver as well (needs `--usb` and `--rxdemo`). What this can't show: whether the receiver understands the card, whether the card is tuned the right way, a new start for a poor signal, a drift that goes on.
 

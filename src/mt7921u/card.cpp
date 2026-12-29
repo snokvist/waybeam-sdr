@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The MT7921AU (0e8d:7961) as an MtCard, with no kernel module: devourer's mt7921u starts the program of mediatek/firmware on it, the
+// The MT7921AU (0e8d:7961) as an MtCard, with no kernel module (and at the end of the file the PCIe cards, through vfio-pci): devourer's mt7921u starts the program of mediatek/firmware on it, the
 // module's own sdr_mcu.c and sdr_rf.c do bring-up, tuning and gain (kernel/user.h), and what sdr_stream.c and sdr_rx.c do on PCIe is here.
 #include "../mt_card.h"
 
@@ -11,20 +11,32 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
 #include <poll.h>
 #include <random>
+#include <sched.h>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include "mt7921u/mt7921u.h" // devourer's
 
 #include "../session.h"
+#ifdef WSDR_HAVE_MT_VFIO
+#include "pcie_guard.h"
+#include "pcie_link.h"
+#endif
 
 extern "C" {
 #include "../../mediatek/driver/sdr_internal.h"
 #include "kernel/sdr_fw.h"
+#include "kernel/sdr_fw_usb.h"
+#ifdef WSDR_HAVE_MT_VFIO
+#include "kernel/sdr_fw_vfio.h"
+#endif
 #include "base.h"
+#include "tx.h"
 }
 
 using clk = std::chrono::steady_clock;
@@ -41,16 +53,24 @@ namespace {
 constexpr uint32_t kSlots = 4096; // payloads of 8 KiB in the ring: 0.2 s at 40 MS/s
 constexpr int kTransfers = 48, kTransferBytes = 1 << 18; // 12 MiB, of the 16 that usbfs gives all of a host's adapters
 
-struct Usb {
+struct Usb { // (or a PCIe card: pci)
   mt792x_dev dev{};
   libusb_context *ctx = nullptr;
   libusb_device_handle *h = nullptr;
   mt7921u_dev *d = nullptr;
+#ifdef WSDR_HAVE_MT_VFIO
+  std::unique_ptr<wsdr::PcieLink> pci;
+  wsdr::PcieGuard guard;
+  wsdr::MtTxEnv tx_env;
+  uint32_t told = 0; // (m) events of this stream taken, as far as the chip knows
+#endif
+  uint32_t lead = 4; // bytes between an event's header and its samples: 4 zeros on USB (sdr_fw.S)
   Logger_t log;
   struct mt7921_sdr *s = nullptr; // sdr_mcu.c's own, once sdr_service_setup() has it
   int rom = 0;             // what mt7921u_rom_up() said
   uint32_t entry = 0;
   std::atomic<bool> gone{false};
+  bool tx = false;         // sdr_tx.c has the loader's queue
 
   // sample events, from the transfers' thread to read()
   std::vector<libusb_transfer *> transfers;
@@ -91,6 +111,12 @@ void take(Usb *u, const uint8_t *f, size_t len) {
   r->bad_nonce += le32(f + SDR_EVT_NONCE) != r->nonce;
   r->seq_gaps += seq != r->next_seq;
   r->next_seq = seq + 1;
+#ifdef WSDR_HAVE_MT_VFIO
+  if (u->pci && r->next_seq - u->told >= 16) { // (poll_ring() writes 5 registers an event anyway)
+    u->told = r->next_seq;
+    u->pci->bus.wr(SDR_ROOM, (u->told + wsdr::PcieLink::kRoom) * 16);
+  }
+#endif
   r->dev_gaps = std::max(r->dev_gaps, gaps);
   if (word != r->gain_word) { // it lies behind this payload's start only if packets are missing before it
     const int32_t ahead = static_cast<int32_t>(le32(f + SDR_EVT_GAIN_AT) - seq * (SDR_EVT_PAYLOAD / 4));
@@ -102,7 +128,7 @@ void take(Usb *u, const uint8_t *f, size_t len) {
     return;
   }
   const uint32_t off = r->ring_head % r->ring_size;
-  std::memcpy(&u->ring[off], f + SDR_EVT_HDR + 4, SDR_EVT_PAYLOAD); // (4 zeros first: sdr_fw.S, USB)
+  std::memcpy(&u->ring[off], f + SDR_EVT_HDR + u->lead, SDR_EVT_PAYLOAD);
   if (seq != r->ring_seq || gaps != r->ring_gaps)
     r->breaks++;
   r->ring_seq = seq + 1;
@@ -221,8 +247,19 @@ int stream_start(Usb *u, uint32_t rate, uint64_t hz) {
     r->ring_seq = ~0u;
     r->ring_tail = r->ring_head;
     r->ring_drops = r->stored = 0;
+#ifdef WSDR_HAVE_MT_VFIO
+    if (u->pci) { // (stream_stop() has left the ring empty)
+      u->told = 0;
+      u->pci->bus.wr(SDR_ROOM, wsdr::PcieLink::kRoom * 16);
+    }
+#endif
   }
   s->gain_at = {};
+  if (s->tx_end) { // the RST_CTRL pulse after a transmission wakes the MAC receiver: up to 0.24 s of wrong level (sdr_stream.c)
+    const int64_t wait = 300 - (std::chrono::duration_cast<std::chrono::nanoseconds>(clk::now().time_since_epoch()).count() - s->tx_end) / 1000000;
+    if (wait > 0)
+      msleep(static_cast<unsigned>(wait));
+  }
   mt76_wr(s->dev, SDR_STOPREG, 0);
   mt76_wr(s->dev, SDR_MAILBOX + SDR_MB_LIMIT, 0);
   mt76_wr(s->dev, SDR_MAILBOX + SDR_MB_GUARD, 30000 / (rate * (s->chain == 2 ? 2 : 1))); // us: about half the chip's ring
@@ -239,14 +276,29 @@ int stream_stop(Usb *u) {
     return 0;
   mt76_wr(s->dev, SDR_STOPREG, SDR_STOPMAGIC);
   const auto end = clk::now() + std::chrono::seconds(3);
-  while (mt76_rr(s->dev, SDR_MAILBOX + SDR_MB_CANARY) != SDR_CANARY || mt76_rr(s->dev, SDR_MAILBOX + SDR_MB_DONE) != s->done0 + 1) {
+  const auto quiet = [&] { // before each look at a PCIe card's memory
+#ifdef WSDR_HAVE_MT_VFIO
+    static_assert(std::is_same_v<clk, std::chrono::steady_clock>); // (now_us() is the same clock)
+    if (u->pci && !u->pci->settle(std::chrono::duration_cast<std::chrono::microseconds>(end.time_since_epoch()).count())) {
+      if (!u->gone)
+        user_log('E', "sdr: stream did not stop: events still come\n");
+      return false;
+    }
+#endif
+    return true;
+  };
+  if (!quiet())
+    return u->gone ? -ENODEV : -EIO;
+  for (bool late; late = clk::now() > end, mt76_rr(s->dev, SDR_MAILBOX + SDR_MB_CANARY) != SDR_CANARY || mt76_rr(s->dev, SDR_MAILBOX + SDR_MB_DONE) != s->done0 + 1;) {
     if (u->gone)
       return -ENODEV;
-    if (clk::now() > end) {
+    if (late) {
       user_log('E', "sdr: stream did not stop: grant may still be held\n");
       return -EIO;
     }
     msleep(2);
+    if (!quiet())
+      return u->gone ? -ENODEV : -EIO;
   }
   mt76_wr(s->dev, SDR_STOPREG, 0);
   uint32_t res[8];
@@ -256,6 +308,10 @@ int stream_stop(Usb *u) {
   std::unique_lock<std::mutex> l(u->m);
   u->cv.wait_for(l, std::chrono::milliseconds(100), [&] { return r->next_seq == res[0] || u->gone; });
   s->streaming = false;
+#ifdef WSDR_HAVE_MT_VFIO
+  if (u->pci)
+    u->pci->bus.wr(SDR_ROOM, 0); // (it is the base of a ring)
+#endif
   user_log('I', "sdr: stream stopped (state %u): %u packets, %u device gaps, max backlog %u, max poll %u us, DMA err %#x; host %u packets, %u seq gaps, %llu B dropped\n",
            res[4], res[0], res[1], res[2], res[3], res[5], r->packets, r->seq_gaps, static_cast<unsigned long long>(r->ring_drops));
   return 0;
@@ -356,18 +412,33 @@ int base_on(Usb *u) {
   return u->gone ? -ENODEV : 0;
 }
 
+#ifdef WSDR_HAVE_MT_VFIO
+user_tx_queue tx_queue(Usb *u) {
+  const auto r = u->pci->bus.firmware_ring();
+  return {r.regs, r.desc, r.n, r.head, r.buf, r.buf_iova, r.buf_len};
+}
+#endif
+
 struct UsbCard : wsdr::MtCard {
   std::unique_ptr<Usb> u;
 
   ~UsbCard() override {
     if (u->s) {
-      stream_stop(u.get());
-      u->s->streaming = u->s->dead = false;
+      stream_stop(u.get()); // first: the loader's queue may not be touched while it runs (one of the two at most does)
+      user_tx_close(u->s, !u->s->streaming && !u->gone);
+      u->s->dead = u->s->streaming; // it didn't stop: no commands then, its memory isn't read; only the A-die's registers go back, as in the guard
+      u->s->streaming = false;
+      carrier_off();
       if (!u->gone)
         sdr_undo_restore(u->s);
       u->s->up = false;
       u->s = nullptr;
     }
+#ifdef WSDR_HAVE_MT_VFIO
+    u->guard.stage(wsdr::PcieGuard::kResetting);
+    u->pci.reset(); // its thread first; DMA off and the chip reset, the program is gone
+    u->guard.end(); // it had the card open too
+#endif
     if (u->d) {
       if (!u->gone)
         mt7921u_reset(u->d); // the program is gone, and nothing sends any more
@@ -382,6 +453,23 @@ struct UsbCard : wsdr::MtCard {
     g_card = nullptr;
   }
 
+  // The transmitter wasn't switched off: a command had failed, and none was sent after it. Once more, for the undo log has no RST_CTRL pulse
+  void carrier_off() {
+#ifdef WSDR_HAVE_MT_VFIO
+    if (!u->guard.s || !u->guard.s->sending || user_tx_busy() || u->gone)
+      return;
+    const bool dead = u->s->dead;
+    int rc = -EIO;
+    for (int tries = 0; rc && tries < 3; tries++) {
+      u->s->dead = false; // (a command that fails sets it again, and the rest is refused)
+      u->guard.tx_left(u->guard.s->tx); // (or the guard takes this for a program that hangs)
+      rc = user_tx_off(u->s, u->guard.s->tx);
+    }
+    rc ? user_log('E', "sdr: tx: the transmitter may still be on (%d)\n", rc) : user_log('W', "sdr: tx: switched off after all\n");
+    u->s->dead = dead;
+#endif
+  }
+
   int fail(int ret) const {
     if (ret >= 0)
       return 0;
@@ -389,13 +477,48 @@ struct UsbCard : wsdr::MtCard {
     return -1;
   }
 
-  // sdr_stream.c's sdr_fioctl(), what there is of it without transmit
+  // sdr_stream.c's sdr_fioctl(); a single burst (MT7921_SDR_TX) isn't here
   int ctl(unsigned long cmd, const void *arg) override {
     struct mt7921_sdr *s = u->s;
     struct mt7921_sdr_rx *r = &mt7921_sdr_rx_state;
     void *out = const_cast<void *>(arg);
-    if (u->gone)
+    if (u->gone && cmd != MT7921_SDR_TX_STOP) // (that one ends by itself in 2 s, and the card may be there after all)
       return fail(-ENODEV);
+    switch (cmd) {
+    case MT7921_SDR_TX_START:
+#ifdef WSDR_HAVE_MT_VFIO
+      if (u->pci && !u->guard.feeding()) {
+        user_log('E', "sdr: tx: the guard process is gone: nothing sent (open the card again)\n");
+        return fail(-EIO);
+      }
+#endif
+      [[fallthrough]];
+    case MT7921_SDR_TX_STOP:
+    case MT7921_SDR_TX_GAIN:
+    case MT7921_SDR_TX_NULL:
+    case MT7921_SDR_TX_AHEAD:
+    case MT7921_SDR_TX_LEAD:
+    {
+      const int ret = u->tx ? user_tx_ctl(s, cmd, out) : -ENOTTY;
+      if (ret < 0 || cmd == MT7921_SDR_TX_STOP)
+        carrier_off();
+      return fail(ret);
+    }
+    }
+    const bool radio = cmd == MT7921_SDR_START || cmd == MT7921_SDR_TUNE || cmd == MT7921_SDR_GAIN || cmd == MT7921_SDR_CHAIN;
+    struct Lock { // as in the module: against a TX_START under way in another thread
+      struct mutex *m;
+      explicit Lock(struct mutex *l) : m(l) {
+        if (m)
+          mutex_lock(m);
+      }
+      ~Lock() {
+        if (m)
+          mutex_unlock(m);
+      }
+    } lock(radio || cmd == MT7921_SDR_STOP ? &s->lock : nullptr);
+    if (radio && user_tx_busy())
+      return fail(-EBUSY);
     const auto again = [&](int ret, bool was) { return fail(was && !ret ? stream_start(u.get(), s->rate, s->hz) : ret); };
     switch (cmd) {
     case MT7921_SDR_START: {
@@ -415,7 +538,7 @@ struct UsbCard : wsdr::MtCard {
     }
     case MT7921_SDR_GAIN: {
       const auto *g = static_cast<const mt7921_sdr_gain *>(arg);
-      if (g->manual && (g->lna > 5 || g->lpf > 9 || g->digital < -32 || g->digital > 31))
+      if (g->manual && (g->lna > (s->chip->mt7961 ? 5 : 4) || g->lpf > 9 || g->digital < -32 || g->digital > 31))
         return fail(-EINVAL);
       const bool was = s->streaming;
       if (was && g->manual && s->gain_forced && sdr_rf_gain_live(s, g) == 0)
@@ -468,6 +591,11 @@ struct UsbCard : wsdr::MtCard {
     *revents = static_cast<short>((r->ring_head != r->ring_tail || !u->s->streaming ? POLLIN : 0) | (u->gone ? POLLHUP : 0));
     return *revents != 0;
   }
+
+  // (another thread may wait and write while this one has TX_STOP under way, as with the module)
+  int writable(int ms) override { return fail_or(u->tx ? user_tx_wait(u->s, ms) : -ENOTTY); }
+  ssize_t write(const void *from, size_t bytes) override { return fail_or(u->tx ? user_tx_write(u->s, from, bytes) : -EINVAL); }
+  ssize_t fail_or(ssize_t n) const { return n >= 0 ? n : fail(static_cast<int>(n)); }
 
   ssize_t read(void *to, size_t bytes) override {
     struct mt7921_sdr_rx *r = &mt7921_sdr_rx_state;
@@ -533,12 +661,23 @@ void user_log(char level, const char *fmt, ...) {
 u32 mt76_rr(struct mt792x_dev *, u32 addr) {
   Usb *u = g_card;
   uint32_t v = ~0u;
+#ifdef WSDR_HAVE_MT_VFIO
+  if (u->pci)
+    return u->pci->bus.rr(addr);
+#endif
   if (u->gone || note(u, mt7921u_rr(u->d, addr, &v)))
     return ~0u;
   return v;
 }
 void mt76_wr(struct mt792x_dev *, u32 addr, u32 val) {
   Usb *u = g_card;
+#ifdef WSDR_HAVE_MT_VFIO
+  if (u->pci) {
+    u->guard.before_write(u->pci->bus, addr, val);
+    u->pci->bus.wr(addr, val);
+    return;
+  }
+#endif
   if (!u->gone)
     note(u, mt7921u_wr(u->d, addr, val));
 }
@@ -555,6 +694,12 @@ bool mt76_poll(struct mt792x_dev *dev, u32 addr, u32 mask, u32 val, int us) {
 
 int mt76_connac_mcu_restart(struct mt76_dev *) {
   Usb *u = g_card;
+#ifdef WSDR_HAVE_MT_VFIO
+  if (u->pci) {
+    u->guard.stage(wsdr::PcieGuard::kResetting);
+    return u->rom = u->pci->rom_up() ? 0 : MT7921U_EPROTO;
+  }
+#endif
   return u->rom = note(u, mt7921u_rom_up(u->d)); // the ROM patch check too
 }
 int mt76_connac_mcu_patch_sem_ctrl(struct mt76_dev *, bool get) {
@@ -567,17 +712,64 @@ int mt76_connac_mcu_init_download(struct mt76_dev *, u32 addr, u32, u32) {
 }
 int mt76_mcu_send_firmware(struct mt76_dev *, int, const void *data, int len) {
   Usb *u = g_card;
-  const int rc = note(u, mt7921u_load(u->d, u->entry, static_cast<const uint8_t *>(data), static_cast<size_t>(len)));
+#ifdef WSDR_HAVE_MT_VFIO
+  if (u->pci) {
+    u->guard.stage(wsdr::PcieGuard::kLoading);
+    (void)data, (void)len; // (sdr_mcu.c has the module's image, whose streams don't look at SDR_ROOM)
+    const bool mt7922 = u->pci->id == 0x7922;
+    if (u->pci->chip.load_program(u->entry, mt7922 ? sdr_fw_mt7922_vfio : sdr_fw_mt7961_vfio, mt7922 ? sizeof sdr_fw_mt7922_vfio : sizeof sdr_fw_mt7961_vfio))
+      return 0;
+    u->pci->bus.finish_load(SDR_DPLAY_RING); // (what the loader still waits for would outlive the reset)
+    return -EIO;
+  }
+#endif
+  (void)data, (void)len; // (sdr_mcu.c has the module's image)
+  const int rc = note(u, mt7921u_load(u->d, u->entry, sdr_fw_mt7961_usb, sizeof sdr_fw_mt7961_usb));
   return rc ? (user_log('E', "sdr: download: %s\n", mt7921u_strerror(rc)), -EIO) : 0;
 }
 int mt76_mcu_send_msg(struct mt76_dev *, int, const void *, int, bool) {
   Usb *u = g_card;
+#ifdef WSDR_HAVE_MT_VFIO
+  if (u->pci) {
+    u->guard.stage(wsdr::PcieGuard::kProgram);
+    return u->pci->chip.start_program(u->entry) ? 0 : -EIO;
+  }
+#endif
   if (note(u, mt7921u_start(u->d, u->entry)))
     return -EIO;
   // Between the program's start and sdr_bringup(), which mt7921e_sdr_boot() goes on to once it has seen the same word
   if (!mt76_poll(&u->dev, SDR_MAILBOX + SDR_MB_MAGIC, ~0u, SDR_BOOT_MAGIC, 3000000))
     return 0; // (it says so)
   return base_on(u);
+}
+
+void user_tx_left(const u32 *before) {
+#ifdef WSDR_HAVE_MT_VFIO
+  static_cast<Usb *>(g_card)->guard.tx_left(before);
+#endif
+  (void)before;
+}
+void user_tx_thread(void) {
+  wsdr::raise_worker_priority();
+  static std::atomic<bool> said{false};
+  const int p = sched_getscheduler(0);
+  if (p != SCHED_FIFO && p != SCHED_RR && !said.exchange(true))
+    user_log('W', "sdr: tx: no real-time priority (CAP_SYS_NICE or rtprio): on a busy PC a transmission may break off\n");
+}
+
+void user_lock(struct mutex *m) {
+#ifdef WSDR_HAVE_MT_VFIO
+  static_cast<Usb *>(g_card)->guard.follow(reinterpret_cast<struct mt7921_sdr *>(reinterpret_cast<char *>(m) - offsetof(struct mt7921_sdr, lock)));
+#endif
+  (void)m;
+}
+
+unsigned int user_chip(void) {
+#ifdef WSDR_HAVE_MT_VFIO
+  if (static_cast<Usb *>(g_card)->pci)
+    return static_cast<Usb *>(g_card)->pci->id;
+#endif
+  return 0x7961;
 }
 
 // The end of bring-up
@@ -589,6 +781,24 @@ int sdr_service_setup(struct mt7921_sdr *s) {
   r->ring = u->ring.data();
   r->ring_size = kSlots * SDR_EVT_PAYLOAD;
   r->ring_head = r->ring_tail = 0;
+#ifdef WSDR_HAVE_MT_VFIO
+  if (u->pci) {
+    u->pci->receive([u](const uint8_t *p, size_t n) { take(u, p, n); }, [s] { return READ_ONCE(s->streaming); },
+                    [u](bool gone) {
+                      if (gone)
+                        u->gone = true;
+                      u->cv.notify_all();
+                    });
+    const user_tx_opts o{u->tx_env.on, u->tx_env.fast, u->tx_env.dry, static_cast<unsigned>(u->tx_env.power >= 0 ? u->tx_env.power : s->chip->mt7961 ? 0 : 80)};
+    const user_tx_queue q = tx_queue(u);
+    if (const int ret = user_tx_setup(s, &o, &q))
+      return ret;
+    u->tx = true;
+    u->s = s;
+    s->up = true;
+    return 0;
+  }
+#endif
   // Several events a transfer: mt792xu_dma_init's RX aggregation (limit 32, timeout 100, at most 30 packets)
   mt76_wr(s->dev, 0x74000018, (mt76_rr(s->dev, 0x74000018) & ~0xffffu) | 1u << 21 | 32u << 8 | 100);
   mt76_wr(s->dev, 0x7400000c, (mt76_rr(s->dev, 0x7400000c) & ~0xffu) | 30);
@@ -674,3 +884,129 @@ std::unique_ptr<MtCard> mt_usb_card(const Logger_t &log, int bus, const std::str
 }
 
 } // namespace wsdr
+
+#ifdef WSDR_HAVE_MT_VFIO
+namespace wsdr {
+
+std::string mt_vfio_card(uint16_t pid) {
+  const auto want = pid == kPidMt7921 ? mt7921::PciChip::Mt7921 : mt7921::PciChip::Mt7922;
+  std::error_code ec;
+  for (const auto &e : std::filesystem::directory_iterator("/sys/bus/pci/drivers/vfio-pci", ec)) {
+    const std::string bdf = e.path().filename();
+    if (bdf.find(':') != std::string::npos && mt7921::pci_chip_at(bdf) == want)
+      return bdf;
+  }
+  return {};
+}
+
+namespace {
+// In the guard, once the program that used the card is dead: what ~UsbCard() does
+void clean_up(Usb *u, int (*boot)(struct mt792x_dev *) = mt7921e_sdr_boot) {
+  auto &bus = u->pci->bus;
+  const auto t0 = clk::now();
+  // (the dead program's threads may have held locks of the old one)
+  const auto level = u->log->level();
+  u->log = std::make_shared<Logger>();
+  u->log->set_level(level);
+  mt7921::set_log([u](char level, const char *text) { level == 'E' ? u->log->error("{}", text) : u->log->info("{}", text); });
+  const uint32_t stage = u->guard.s->stage;
+  bool stopped = false;
+  int restored = 0;
+  const bool answers = (stage == PcieGuard::kProgram || stage == PcieGuard::kLoading) && bus.take_over_events(); // else nothing of it may be read
+  if (stage == PcieGuard::kLoading && answers) { // the loader waits for the rest even through a reset
+    const int rest = bus.finish_load(SDR_DPLAY_RING);
+    rest < 0 ? u->log->error("mt7921 guard: killed while the program was loaded, and the loader can't be freed") : u->log->info("mt7921 guard: killed while the program was loaded, {} bytes were missing", rest);
+  }
+  if (stage == PcieGuard::kProgram && !answers)
+    u->log->error("mt7921 guard: the chip is in a reset that nobody began; its registers stay as they are");
+  if (stage == PcieGuard::kProgram && answers) {
+    const uint32_t mb = SDR_MAILBOX;
+    const auto idle = [&] { // the program waits for a command: only then does it count MB_LOOPS up
+      if (bus.rr(mb + SDR_MB_CANARY) != SDR_CANARY || bus.rr(mb + SDR_MB_MAGIC) != SDR_BOOT_MAGIC || bus.rr(mb + SDR_MB_CMD))
+        return false;
+      const uint32_t n = bus.rr(mb + SDR_MB_LOOPS);
+      usleep_range(20, 20);
+      return bus.rr(mb + SDR_MB_LOOPS) != n && bus.rr(mb + SDR_MB_CANARY) == SDR_CANARY && !bus.rr(mb + SDR_MB_CMD);
+    };
+    bus.wr(SDR_STOPREG, SDR_STOPMAGIC);
+    // It looks at STOPREG only between two packets, or without room once its own ring is full (1.5 ms at most). First what is still on its way, then its memory
+    for (const int64_t end = PcieLink::now_us() + 4000000; !(stopped = u->pci->settle(end, 2000) && idle()) && PcieLink::now_us() < end;)
+      ;
+    static struct mt7921_sdr left;
+    left.dev = &u->dev;
+    int off = 0, rest = 0;
+    const bool sending = u->guard.s->sending; // (user_tx_off() clears it)
+    if (stopped) {
+      bus.wr(SDR_ROOM, 0); // (if it still sent: 0 can mean room)
+      bus.wr(SDR_STOPREG, 0);
+      left.nundo = u->guard.undo_of(bus, left.undo); // first: it reads the mailbox as the dead program left it
+      if (sending) // the chip's program does it by itself once it has played; not if it was still to begin
+        off = user_tx_off(&left, u->guard.s->tx);
+    } else {
+      left.nundo = u->guard.s->n;
+      std::copy(u->guard.s->undo, u->guard.s->undo + left.nundo, left.undo);
+      left.dead = true; // no commands: only the A-die's registers go back, which outlive the reset and need no program
+      u->log->error("mt7921 guard: the card's program doesn't answer; what only it can write stays as it is until the reset");
+    }
+    if (u->guard.s->fed) {
+      const user_tx_queue q = tx_queue(u);
+      rest = user_tx_finish_download(&u->dev, &q);
+      rest < 0 ? u->log->error("mt7921 guard: transmit: a transfer can't be ended ({})", rest) : u->log->info("mt7921 guard: transmit: {} bytes of a transfer were missing", rest);
+    }
+    if (stopped && sending)
+      off ? u->log->error("mt7921 guard: the transmitter may still be on ({})", off) : u->log->info("mt7921 guard: the transmitter is off");
+    restored = left.nundo;
+    sdr_undo_restore(&left);
+  }
+  const bool halted = stage == PcieGuard::kOpened || bus.halt();
+  // Killed while the chip was started, loaded or stopped: start it once more, undisturbed, and close it as always. An MT7922 whose start was only cut off
+  // did not come back (this process still has everything as it was before the first start)
+  if ((stage == PcieGuard::kResetting || stage == PcieGuard::kLoading) && halted) {
+    const int rc = boot(&u->dev);
+    if (u->s) {
+      sdr_undo_restore(u->s);
+      u->s->up = false;
+      u->s = nullptr;
+    }
+    u->log->info("mt7921 guard: started the chip once more to close it as always ({})", rc);
+    u->pci->finish();
+  }
+  u->log->info("mt7921 guard: the program using the card is gone (stage {}, command under way {}); stopped {}, {} registers restored, reset {}, {} ms", stage,
+               u->guard.pending, stopped, restored, halted,
+               std::chrono::duration_cast<std::chrono::milliseconds>(clk::now() - t0).count());
+}
+} // namespace
+
+std::unique_ptr<MtCard> mt_vfio_open(const Logger_t &log, const std::string &bdf, const MtTxEnv &tx) {
+  auto own = std::make_unique<Usb>();
+  Usb *u = own.get(), *none = nullptr;
+  u->log = log;
+  u->tx_env = tx;
+  u->lead = 0;
+  if (!g_card.compare_exchange_strong(none, u))
+    throw OpenError(OpenError::Busy, "this program already uses a MediaTek card without the kernel module (one at a time)");
+  auto c = std::make_unique<UsbCard>(); // (it gives g_card back)
+  c->u = std::move(own);
+  u->pci = std::make_unique<PcieLink>(bdf, log);
+  PcieLink::wait_free(bdf, std::chrono::seconds(8));
+  for (int fd; (fd = ::open("/dev/null", O_RDWR)) >= 0;) // the card's files must not become stdin, stdout or stderr: the guard has its own there
+    if (fd > 2) {
+      ::close(fd);
+      break;
+    }
+  const auto before = PcieGuard::vfio_fds();
+  if (!u->pci->bus.open())
+    throw OpenError(OpenError::Busy, bdf + ": can't be opened through vfio-pci (the log says why)");
+  auto fds = PcieGuard::vfio_fds();
+  fds.erase(std::remove_if(fds.begin(), fds.end(), [&](int fd) { return std::count(before.begin(), before.end(), fd) > 0; }), fds.end());
+  if (fds.size() != 3) // the container, the group, the device
+    throw std::runtime_error(bdf + ": can't tell which open files are the card's (/proc, /dev/vfio)");
+  if (!u->guard.start(fds, [u] { clean_up(u); }))
+    throw std::runtime_error(bdf + ": the guard process didn't start"); // (not without it: a card whose program dies would hang)
+  if (const int rc = mt7921e_sdr_boot(&u->dev))
+    throw std::runtime_error(bdf + ": start-up failed: " + (u->rom ? "the boot ROM isn't ready" : std::strerror(-rc)));
+  return c;
+}
+
+} // namespace wsdr
+#endif

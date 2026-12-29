@@ -101,6 +101,7 @@ driver/
   sdr_mcu.c            boot from ROM, mailbox commands, bring-up order
   sdr_rf.c             A-die bridge, undo log, stock state replay, tune, rate, gain
   sdr_stream.c         /dev/mt7921_sdr, stream start/stop, teardown
+  sdr_tx.c             transmitting; part of sdr_stream.c, and of src/mt7921u/ without the module
   sdr_stock_2g.h       vendor A-die state: 2.4 GHz band and channels 1..13
   mt7921_sdr_ioctl.h   user API
 firmware/

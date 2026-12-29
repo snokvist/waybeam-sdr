@@ -1,0 +1,11 @@
+2026-12-27. MT7922, lowest strength, 5 MS/s. tx_null's correction measured by an RTL8812BU (USB 3); two others listen at the same time: a second RTL8812BU on the same PC, and an MT7921
+in another computer. Carrier against the tone, dB. Before -> after the correction.
+
+                                     tx_null's own receiver    second RTL8812BU    MT7921
+without the module, tone 0.885       (tone 0.3) -21.9 -> -40   -26.3 -> -22.8      -40.1 -> -32.7
+same session, tone 0.3               (as above)                -17.7 -> -13.9      -30.8 -> -22.8
+with the module, both strengths      -39.6 -> -43              -28.4 -> -27.3      -30.4 -> -30.7
+without, new start for each value    -24.7 -> -45, -37.9 -> -42   -40.7, then -34.7, -27.5   -37.2, then -37.5, -38.8
+
+The carrier doesn't depend on the tone's strength (9 dB between the two, as between the tones). What is right at one place is not at another, and may be worse than no correction: the
+carrier reaches a receiver by other ways than the signal does. The same with the module and without.
