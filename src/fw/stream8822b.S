@@ -318,7 +318,12 @@ bank:   lw      $3, 0x24($16)
         sw      $4, 0x3c($16)
 88:
         .endif
-        lw      $2, 4($16)
+        # The host has done with this run: anything in REG 0x1f0 (HMEBOX_E0). To rest, but not off: Stream8822b::run
+        lw      $2, 0x1f0($17)
+        beqz    $2, 87f
+86:     b       86b
+        nop
+87:     lw      $2, 4($16)
         addiu   $2, 1
         sw      $2, 4($16)              # seq++
         lw      $2, 0x0c($16)
