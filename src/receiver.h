@@ -62,7 +62,7 @@ struct RxSettings {
                         // signal that is on one narrow channel at a time and strong enough (ExpressLRS). Both chips.
                         // An MT7922 whose module can (RxCaps::folds20) at 20 MS/s: both chains, 4 times 20 MHz
   int rest_us = 0;      // MT7922, MT7921, continuous: the samples come in batches of about so many us (at most 1000), so much later: at 80 MS/s that
-                        // halves the receiving thread's work
+                        // halves the receiving thread's work. Changed alone, from the next start on
   bool agc = false;     // true: chip AGC; false: fixed gain (OFDM CCA off, IGI pinned)
   double gain_db = 30;
   bool allow_gapped = false; // rate_sel below min_rate_sel streams gapped (see BankMeta::gapped)
@@ -94,7 +94,7 @@ struct RxCaps {
   int gapped_min_rate_sel = 6; // fastest rate in gapped mode (8812BU: 0; 8812CU: 1; MT7922: -1); 6 = none
   int max_rate_sel = 5;     // slowest rate (MT7922, MT7921: 2 to 5 made on the host)
   bool folds20 = false;     // RxSettings::folds at 20 MS/s
-  // min_rate_sel, but folded 5 MS/s on every 8812BU's link: on a USB 2 one a little too slow for it some banks are missing (BankMeta::gap), and at 2.5 there is no folding
+  // min_rate_sel, but folded 5 MS/s on every 8812BU's link: on a USB 2 one a little too slow for it some banks, at worst every other one, are missing (BankMeta::gap), and at 2.5 there is no folding
   // (an 8822C's stream ends at a late bank instead: not there)
   int fastest(const RxSettings &s) const { return s.folds && !cu ? std::min(min_rate_sel, 4) : min_rate_sel; }
   int paths = 1;            // 2: path A and path B (kDmaBothPaths)
@@ -359,6 +359,9 @@ public:
   }
   // The settings as the hardware takes them (open() and set() apply this; check reach on the result).
   RxSettings normalized(RxSettings s) const {
+    // Folded: only where it is, and an 8822C's 80 MHz channel is always above its primary one (devourer), so not below 2442 MHz
+    if (mt_pid(_caps.pid) ? !(_caps.folds20 && s.rate_sel == 2) : s.rate_sel != 4 || (_caps.cu && channel_for(s.freq, 80) < 7))
+      s.folds = false;
     s.rate_sel = std::clamp(s.rate_sel, lowest_rate_sel(s), _caps.max_rate_sel);
     s.gain_db = std::clamp(s.gain_db, 0.0, _caps.gain_max);
     return s;

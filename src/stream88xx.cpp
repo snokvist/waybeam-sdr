@@ -30,7 +30,8 @@ constexpr uint32_t kTrailerOcp = 0x18701000u; // RX SRAM; C2H address 0x1000
 // window on this page, so register kIgiTabReg + v reads v while the stream runs.
 constexpr uint32_t kIgiTabOcp = kTrailerOcp + 0x800;
 constexpr uint16_t kIgiTabReg = 0x8800;
-constexpr uint16_t kRestReg = 0x01F0;  // HMEBOX_E0: not 0: the program comes to rest after its bank (stream8822b.S)
+constexpr uint16_t kRestReg = 0x01F0;  // HMEBOX_E0: not 0: the program comes to rest after its bank (stream8822b.S), and says so with
+constexpr uint32_t kAtRest = 0x5A;     // ... this
 constexpr uint16_t kOrderReg = 0x01D0; // HMEBOX0..3: orders for the synthesizer (stream8822b.S)
 constexpr unsigned kOrders = 4;
 constexpr uint32_t kBankCpu[2] = {0xB87A0000u, 0xB87B0000u};
@@ -427,7 +428,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
       return -1;
     };
     // StreamCfg::drop_late: whether bank seq may be dropped. After the first banks, not when more than a
-    // kDropShare-th of the banks of the last kDropWindowS (64 banks at least) would then be dropped.
+    // StreamCfg::drop_share-th of the banks of the last kDropWindowS (64 banks at least) would then be dropped.
     const uint32_t window = std::max<uint32_t>(64, static_cast<uint32_t>(kDropWindowS * 1e6 / period_us()));
     std::deque<uint32_t> recent; // the banks dropped within the window
     const auto may_drop = [&](uint32_t seq) {
@@ -437,7 +438,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
         return true;
       while (!recent.empty() && seq - recent.front() >= window)
         recent.pop_front();
-      if ((recent.size() + 1) * kDropShare > window)
+      if ((recent.size() + 1) * _c.drop_share > window)
         return false;
       recent.push_back(seq);
       return true;
@@ -705,17 +706,22 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
   }
   st.wall_s = std::chrono::duration<double>(clk::now() - t0).count();
   mark(&Marks::stopping);
+  bool rests = false;
   try {
     // The program to rest, and the CPU stays on until the next one is loaded: the LTE-coex mailbox answers only while it is, and the IQK of a
     // channel set goes through that. With the CPU off it waited for minutes, or ended with no TX IQK and now and then no RX IQK.
     // MEASURED, 5806 MHz <-> 2.4 GHz: 7 of 82 IQKs after 40 MS/s and 52 of 52 after 5 MS/s with the CPU switched off, none of 241 so.
     // (While it streams a write often lands with the data of the control read before it: so one that is not 0)
-    bool rests = st.error.empty() && !_c.gapped && r.r32(0x0100) != 0;
-    if (rests) {
+    // Only once it says so is it at rest: it looks after each bank, and waits for the DMA before that (up to 200 ms in a stall)
+    if (st.error.empty() && r.r32(0x0100) != 0) {
       r.w32(kRestReg, 1);
-      std::this_thread::sleep_for(std::chrono::microseconds(static_cast<int>(2 * period_us()) + 300));
-      rests = r.r32(kRestReg) != 0;
+      const auto until = clk::now() + std::chrono::microseconds(static_cast<int>(2 * period_us()) + 10000);
+      while (!(rests = r.r32(kRestReg) == kAtRest) && clk::now() < until)
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
     }
+  } catch (...) { // (the chip refuses a control transfer now and then)
+  }
+  try {
     if (!rests)
       cpu.halt();
   } catch (...) {

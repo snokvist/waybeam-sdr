@@ -597,7 +597,7 @@ void Receiver::worker() {
     try {
       if (ch != _hw_channel || width != _hw_width) {
         const Primary p = primary_for(ch, width);
-        if (step >= 0 && !_caps.cu) // a sweep step on the 8822B: FastRetune where it applies
+        if (step >= 0 && !_caps.cu && _hw_channel) // a sweep step on the 8822B: FastRetune where it applies (not where only the chip knows its channel)
           _s->hop(p.channel, width, p.offset);
         else
           _s->tune(p.channel, width, p.offset);
@@ -645,6 +645,8 @@ void Receiver::worker() {
       std::lock_guard<std::mutex> l(c.hops->m);
       c.hops->q.clear(); // (they were for the run before)
     }
+    if (cur.folds) // (packets of a millisecond: half of the banks are better than a restart)
+      c.drop_share = 1;
     c.drop_late = true; // a bank the host collected too late is dropped, not a restart (BankMeta::gap)
     // The chip skips a bank it would start too late to ship whole before the ADC is back at it: period - guard
     // - the link's shipping time (USB 2: what open() measured, + kShipMargin for a continuous run; USB 3:

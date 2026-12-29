@@ -17,7 +17,8 @@
 # Timing is open-loop on REG 0x568 (us) in fifths of a microsecond, so bank periods are exact
 # integers at every rate: period5 = 512 << rate. measured: the ring starts at TXFF 0x20000 within
 # ~1 us of the arm write and the ADC clock does not drift against REG 0x568 (latime, 5 s).
-# The host halts the CPU to stop; the only host register traffic while streaming is a gain change
+# The host stops it by REG 0x1f0: at the end of the bank in hand the program answers there and loops (the CPU stays on; a CPU
+# that does not answer is halted); the only other host register traffic while streaming is a gain change
 # (stream88xx.cpp, live gain: one EP0 transfer per bank).
 #
 # Gapped mode (+0x24 = 1; for rates the link cannot carry continuously, e.g. on USB 2): every round
@@ -321,6 +322,9 @@ bank:   lw      $3, 0x24($16)
         # The host has done with this run: anything in REG 0x1f0 (HMEBOX_E0). To rest, but not off: Stream8822b::run
         lw      $2, 0x1f0($17)
         beqz    $2, 87f
+        nop
+        li      $2, 0x5a                # (kAtRest: nothing is touched from here on)
+        sw      $2, 0x1f0($17)
 86:     b       86b
         nop
 87:     lw      $2, 4($16)

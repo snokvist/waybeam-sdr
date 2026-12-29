@@ -75,10 +75,11 @@ struct StreamCfg {
   // part's descriptor before it went out, or the chip sent its trailer a part early ("framing"): its samples
   // are partly newer than the rest, and the stream is still in step after it (the trailer's seq checks).
   // Within the first kStartGraceBanks banks of a run always (behind a USB hub the first bank goes out late),
-  // later unless more than a kDropShare-th of the last kDropWindowS's banks would then be dropped (a pause of up
+  // later unless more than a drop_share-th of the last kDropWindowS's banks would then be dropped (a pause of up
   // to ~125 ms passes at any rate; a host that keeps falling behind still ends the run, as before). The banks after a drop keep their numbers (BankInfo::seq steps over it). Off: any such
   // bank ends the run (probes, and recordings, which must have no gap).
   bool drop_late = false; // (8822B; Stream8822c ignores it)
+  uint32_t drop_share = 4; // (1: however many are dropped, the run goes on)
   // Called on the stream thread for each bank dropped, as it happens (StreamStats only comes back when the
   // run ends, and a run that drops a bank now and then may not end). seq: the bank's number; why: its fault.
   std::function<void(uint32_t seq, const std::string &why)> on_drop;
@@ -161,9 +162,9 @@ public:
   static constexpr size_t kChunk = 16352;
   static constexpr size_t kTrailerPayload = kPrefix + sizeof(TrailerStamps);
   // StreamCfg::drop_late: the first banks of a run are always dropped when late; after them, a drop that would
-  // make more than a kDropShare-th of the banks of the last kDropWindowS (64 banks at least) dropped ends the run.
+  // make more than a StreamCfg::drop_share-th of the banks of the last kDropWindowS (64 banks at least) dropped ends the run.
   // In time, not banks: a bank is 205 us at 40 MS/s and 3.3 ms at 2.5 MS/s.
-  static constexpr uint32_t kStartGraceBanks = 4, kDropShare = 4;
+  static constexpr uint32_t kStartGraceBanks = 4;
   static constexpr double kDropWindowS = 0.5;
   static constexpr unsigned kMaxStrays = 256; // drop_late: skipped transfers (MAC RX frames, pieces) in one bank: more end the run
 

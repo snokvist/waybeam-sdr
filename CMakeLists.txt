@@ -92,7 +92,7 @@ else()
 endif()
 
 # ---- the receive core: both chips (8822B and 8822C streamers), consumed by the tools and by apps ----
-add_library(wsdrcore STATIC src/hop_rx.cpp src/rtlreg.cpp src/session.cpp src/la88xx.cpp src/cpu88xx.cpp src/c2h88xx.cpp
+add_library(wsdrcore STATIC src/rtlreg.cpp src/session.cpp src/la88xx.cpp src/cpu88xx.cpp src/c2h88xx.cpp
             src/stream88xx.cpp src/cpu8822c.cpp src/stream_cu.cpp src/receiver.cpp src/receiver_mt7922.cpp src/usbmode.cpp src/recording.cpp
             src/vtx.cpp src/ntsc_compose.cpp)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -156,10 +156,10 @@ add_executable(wsdr_txtest EXCLUDE_FROM_ALL src/wsdr_txtest.cpp) # TRANSMITS: a 
 target_link_libraries(wsdr_txtest wsdrcore)
 add_executable(wsdr_hop src/wsdr_hop.cpp) # fast-retune-probe: sweep-step timing (FINDINGS)
 target_link_libraries(wsdr_hop wsdrcore Threads::Threads)
-add_executable(wsdr_tone src/wsdr_tone.cpp) # a carrier to measure with
+add_executable(wsdr_tone EXCLUDE_FROM_ALL src/wsdr_tone.cpp) # TRANSMITS: a carrier to measure with
 target_link_libraries(wsdr_tone wsdrcore Threads::Threads)
 target_include_directories(wsdr_tone PRIVATE ${DEVOURER_DIR}/src)
-add_executable(wsdr_seq src/wsdr_seq.cpp) # hops by the chip's own CPU
+add_executable(wsdr_seq EXCLUDE_FROM_ALL src/wsdr_seq.cpp) # hops by the chip's own CPU
 target_link_libraries(wsdr_seq wsdrcore Threads::Threads)
 add_executable(wsdr_usbmode src/wsdr_usbmode.cpp)
 target_link_libraries(wsdr_usbmode wsdrcore)
