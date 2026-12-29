@@ -101,7 +101,7 @@ static StreamCfg stream_cfg(const RxSettings &cur, int width, const RxCaps &caps
 #endif
   c.la.igi = cur.agc ? -1 : Receiver::igi_for(cur.gain_db, caps.cu);
   c.la.no_cca = !cur.agc;
-  c.la.dfir = caps.cu ? 0 : Receiver::dfir_for(width, cur.rate_sel, cur.agc); // (8822C: 0, devourer's follows the width)
+  c.la.dfir = caps.cu ? 0 : cur.folds && width == 80 ? 80 : Receiver::dfir_for(width, cur.rate_sel, cur.agc); // (8822C: 0, devourer's follows the width)
   c.la.dma_type = kDmaBothPaths;
   c.gapped = cur.rate_sel < caps.min_rate_sel;
   if (!c.gapped)

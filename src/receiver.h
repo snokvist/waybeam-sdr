@@ -58,6 +58,8 @@ struct RxSettings {
   bool narrow = true;   // 8812BU below 20 MS/s: a 10 MHz channel at 10 MS/s and a 5 MHz one at 5 and 2.5 MS/s
                         // (devourer's narrowband re-clock divides the baseband and the LA clock by 2 / 4: the
                         // width is the anti-alias filter). false: a 20 MHz channel, folded 2 / 4 / 8 times
+  bool folds = false;   // at 5 MS/s: an 80 MHz channel, nothing filtered: 16 times 5 MHz on each other, so all of the 2.4 GHz band for a
+                        // signal that is on one narrow channel at a time and strong enough (ExpressLRS). Both chips
   bool agc = false;     // true: chip AGC; false: fixed gain (OFDM CCA off, IGI pinned)
   double gain_db = 30;
   bool allow_gapped = false; // rate_sel below min_rate_sel streams gapped (see BankMeta::gapped)
@@ -334,6 +336,8 @@ public:
     if (s.rate_sel < 0)
       return 160;
     if (s.rate_sel == 0 && !cu)
+      return 80;
+    if (s.folds && s.rate_sel == 4)
       return 80;
     if (s.rate_sel > 2)
       return cu || !s.narrow ? 20 : s.rate_sel == 3 ? 10 : 5;
