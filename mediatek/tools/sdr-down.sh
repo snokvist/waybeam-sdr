@@ -13,6 +13,10 @@ wifi_if() {
 	return 1
 }
 
+for m in mt7921u mt7921s; do	# (one plugged in since: its driver has come by itself, and holds mt7921_common)
+	[ -e /sys/module/$m/initstate ] || continue
+	rmmod $m && echo $m >>/run/mt7921-others
+done
 rmmod mt7921e mt7921_common || { echo "rmmod failed (is /dev/mt7921_sdr still open?)"; exit 1; }
 dmesg | grep -E 'sdr: (undo|stream stopped)' | tail -2 | sed -E 's/^.*sdr: //'
 modprobe mt7921e
@@ -24,6 +28,10 @@ if ifc=$(wifi_if); then
 else
 	echo "WiFi interface did not come back; see dmesg (don't run sdr-up.sh now)"
 	ret=1
+fi
+if [ -e /run/mt7921-others ]; then
+	sort -u /run/mt7921-others | while read -r m; do modprobe "$m" && echo "$m is back"; done
+	rm -f /run/mt7921-others
 fi
 modprobe btusb
 rfkill unblock bluetooth

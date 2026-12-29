@@ -19,6 +19,15 @@ for ko in mt7921-common.ko mt7921e.ko; do
 	[ "$have" = "$want" ] || { echo "$mods/$ko is for '$have', running $want: rebuild"; exit 1; }
 done
 
+# A USB or SDIO adapter's driver (an MT7921AU's) holds mt7921_common too, and stays loaded when that is unplugged: away with it before
+# anything else is, else the switch stops half way. Its Wi-Fi is gone until sdr-down.sh
+for m in mt7921u mt7921s; do
+	[ -e /sys/module/$m/initstate ] || continue
+	rmmod $m || { echo "$m can't be unloaded: nothing was changed"; exit 1; }
+	echo $m >>/run/mt7921-others	# for sdr-down.sh
+	echo "$m unloaded: an adapter that uses it has no Wi-Fi until tools/sdr-down.sh"
+done
+
 # Bluetooth shares the connectivity subsystem (TOP, CONN_INFRA) with WiFi: keep it out of the way.
 [[ $(timeout 5 bluetoothctl show 2>/dev/null) == *'Powered: yes'* ]] && touch /run/mt7922-bt-on	# for sdr-down.sh (without bluetoothd it would wait for ever)
 rfkill block bluetooth; sleep 1
