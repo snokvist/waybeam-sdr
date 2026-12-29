@@ -19,11 +19,11 @@ Gap between packets at 500 Hz: 494 us.
 - path A (LSSI 0xC90): its null is well inside the range, on this card I 22.9, Q 17.5 (radius 17 fits); path B's is at 50.2, 8.7 (radius 8);
 - 0xCBC[9:8] = 2, the antenna switch to 2.4 GHz, and [1] = 0: +38.8 dB over 0x00B; gain index 18 or more: +6.7 dB over 12 (measured with the antenna switch wrong).
 
-## Following a hopping link (receive), 2026-12-28
+## Following a hopping link (receive), 2026-12-28. Removed on 2026-12-29
 
-`src/hop_rx.*` (the same calls as elrs-pocket's `Cyw43Rx`) gives 5 MS/s around one channel at a time out of the 40 MS/s stream. A hop within the
-40 MHz is arithmetic; else the chip moves its synthesizer by itself at the time it was told (four orders in store, `stream8822b.S` with HOPS).
-fpvNOW's `Follower` runs on it unchanged.
+`src/hop_rx.*` gave 5 MS/s around one channel at a time out of the 40 MS/s stream; for a hop beyond its 40 MHz the chip moved its synthesizer by itself at the time it was told
+(four orders in store, `stream8822b.S` with HOPS; `RxSettings::hops`). It worked, but the whole band folded into 5 MS/s (`RxSettings::folds`) needs no hops and is what fpvNOW uses.
+The code is in the history: b677324 is the last commit with it. What was measured with it:
 
 | | Measured |
 |---|---|
@@ -60,7 +60,7 @@ heard where they should be. So the lowest carrier is 2412 MHz. A receiver of 40 
 reaches 2.5 MHz to each side, lacks channels 0 to 9 and 75 to 78. Its first run (8 s) used 0 and 14 by mistake: some 6 % of its packets went out about 2482 to 2486 MHz and
 6 % where nobody knows.
 
-In fpvNOW (branch elrs-window, `tests/elrs_live`): elrs::Scanner with its window moved along (Receiver, RxSettings::hops), 500 Hz, counted on the channels where the sender's
+In fpvNOW (branch elrs-window, `tests/elrs_live`): elrs::Scanner with its window moved along (Receiver, RxSettings::hops, both gone since), 500 Hz, counted on the channels where the sender's
 copies are weak: 57 % of the packets with a window of 40 MHz that stays, 94 % with one that moves, 94 to 95 % with one of 20 MHz (41 % of a core in place of 79 %, half the USB data).
 
 **Not tried:** a real ExpressLRS receiver or radio; receiving a real answer; channels 0 to 9 and 75 to 79; range; power in dBm; a second card's null; temperature.

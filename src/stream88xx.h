@@ -21,8 +21,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
-#include <mutex>
 #include <functional>
 #include <string>
 #include <vector>
@@ -38,20 +36,6 @@ struct Marks {
   tp entered, loaded, configured, posted, armed, first_pkt; // start: CPU program loaded, LA + SRAM set, URBs posted, CPU armed
   tp stopping, halted, cancelled, restored;                 // stop: loop left, CPU halted, URBs cancelled, registers restored
 };
-// Hops within the 2.4 GHz band while a continuous 8822B stream runs, carried out by the onboard program (stream8822b.S, HOPS) at a
-// given time of the chip's clock. Whoever plans them (src/hop_rx.cpp) puts orders in; the stream thread hands them to the chip,
-// eight register transfers each, one a bank. The chip holds four.
-struct LiveHops {
-  struct Order {
-    uint32_t at_us; // REG 0x568. Past: at once
-    uint8_t byte;   // 2407 + 5 * byte MHz, 0..15
-  };
-  std::mutex m;
-  std::deque<Order> q;           // in order of time. One that is further ahead than kAheadUs waits here
-  std::atomic<unsigned> again{0}; // transfers that had to be repeated
-  static constexpr int kAheadUs = 100000;
-};
-
 struct StreamCfg {
   LaRingCfg la;            // la.rate_sel picks the rate (80 MHz >> rate_sel; LaRingCfg default 2)
   bool synthetic = false;  // host-filled banks, LA left stopped: transport/framing self-test
@@ -96,8 +80,6 @@ struct StreamCfg {
   // ~350 us at high speed. The Receiver sets 100 once a run has met the stall (StreamStats::stalls).
   // Stream8822c ignores it.
   unsigned rxdma_pulse_us = 0;
-  // 8822B, continuous: the synthesizer follows these orders while the stream runs (below), on the chip's clock.
-  LiveHops *hops = nullptr;
   // Experiments only (fast-retune-probe, src/wsdr_hop.cpp); both off by default.
   Marks *marks = nullptr;         // 8822B: timestamps of the start and stop phases
   std::vector<uint32_t> tab_words; // 8822B: written after the live-gain table; while the stream runs register
@@ -116,10 +98,6 @@ struct BankInfo {
   double end_us = 0;       // end - due time; past period - guard the bank two later may come stale (below)
   bool stale = false;      // live: a stale descriptor survived (bank not rewritten by the ADC)
   bool pattern_bad = false; // synthetic: payload differs from the fill pattern
-  uint32_t arm_us = 0;     // REG 0x568 when the run's sample 0 was taken; bank seq begins seq * kBankSamples samples later
-  uint32_t hops = 0, hop_us = 0; // StreamCfg::hops: how many the chip has done this run, and when the last one was (REG 0x568)
-  uint8_t start_byte = 0;  // StreamCfg::hops: the channel byte the run began on
-  uint8_t hop_byte = 0;    // ... and the last hop's
   int igi = -1;            // fixed gain the bank was captured at, both paths (-1: chip AGC, or a live
                            // gain change may be part-way through the bank)
 };

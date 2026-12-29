@@ -61,16 +61,11 @@ find_program(XXD xxd REQUIRED)
 set(WSDR_FW_OUT ${CMAKE_CURRENT_BINARY_DIR}/fw)
 file(MAKE_DIRECTORY ${WSDR_FW_OUT})
 set(WSDR_FW_HEADERS)
-function(wsdr_add_fw name text_addr) # further: another source than name.S, then options for as
+function(wsdr_add_fw name text_addr)
   set(src ${CMAKE_CURRENT_SOURCE_DIR}/src/fw/${name}.S)
-  set(opts ${ARGN})
-  if(opts)
-    list(POP_FRONT opts other)
-    set(src ${CMAKE_CURRENT_SOURCE_DIR}/src/fw/${other}.S)
-  endif()
   add_custom_command(
     OUTPUT ${WSDR_FW_OUT}/${name}.h
-    COMMAND ${MIPS_AS} -EL -march=mips32r2 -mips16 -mmips16e2 ${opts} ${src} -o ${WSDR_FW_OUT}/${name}.o
+    COMMAND ${MIPS_AS} -EL -march=mips32r2 -mips16 -mmips16e2 ${src} -o ${WSDR_FW_OUT}/${name}.o
     COMMAND ${MIPS_LD} -EL -Ttext=${text_addr} -e _start -o ${WSDR_FW_OUT}/${name}.elf ${WSDR_FW_OUT}/${name}.o
     COMMAND ${MIPS_OBJCOPY} -O binary -j .text ${WSDR_FW_OUT}/${name}.elf ${WSDR_FW_OUT}/${name}.bin
     COMMAND ${CMAKE_COMMAND} -E chdir ${WSDR_FW_OUT} ${XXD} -i ${name}.bin ${name}.h
@@ -81,7 +76,6 @@ endfunction()
 foreach(fw elrstx8822b seq8822b marker8822b c2hbench8822b latime8822b packbench8822b shipbench8822b stream8822b txbench8822b tx914sweep8822b txfsk8822b txlok8822b txvid8822b)
   wsdr_add_fw(${fw} 0x80000230)
 endforeach()
-wsdr_add_fw(stream8822b_hop 0x80000230 stream8822b --defsym HOPS=1)
 foreach(fw marker8822c c2hbench8822c latime8822c stream8822c rfrate8822c)
   wsdr_add_fw(${fw} 0x8003003c)
 endforeach()
