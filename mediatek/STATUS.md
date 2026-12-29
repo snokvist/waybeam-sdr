@@ -1,6 +1,6 @@
 # Status
 
-_Updated 2026-12-26_
+_Updated 2026-12-29_
 
 ## Works
 
@@ -8,7 +8,7 @@ _Updated 2026-12-26_
 receives (a radiated CW from an RTL8812BU at 5995 and 6145 MHz on both chains). **Almost no zero runs** (one in 7 s in 4 of 28 starts) on any tap: bring-up clears chain 0 CSD
 `+0x124` [27:24] (FINDINGS "What blanks taps 4/5"). One chain (0 or 1, tap 4/5): 40 and 80 MS/s
 continuous, 160 gapped (pieces of 83968 samples, 58 % kept; `MT7921_SDR_BREAKS` tells them apart). **Both chains at once** (`MT7921_SDR_CHAIN` 2): 40 MS/s
-each continuous (320 MB/s), 80 each gapped, taken before the digital gain. 60 s runs clean (40 MS/s on
+each continuous (320 MB/s), 80 each gapped, 20 each folded on purpose (MT7922, FINDINGS "Both chains at 20 MS/s"), taken before the digital gain. 60 s runs clean (40 MS/s on
 2.4 GHz, 40 and 80 on 5 and 6 GHz). Live retune within a band, manual gain, on Ubuntu 7.0.0-48 (FINDINGS). debugfs
 `mt7921_sdr/phy` and `rf` in SDR mode, every write undone at `sdr-down.sh`. Against an RTL8812BU on the
 same air: chain 1 is close at 5 GHz (28 against 30.6 dB beacon SNR), chain 0 ahead at 2.4 GHz.

@@ -59,7 +59,8 @@ struct RxSettings {
                         // (devourer's narrowband re-clock divides the baseband and the LA clock by 2 / 4: the
                         // width is the anti-alias filter). false: a 20 MHz channel, folded 2 / 4 / 8 times
   bool folds = false;   // at 5 MS/s: an 80 MHz channel, nothing filtered: 16 times 5 MHz on each other, so all of the 2.4 GHz band for a
-                        // signal that is on one narrow channel at a time and strong enough (ExpressLRS). Both chips
+                        // signal that is on one narrow channel at a time and strong enough (ExpressLRS). Both chips.
+                        // An MT7922 whose module can (RxCaps::folds20) at 20 MS/s: both chains, 4 times 20 MHz
   int rest_us = 0;      // MT7922, MT7921, continuous: the samples come in batches of about so many us (at most 1000), so much later: at 80 MS/s that
                         // halves the receiving thread's work
   bool agc = false;     // true: chip AGC; false: fixed gain (OFDM CCA off, IGI pinned)
@@ -92,6 +93,7 @@ struct RxCaps {
                             // its due time (BankInfo::end_us; 0: not measured)
   int gapped_min_rate_sel = 6; // fastest rate in gapped mode (8812BU: 0; 8812CU: 1; MT7922: -1); 6 = none
   int max_rate_sel = 5;     // slowest rate (MT7922, MT7921: 2 to 5 made on the host)
+  bool folds20 = false;     // RxSettings::folds at 20 MS/s
   int paths = 1;            // 2: path A and path B (kDmaBothPaths)
   double gain_max = 0, gain_step = 1;
   bool tx = false;          // Receiver::tx_start works (MT7922 or MT7921 whose module was loaded with transmit allowed)
@@ -339,7 +341,7 @@ public:
       return 160;
     if (s.rate_sel == 0 && !cu)
       return 80;
-    if (s.folds && s.rate_sel == 4)
+    if (s.folds && (s.rate_sel == 4 || s.rate_sel == 2))
       return 80;
     if (s.rate_sel > 2)
       return cu || !s.narrow ? 20 : s.rate_sel == 3 ? 10 : 5;

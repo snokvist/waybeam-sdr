@@ -10,7 +10,8 @@
 
 struct mt7921_sdr_start {
 	__u32 rate_msps;	/* 40, 80, 160 or 320; above 80 exceeds PCIe 2.0 x1 and is gapped.
-				 * MT7921: 40 or 80 (-EINVAL above) */
+				 * MT7921: 40 or 80 (-EINVAL above). MT7922, only with CHAIN 2: also 20,
+				 * each chain, 80 MHz wide and so folded four times (MT7921_SDR_LOWEST) */
 	__u32 freq_mhz;		/* 2390..2500, 5150..5945 (MT7922: ..6440) */
 };
 
@@ -54,6 +55,8 @@ struct mt7921_sdr_gain_at {
  * ~1.3 us zero runs at frame starts: bring-up clears chain 0 CSD 0x83000124 [27:24]. Applied at START:
  * stops and restarts a running stream. */
 #define MT7921_SDR_CHAIN	_IOW('S', 6, __u32)
+/* The lowest rate_msps START takes: 20 or 40. -ENOTTY from a module before 2026-12-29: 40 */
+#define MT7921_SDR_LOWEST	_IOR('S', 16, __u32)
 
 /* One transmit burst from chain 0 (the MT7921's A-die shows both ports sending), only
  * with the module parameter mt7921e.sdr_tx=1 (-EPERM without; the MT7921 needs sdr_tx_mt7921=1 as well, and says -EOPNOTSUPP without either),
