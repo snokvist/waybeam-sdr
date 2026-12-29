@@ -360,7 +360,8 @@ public:
   // The settings as the hardware takes them (open() and set() apply this; check reach on the result).
   RxSettings normalized(RxSettings s) const {
     // Folded: only where it is, and an 8822C's 80 MHz channel is always above its primary one (devourer), so not below 2442 MHz
-    if (mt_pid(_caps.pid) ? !(_caps.folds20 && s.rate_sel == 2) : s.rate_sel != 4 || (_caps.cu && channel_for(s.freq, 80) < 7))
+    if (mt_pid(_caps.pid) ? !(_caps.folds20 && s.rate_sel == 2 && !mt_one_chain(s))
+                          : s.rate_sel != 4 || (_caps.cu && (_caps.min_rate_sel > 4 || channel_for(s.freq, 80) < 7)))
       s.folds = false;
     s.rate_sel = std::clamp(s.rate_sel, lowest_rate_sel(s), _caps.max_rate_sel);
     s.gain_db = std::clamp(s.gain_db, 0.0, _caps.gain_max);

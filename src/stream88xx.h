@@ -79,7 +79,7 @@ struct StreamCfg {
   // to ~125 ms passes at any rate; a host that keeps falling behind still ends the run, as before). The banks after a drop keep their numbers (BankInfo::seq steps over it). Off: any such
   // bank ends the run (probes, and recordings, which must have no gap).
   bool drop_late = false; // (8822B; Stream8822c ignores it)
-  uint32_t drop_share = 4; // (1: however many are dropped, the run goes on)
+  uint32_t drop_share = 4; // (1: the run goes on as long as one bank comes in kDropWindowS)
   // Called on the stream thread for each bank dropped, as it happens (StreamStats only comes back when the
   // run ends, and a run that drops a bank now and then may not end). seq: the bank's number; why: its fault.
   std::function<void(uint32_t seq, const std::string &why)> on_drop;

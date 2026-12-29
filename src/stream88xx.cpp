@@ -438,7 +438,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
         return true;
       while (!recent.empty() && seq - recent.front() >= window)
         recent.pop_front();
-      if ((recent.size() + 1) * _c.drop_share > window)
+      if ((recent.size() + 1) * _c.drop_share >= window)
         return false;
       recent.push_back(seq);
       return true;
@@ -716,10 +716,16 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
     if (st.error.empty() && r.r32(0x0100) != 0) {
       r.w32(kRestReg, 1);
       const auto until = clk::now() + std::chrono::microseconds(static_cast<int>(2 * period_us()) + 10000);
-      while (!(rests = r.r32(kRestReg) == kAtRest) && clk::now() < until)
-        std::this_thread::sleep_for(std::chrono::microseconds(50));
+      while (!rests && clk::now() < until) {
+        try {
+          rests = r.r32(kRestReg) == kAtRest;
+        } catch (...) { // (the chip refuses a control transfer now and then: asked again)
+        }
+        if (!rests)
+          std::this_thread::sleep_for(std::chrono::microseconds(50));
+      }
     }
-  } catch (...) { // (the chip refuses a control transfer now and then)
+  } catch (...) {
   }
   try {
     if (!rests)
