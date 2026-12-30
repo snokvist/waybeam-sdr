@@ -185,5 +185,5 @@ timestamps move by `JITTER_NS` on every other read. At 10 MS/s with Batches 8 (`
 
 `StreamBuffer::push` marks a break wherever a timestamp is not the expected one, and `pop` discards what is left of a frame before it
 (`src/domains/io/sdr/tools/stream_buffer.cc`). The block's Buffer Loss counts only `overwrittenSamples`; the discarded and skipped ones appear
-only in the tensor attribute `radioLostSamples`. Our wobble is our fault. Theirs is small: Throughput
-falls, but Buffer Loss and GAP, where one looks for lost samples, stay at 0. Not reported to them yet.
+only in the tensor attribute `radioLostSamples`. Our wobble was our fault, and is fixed here (1). Theirs is small: Throughput falls, but Buffer
+Loss and GAP, where one looks for lost samples, stay at 0. Not reported to them: with steady time stamps it does not affect us.
