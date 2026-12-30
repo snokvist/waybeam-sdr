@@ -66,7 +66,7 @@ Evidence is in [`evidence/cyberether/`](../evidence/cyberether/).
 | Stop / start 20 times (device off and on) | 20 of 20 | 8 of 8 |
 | Flowgraph saved at USB 3, adapter now at USB 2 | **"Selected device ... is not connected"** | same code |
 | SDR Sweep, 2400-2490 and 5150-5350 MHz | **stops: "Could not capture 1000 contiguous samples"** | works, times below |
-| Unplug and replug | not tested yet: it needs a person at the adapter | not tested |
+| Unplug and replug | the block stops with an error, CyberEther goes on; the adapter returns at USB 2. After `wsdr_usbmode` it streams again once picked again under Device, in the same window (`unplug.txt`) | not tested |
 | Two adapters together | not tested: the 8812CU was locked by another session | not tested |
 
 **40 MS/s for 10 minutes** (no timestamps, Batches 8, Multiplier 32; `soak-notime.txt`): received 39.95 to 40.01 MS/s throughout.
