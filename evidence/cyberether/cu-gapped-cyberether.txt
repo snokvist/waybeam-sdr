@@ -1,0 +1,3 @@
+8812CU, WSDR_GAPPED=1, CyberEther's SDR Sweep (it takes 20 MS/s by itself), 20 kHz, dwell 1. The same at 5 MS/s, without the option: 8.69 and 20.7 / 20.3 s
+2400-2490 MHz, 12 s: state created, duration of each finished sweep (s): [2.19, 2.2, 2.2, 2.2, 2.21]
+5150-5350 MHz, 20 s: state created, duration of each finished sweep (s): [5.35, 5.34, 5.33]

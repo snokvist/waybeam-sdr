@@ -1,0 +1,12 @@
+RTL8812CU, WSDR_GAPPED=1, CyberEther 2.1.0's SDR Sweep
+2400-2490 MHz, CyberEther's own choice of 20 MS/s unless named; 7 s each
+auto, 10 kHz, dwell 1, settling default ms: created, 2 sweeps, last 2.30 s at 20 MS/s
+auto, 10 kHz, dwell 2, settling default ms: created, 3 sweeps, last 2.27 s at 20 MS/s
+auto, 10 kHz, dwell 4, settling default ms: errored, 1 sweeps, last 2.27 s at 20 MS/s
+auto, 20 kHz, dwell 4, settling default ms: created, 2 sweeps, last 2.24 s at 20 MS/s
+auto, 10 kHz, dwell 4, settling 0.001 ms: created, 2 sweeps, last 2.18 s at 20 MS/s
+auto,  5 kHz, dwell 1, settling default ms: created, 2 sweeps, last 2.24 s at 20 MS/s
+40 MS/s, 20 kHz, dwell 1, settling default ms: created, 6 sweeps, last 0.92 s at 40 MS/s
+40 MS/s, 10 kHz, dwell 1, settling 0.001 ms: created, 6 sweeps, last 0.89 s at 40 MS/s
+40 MS/s, 10 kHz, dwell 1, settling default ms: errored, 0 sweeps
+(The 1 sweep of the row "10 kHz, dwell 4, settling default" is probably the last one of the row before: that setting stops.)
