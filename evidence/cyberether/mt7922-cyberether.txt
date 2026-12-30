@@ -1,0 +1,12 @@
+ 17:06:09 up 15:41,  1 user,  load average: 2.68, 2.90, 3.98
+10.0 MS/s, Multiplier  4: received 10.00, shown 99.9 %, radio lost 0, gaps 0, buffer lost 0, CPU 44 % of a core
+20.0 MS/s, Multiplier  4: received 20.01, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0, CPU 64 % of a core
+40.0 MS/s, Multiplier  4: received 40.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0, CPU 90 % of a core
+80.0 MS/s, Multiplier  4: received 80.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 106496, CPU 154 % of a core
+80.0 MS/s, Multiplier 32: received 80.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0, CPU 154 % of a core
+20.0 MS/s, Multiplier  4: received 20.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0, CPU 62 % of a core
+80.0 MS/s, Multiplier  4: received 80.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 196608, CPU 151 % of a core
+80.0 MS/s, Multiplier 32: received 80.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0, CPU 191 % of a core
+ 2.5 MS/s, Multiplier  4: received 2.49, shown 99.6 %, radio lost 0, gaps 0, buffer lost 0, CPU 38 % of a core
+ 5.0 MS/s, Multiplier  4: received 5.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0, CPU 40 % of a core
+ 17:07:54 up 15:43,  1 user,  load average: 3.30, 2.91, 3.85

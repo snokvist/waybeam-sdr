@@ -1,0 +1,24 @@
+{"config": {"sampleRate": 2500000.0, "bufferMultiplier": 4}, "state": "created", "fs": 2500000.0, "secs": 8.1, "received_MSps": 2.502, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.4, "cpu_pct_core": 16, "gpu_pct": 4}
+{"config": {"sampleRate": 5000000.0, "bufferMultiplier": 4}, "state": "created", "fs": 5000000.0, "secs": 8.2, "received_MSps": 5.0, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.2, "cpu_pct_core": 22, "gpu_pct": 6}
+== live changes
+{"cfg": {"frequency": 5200000000.0}, "call_ms": 1244, "state": "created", "MHz": 5200.0, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"frequency": 5201300000.0}, "call_ms": 1276, "state": "created", "MHz": 5201.299968, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"frequency": 5745000000.0}, "call_ms": 1253, "state": "created", "MHz": 5744.999936, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"frequency": 2437000000.0}, "call_ms": 1270, "state": "created", "MHz": 2436.999936, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"frequency": 5180000000.0}, "call_ms": 1264, "state": "created", "MHz": 5180.000256, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"manualGain": 10}, "call_ms": 1225, "state": "created", "MHz": 5180.000256, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"manualGain": 45}, "call_ms": 1237, "state": "created", "MHz": 5180.000256, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"manualGain": 30}, "call_ms": 1234, "state": "created", "MHz": 5180.000256, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"automaticGain": true}, "call_ms": 1244, "state": "created", "MHz": 5180.000256, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"automaticGain": false}, "call_ms": 1235, "state": "created", "MHz": 5180.000256, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"sampleRate": 2500000.0}, "call_ms": 1269, "state": "created", "MHz": 5180.000256, "fs": 2.5, "MSps": 2.6, "err": null}
+{"cfg": {"sampleRate": 5000000.0}, "call_ms": 1268, "state": "created", "MHz": 5180.000256, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"sampleRate": 8000000.0}, "call_ms": 1261, "state": "created", "MHz": 5180.000256, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"sampleRate": 5000000.0}, "call_ms": 1267, "state": "created", "MHz": 5180.000256, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"frequency": 5075000000.0}, "call_ms": 9463, "state": "created", "MHz": 5180.000256, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"frequency": 5180000000.0}, "call_ms": 99, "state": "created", "MHz": 5180.000256, "fs": 5.0, "MSps": 5.0, "err": null}
+== 20 stop / starts (device off and on)
+{"restarts": 20, "ok": 20, "open_ms_min": 8255, "open_ms_max": 9348}
+== SDR Sweep
+2400-2490 MHz, 30 s: state created, duration of each finished sweep (s): [8.69, 8.69, 8.73]
+5150-5350 MHz, 45 s: state created, duration of each finished sweep (s): [20.7, 20.3]

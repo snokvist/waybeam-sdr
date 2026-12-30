@@ -1,0 +1,51 @@
+RTL8812CU, USB 2, 2026-12-30, main 1f014ae ('new') against 4d8996a ('old')
+== soapy_check rate=2.5e6 (new)
+{"hw": "RTL8822C", "rates": [2500000.0, 5000000.0], "freq_ranges": ["2.4e+09, 2.5e+09", "5.08e+09, 6.165e+09"], "gains": ["IGI"], "gain_range": "0, 52, 1", "has_agc": true, "formats": ["CS16", "CF32"], "channels": 2, "hw_info": {"chip": "RTL8822C", "link": "USB 2", "path": "A (ch 0), B (ch 1)", "source": "LA ring, C2H bank streamer"}}
+read back: 5180000000.0 2500000.0 30.0
+segment 1: uninterrupted capture
+{"samples": 49627136, "seconds": 20.002, "first_sample_s": 0.155, "rate_avg": 2500410, "overflows": 0, "timeouts": 0, "errors": 0}
+segment 2: retune + gain change while streaming
+  t= 2.00s freq +20 MHz (samples so far 4628480)
+  t= 4.00s freq back (samples so far 9093120)
+  t= 6.00s gain 20 dB (samples so far 13524992)
+{"samples": 18522112, "seconds": 8.001, "first_sample_s": 0.154, "rate_avg": 2360517, "overflows": 0, "timeouts": 0, "errors": 0}
+segment 3: re-open after teardown
+{"samples": 7127040, "seconds": 3.001, "first_sample_s": 0.154, "rate_avg": 2502863, "overflows": 0, "timeouts": 0, "errors": 0}
+{"info": {"hw": "RTL8822C", "rates": [2500000.0, 5000000.0], "freq_ranges": ["2.4e+09, 2.5e+09", "5.08e+09, 6.165e+09"], "gains": ["IGI"], "gain_range": "0, 52, 1", "has_agc": true, "formats": ["CS16", "CF32"], "channels": 2, "hw_info": {"chip": "RTL8822C", "link": "USB 2", "path": "A (ch 0), B (ch 1)", "source": "LA ring, C2H bank streamer"}}, "clean": {"samples": 49627136, "seconds": 20.002, "first_sample_s": 0.155, "rate_avg": 2500410, "overflows": 0, "timeouts": 0, "errors": 0}, "changes": {"samples": 18522112, "seconds": 8.001, "first_sample_s": 0.154, "rate_avg": 2360517, "overflows": 0, "timeouts": 0, "errors": 0}, "reopen": {"samples": 7127040, "seconds": 3.001, "first_sample_s": 0.154, "rate_avg": 2502863, "overflows": 0, "timeouts": 0, "errors": 0}}
+== soapy_check rate=5e6 (new)
+{"hw": "RTL8822C", "rates": [2500000.0, 5000000.0], "freq_ranges": ["2.4e+09, 2.5e+09", "5.08e+09, 6.165e+09"], "gains": ["IGI"], "gain_range": "0, 52, 1", "has_agc": true, "formats": ["CS16", "CF32"], "channels": 2, "hw_info": {"chip": "RTL8822C", "link": "USB 2", "path": "A (ch 0), B (ch 1)", "source": "LA ring, C2H bank streamer"}}
+read back: 5180000000.0 5000000.0 30.0
+segment 1: uninterrupted capture
+{"samples": 99246080, "seconds": 20.001, "first_sample_s": 0.154, "rate_avg": 5000419, "overflows": 0, "timeouts": 0, "errors": 0}
+segment 2: retune + gain change while streaming
+  t= 2.00s freq +20 MHz (samples so far 9248768)
+  t= 4.00s freq back (samples so far 18137088)
+  t= 6.00s gain 20 dB (samples so far 27009024)
+{"samples": 37011456, "seconds": 8.001, "first_sample_s": 0.153, "rate_avg": 4716153, "overflows": 0, "timeouts": 0, "errors": 0}
+segment 3: re-open after teardown
+{"samples": 14245888, "seconds": 3.0, "first_sample_s": 0.153, "rate_avg": 5003032, "overflows": 0, "timeouts": 0, "errors": 0}
+{"info": {"hw": "RTL8822C", "rates": [2500000.0, 5000000.0], "freq_ranges": ["2.4e+09, 2.5e+09", "5.08e+09, 6.165e+09"], "gains": ["IGI"], "gain_range": "0, 52, 1", "has_agc": true, "formats": ["CS16", "CF32"], "channels": 2, "hw_info": {"chip": "RTL8822C", "link": "USB 2", "path": "A (ch 0), B (ch 1)", "source": "LA ring, C2H bank streamer"}}, "clean": {"samples": 99246080, "seconds": 20.001, "first_sample_s": 0.154, "rate_avg": 5000419, "overflows": 0, "timeouts": 0, "errors": 0}, "changes": {"samples": 37011456, "seconds": 8.001, "first_sample_s": 0.153, "rate_avg": 4716153, "overflows": 0, "timeouts": 0, "errors": 0}, "reopen": {"samples": 14245888, "seconds": 3.0, "first_sample_s": 0.153, "rate_avg": 5003032, "overflows": 0, "timeouts": 0, "errors": 0}}
+== old stream 2.5e6
+receiver: the stream thread runs at normal priority (no CAP_SYS_NICE, rtprio or nice limit); on a host whose CPUs are all busy, banks may be dropped
+stream CF32 ch=1 rate=2.5 agc=0 dc=1 bwcall=1 reported_bw=2.5 | first=156 ms avg=2.5016 MS/s over=0 timeouts=3 err=0 | cpu=5 % of a core | time_jumps=1085 (217.0/s) phantom_lost=1179 max_drift=2.56 min_drift=-33.28
+== old stream 5e6
+receiver: the stream thread runs at normal priority (no CAP_SYS_NICE, rtprio or nice limit); on a host whose CPUs are all busy, banks may be dropped
+stream CF32 ch=1 rate=5.0 agc=0 dc=1 bwcall=1 reported_bw=5.0 | first=185 ms avg=5.0017 MS/s over=0 timeouts=3 err=0 | cpu=9 % of a core | time_jumps=1597 (319.4/s) phantom_lost=2328 max_drift=8.96 min_drift=-75.52
+== new stream 2.5e6
+receiver: the stream thread runs at normal priority (no CAP_SYS_NICE, rtprio or nice limit); on a host whose CPUs are all busy, banks may be dropped
+stream CF32 ch=1 rate=2.5 agc=0 dc=1 bwcall=1 reported_bw=2.5 | first=155 ms avg=2.5017 MS/s over=0 timeouts=3 err=0 | cpu=4 % of a core | time_jumps=0 (0.0/s) phantom_lost=0 max_drift=0.15 min_drift=-0.20
+== new stream 5e6
+receiver: the stream thread runs at normal priority (no CAP_SYS_NICE, rtprio or nice limit); on a host whose CPUs are all busy, banks may be dropped
+stream CF32 ch=1 rate=5.0 agc=0 dc=1 bwcall=1 reported_bw=5.0 | first=154 ms avg=5.0017 MS/s over=0 timeouts=3 err=0 | cpu=8 % of a core | time_jumps=0 (0.0/s) phantom_lost=0 max_drift=0.13 min_drift=-0.20
+== old hop
+devourer [I] Jaguar3: TX power reference set to A 0x32 B 0x42 (per-rate diffs kept)
+hop rate=5.0 keep=4096 hops=39 total_ms p50=253.6 p95=254.4 max=254.5 | stop=30.9 set=0.01 start=0.05 first_sample=220.8 capture=1.63 | discontinuities=8 failed_hops=0 samples_lost_per_hop=1263911
+== new hop
+devourer [I] Jaguar3: TX power reference set to A 0x32 B 0x42 (per-rate diffs kept)
+hop rate=5.0 keep=4096 hops=39 total_ms p50=222.9 p95=227.4 max=229.6 | stop=30.8 set=0.01 start=0.04 first_sample=190.4 capture=1.63 | discontinuities=0 failed_hops=0 samples_lost_per_hop=1110277
+== old hop
+devourer [I] Jaguar3: TX power reference set to A 0x32 B 0x42 (per-rate diffs kept)
+hop rate=5.0 keep=4096 hops=39 total_ms p50=253.2 p95=255.2 max=255.7 | stop=30.9 set=0.01 start=0.04 first_sample=220.6 capture=1.63 | discontinuities=8 failed_hops=0 samples_lost_per_hop=1262095
+== new hop
+devourer [I] Jaguar3: TX power reference set to A 0x32 B 0x42 (per-rate diffs kept)
+hop rate=5.0 keep=4096 hops=39 total_ms p50=222.7 p95=224.5 max=224.9 | stop=30.7 set=0.00 start=0.03 first_sample=190.1 capture=1.62 | discontinuities=0 failed_hops=0 samples_lost_per_hop=1109588

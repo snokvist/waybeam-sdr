@@ -1,0 +1,9 @@
+ 16:56:59 up 15:32,  1 user,  load average: 1.50, 4.00, 4.87
+{"config": {"sampleRate": 2500000.0, "bufferMultiplier": 4}, "state": "created", "fs": 2500000.0, "secs": 6.1, "received_MSps": 2.5, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 30, "gpu_pct": 9}
+{"config": {"sampleRate": 5000000.0, "bufferMultiplier": 4}, "state": "created", "fs": 5000000.0, "secs": 6.2, "received_MSps": 5.008, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 33, "gpu_pct": 13}
+{"config": {"sampleRate": 10000000.0, "bufferMultiplier": 4}, "state": "created", "fs": 10000000.0, "secs": 6.2, "received_MSps": 9.999, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 51, "gpu_pct": 14}
+{"config": {"sampleRate": 20000000.0, "bufferMultiplier": 4}, "state": "created", "fs": 20000000.0, "secs": 6.1, "received_MSps": 19.965, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 16392192, "displayed_pct": 87.0, "cpu_pct_core": 87, "gpu_pct": 18}
+{"config": {"sampleRate": 40000000.0, "bufferMultiplier": 4}, "state": "created", "fs": 40000000.0, "secs": 6.1, "received_MSps": 39.998, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 96, "gpu_pct": 22}
+{"config": {"sampleRate": 80000000.0, "bufferMultiplier": 4}, "state": "created", "fs": 80000000.0, "secs": 6.2, "received_MSps": 79.979, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 46104576, "displayed_pct": 90.9, "cpu_pct_core": 164, "gpu_pct": 21}
+{"config": {"sampleRate": 80000000.0, "bufferMultiplier": 32}, "state": "created", "fs": 80000000.0, "secs": 6.2, "received_MSps": 80.052, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 69066752, "displayed_pct": 85.7, "cpu_pct_core": 178, "gpu_pct": 20}
+ 16:58:21 up 15:33,  1 user,  load average: 6.15, 4.76, 5.06

@@ -1,0 +1,5 @@
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+40 MS/s 2437 MHz: activate 0, rate read back 40, A -15.3 dB, B -18.0 dB, B zero 0.0 %, B == A 0.0 %, correlation 0.625
+40 MS/s 5180 MHz: activate 0, rate read back 40, A -32.3 dB, B -29.6 dB, B zero 0.0 %, B == A 0.0 %, correlation 0.630
+80 MS/s 2437 MHz: activate 0, rate read back 80, A -9.0 dB, B -200.0 dB, B zero 100.0 %, B == A 0.0 %, correlation 0.000
+80 MS/s 5180 MHz: activate 0, rate read back 80, A -29.4 dB, B -200.0 dB, B zero 100.0 %, B == A 0.0 %, correlation 0.000

@@ -1,0 +1,24 @@
+== live changes
+{"cfg": {"frequency": 5200000000.0}, "call_ms": 1237, "state": "created", "MHz": 5200.0, "fs": 40.0, "MSps": 40.1, "err": null}
+{"cfg": {"frequency": 5201300000.0}, "call_ms": 1249, "state": "created", "MHz": 5201.299968, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"frequency": 5745000000.0}, "call_ms": 1242, "state": "created", "MHz": 5744.999936, "fs": 40.0, "MSps": 40.1, "err": null}
+{"cfg": {"frequency": 2437000000.0}, "call_ms": 723, "state": "created", "MHz": 2436.999936, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"frequency": 5180000000.0}, "call_ms": 1252, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"manualGain": 10}, "call_ms": 1226, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"manualGain": 45}, "call_ms": 1233, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.1, "err": null}
+{"cfg": {"manualGain": 30}, "call_ms": 1360, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"automaticGain": true}, "call_ms": 668, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"automaticGain": false}, "call_ms": 1248, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 39.9, "err": null}
+{"cfg": {"sampleRate": 20000000.0}, "call_ms": 1303, "state": "created", "MHz": 5180.000256, "fs": 20.0, "MSps": 20.0, "err": null}
+{"cfg": {"sampleRate": 5000000.0}, "call_ms": 1224, "state": "created", "MHz": 5180.000256, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"sampleRate": 80000000.0}, "call_ms": 1254, "state": "created", "MHz": 5180.000256, "fs": 80.0, "MSps": 80.0, "err": null}
+{"cfg": {"sampleRate": 8000000.0}, "call_ms": 1222, "state": "created", "MHz": 5180.000256, "fs": 10.0, "MSps": 10.0, "err": null}
+{"cfg": {"sampleRate": 40000000.0}, "call_ms": 1246, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"frequency": 5075000000.0}, "call_ms": 3635, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.1, "err": null}
+{"cfg": {"frequency": 5180000000.0}, "call_ms": 99, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}
+== 20 stop / starts
+{"restarts": 20, "ok": 20, "open_ms_min": 2244, "open_ms_max": 2443}
+== SDR Sweep
+{"config": {"startFrequency": 2400000000.0, "endFrequency": 2490000000.0}, "state": "created", "sweeps": 0, "sweeps_per_s": 0.0, "speed": "0.21 GHz/s (2.3 Hz)", "err": null, "attrs": {"batchAxis": 0, "frequency": 2445009920.0, "sampleAxis": 1, "sampleRate": 90000000.0, "sweepBinWidth": 20000.0, "sweepCaptureRate": 20000000.0, "sweepEndFrequency": 2490000000.0, "sweepGeneration": 1, "sweepHostDuration": 0.390631295, "sweepId": 33, "sweepMethod": "retune", "sweepOutputBins": 4500, "sweepRequestedResolution": 20000.0, "sweepStartFrequency": 2400000000.0, "sweepSynthetic": true}}
+{"config": {"startFrequency": 5150000000.0, "endFrequency": 5350000000.0}, "state": "created", "sweeps": 0, "sweeps_per_s": 0.0, "speed": "0.16 GHz/s (0.8 Hz)", "err": null, "attrs": {"batchAxis": 0, "frequency": 5250010112.0, "sampleAxis": 1, "sampleRate": 200000000.0, "sweepBinWidth": 20000.0, "sweepCaptureRate": 20000000.0, "sweepEndFrequency": 5350000000.0, "sweepGeneration": 2, "sweepHostDuration": 1.222376749, "sweepId": 8, "sweepMethod": "retune", "sweepOutputBins": 10000, "sweepRequestedResolution": 20000.0, "sweepStartFrequency": 5150000000.0, "sweepSynthetic": true}}
+{"config": {"startFrequency": 5150000000.0, "endFrequency": 5850000000.0}, "state": "created", "sweeps": 0, "sweeps_per_s": 0.0, "speed": "0.16 GHz/s (0.2 Hz)", "err": null, "attrs": {"batchAxis": 0, "frequency": 5500009984.0, "sampleAxis": 1, "sampleRate": 700000000.0, "sweepBinWidth": 20000.0, "sweepCaptureRate": 20000000.0, "sweepEndFrequency": 5850000000.0, "sweepGeneration": 3, "sweepHostDuration": 4.412249416, "sweepId": 2, "sweepMethod": "retune", "sweepOutputBins": 35000, "sweepRequestedResolution": 20000.0, "sweepStartFrequency": 5150000000.0, "sweepSynthetic": true}}

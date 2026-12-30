@@ -1,0 +1,66 @@
+MT7922, PCIe, kernel module of 1f014ae, 2026-12-30, 1f014ae ('new') against 4d8996a ('old')
+== old stream 2.5e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+stream CF32 ch=1 rate=2.5 agc=0 dc=1 bwcall=1 reported_bw=2.0 | first=51 ms avg=2.5027 MS/s over=0 timeouts=1 err=0 | cpu=19 % of a core | time_jumps=703 (234.2/s) phantom_lost=767 max_drift=2.56 min_drift=-33.28
+== new stream 2.5e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+stream CF32 ch=1 rate=2.5 agc=0 dc=1 bwcall=1 reported_bw=2.0 | first=37 ms avg=2.5027 MS/s over=0 timeouts=0 err=0 | cpu=20 % of a core | time_jumps=0 (0.0/s) phantom_lost=0 max_drift=0.20 min_drift=-0.20
+== old stream 5e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+stream CF32 ch=1 rate=5.0 agc=0 dc=1 bwcall=1 reported_bw=4.0 | first=36 ms avg=5.0027 MS/s over=0 timeouts=0 err=0 | cpu=24 % of a core | time_jumps=1028 (342.5/s) phantom_lost=1487 max_drift=3.84 min_drift=-67.84
+== new stream 5e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+stream CF32 ch=1 rate=5.0 agc=0 dc=1 bwcall=1 reported_bw=4.0 | first=36 ms avg=5.0029 MS/s over=0 timeouts=0 err=0 | cpu=27 % of a core | time_jumps=0 (0.0/s) phantom_lost=0 max_drift=0.20 min_drift=-0.09
+== old stream 10e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+stream CF32 ch=1 rate=10.0 agc=0 dc=1 bwcall=1 reported_bw=8.0 | first=35 ms avg=10.0028 MS/s over=0 timeouts=0 err=0 | cpu=22 % of a core | time_jumps=1399 (466.2/s) phantom_lost=4818 max_drift=7.68 min_drift=-427.52
+== new stream 10e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+stream CF32 ch=1 rate=10.0 agc=0 dc=1 bwcall=1 reported_bw=8.0 | first=35 ms avg=10.0029 MS/s over=0 timeouts=0 err=0 | cpu=21 % of a core | time_jumps=0 (0.0/s) phantom_lost=0 max_drift=0.17 min_drift=-0.20
+== old stream 20e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+stream CF32 ch=1 rate=20.0 agc=0 dc=1 bwcall=1 reported_bw=16.0 | first=35 ms avg=20.0027 MS/s over=0 timeouts=0 err=0 | cpu=26 % of a core | time_jumps=2155 (718.3/s) phantom_lost=12410 max_drift=15.36 min_drift=-158.72
+== new stream 20e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+stream CF32 ch=1 rate=20.0 agc=0 dc=1 bwcall=1 reported_bw=16.0 | first=35 ms avg=20.0032 MS/s over=0 timeouts=0 err=0 | cpu=26 % of a core | time_jumps=0 (0.0/s) phantom_lost=0 max_drift=0.22 min_drift=-0.40
+== old stream 40e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+stream CF32 ch=1 rate=40.0 agc=0 dc=1 bwcall=1 reported_bw=40.0 | first=4 ms avg=40.0035 MS/s over=0 timeouts=0 err=0 | cpu=29 % of a core | time_jumps=3664 (1221.3/s) phantom_lost=40390 max_drift=81.92 min_drift=-1669.12
+== new stream 40e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+stream CF32 ch=1 rate=40.0 agc=0 dc=1 bwcall=1 reported_bw=40.0 | first=4 ms avg=40.0029 MS/s over=0 timeouts=0 err=0 | cpu=30 % of a core | time_jumps=0 (0.0/s) phantom_lost=0 max_drift=0.20 min_drift=-2048.00
+== old stream 80e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+stream CF32 ch=1 rate=80.0 agc=0 dc=1 bwcall=1 reported_bw=80.0 | first=34 ms avg=80.0067 MS/s over=0 timeouts=0 err=0 | cpu=41 % of a core | time_jumps=7876 (2625.3/s) phantom_lost=187644 max_drift=122.88 min_drift=-2355.20
+== new stream 80e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+stream CF32 ch=1 rate=80.0 agc=0 dc=1 bwcall=1 reported_bw=80.0 | first=34 ms avg=80.0049 MS/s over=0 timeouts=0 err=0 | cpu=41 % of a core | time_jumps=0 (0.0/s) phantom_lost=0 max_drift=0.24 min_drift=-4096.00
+== old hop 20e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+hop rate=20.0 keep=4096 hops=39 total_ms p50=51.1 p95=52.4 max=52.5 | stop=6.1 set=0.00 start=0.04 first_sample=44.1 capture=0.83 | discontinuities=12 failed_hops=0 samples_lost_per_hop=1017065
+== new hop 20e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+hop rate=20.0 keep=4096 hops=39 total_ms p50=50.9 p95=52.3 max=52.3 | stop=5.9 set=0.00 start=0.03 first_sample=44.1 capture=0.77 | discontinuities=0 failed_hops=0 samples_lost_per_hop=1013053
+== old hop 20e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+hop rate=20.0 keep=4096 hops=39 total_ms p50=51.0 p95=79.4 max=83.4 | stop=6.1 set=0.00 start=0.04 first_sample=44.1 capture=0.77 | discontinuities=5 failed_hops=0 samples_lost_per_hop=1016855
+== new hop 20e6
+[INFO] wsdr: MT7922 on PCIe, sample rates up to 80.0 MS/s
+hop rate=20.0 keep=4096 hops=39 total_ms p50=64.1 p95=66.9 max=67.5 | stop=6.0 set=0.01 start=0.05 first_sample=56.8 capture=0.67 | discontinuities=0 failed_hops=0 samples_lost_per_hop=1278065
+== hop 20e6 again, alternating, 8 pairs
+old hop rate=20.0 total_ms p50=65.6 p95=76.9 max=80.8 | stop=5.9 set=0.01 start=0.05 first_sample=58.0 capture=0.74 | discontinuities=13 failed_hops=0 samples_lost_per_hop=1306973
+new hop rate=20.0 total_ms p50=64.8 p95=78.0 max=100.7 | stop=6.6 set=0.01 start=0.05 first_sample=57.9 capture=0.66 | discontinuities=0 failed_hops=0 samples_lost_per_hop=1292832
+old hop rate=20.0 total_ms p50=65.1 p95=80.1 max=81.4 | stop=6.0 set=0.01 start=0.05 first_sample=58.1 capture=0.90 | discontinuities=12 failed_hops=0 samples_lost_per_hop=1298174
+new hop rate=20.0 total_ms p50=65.1 p95=79.0 max=83.9 | stop=6.7 set=0.01 start=0.06 first_sample=57.6 capture=0.54 | discontinuities=0 failed_hops=0 samples_lost_per_hop=1297485
+old hop rate=20.0 total_ms p50=57.6 p95=74.1 max=75.9 | stop=6.7 set=0.01 start=0.05 first_sample=49.7 capture=0.83 | discontinuities=8 failed_hops=0 samples_lost_per_hop=1148290
+new hop rate=20.0 total_ms p50=51.1 p95=52.8 max=53.1 | stop=6.1 set=0.01 start=0.05 first_sample=44.1 capture=0.78 | discontinuities=0 failed_hops=0 samples_lost_per_hop=1016906
+old hop rate=20.0 total_ms p50=52.3 p95=70.1 max=72.5 | stop=6.0 set=0.01 start=0.05 first_sample=44.3 capture=0.80 | discontinuities=12 failed_hops=0 samples_lost_per_hop=1042475
+new hop rate=20.0 total_ms p50=65.9 p95=78.0 max=80.8 | stop=6.3 set=0.01 start=0.06 first_sample=58.9 capture=0.70 | discontinuities=0 failed_hops=0 samples_lost_per_hop=1314164
+old hop rate=20.0 total_ms p50=65.0 p95=80.2 max=81.7 | stop=6.2 set=0.01 start=0.06 first_sample=58.0 capture=0.56 | discontinuities=12 failed_hops=0 samples_lost_per_hop=1296668
+new hop rate=20.0 total_ms p50=64.7 p95=80.0 max=95.1 | stop=6.0 set=0.01 start=0.05 first_sample=57.5 capture=0.67 | discontinuities=0 failed_hops=0 samples_lost_per_hop=1289445
+old hop rate=20.0 total_ms p50=64.4 p95=76.8 max=79.5 | stop=5.9 set=0.01 start=0.05 first_sample=57.6 capture=0.74 | discontinuities=12 failed_hops=0 samples_lost_per_hop=1283820
+new hop rate=20.0 total_ms p50=65.9 p95=93.8 max=97.8 | stop=6.0 set=0.01 start=0.05 first_sample=58.2 capture=0.72 | discontinuities=0 failed_hops=0 samples_lost_per_hop=1313714
+old hop rate=20.0 total_ms p50=65.1 p95=80.6 max=93.9 | stop=6.1 set=0.01 start=0.05 first_sample=57.3 capture=0.67 | discontinuities=10 failed_hops=0 samples_lost_per_hop=1297648
+new hop rate=20.0 total_ms p50=65.5 p95=80.9 max=83.3 | stop=6.0 set=0.01 start=0.05 first_sample=59.2 capture=0.53 | discontinuities=0 failed_hops=0 samples_lost_per_hop=1304920
+old hop rate=20.0 total_ms p50=64.5 p95=71.5 max=83.9 | stop=6.1 set=0.01 start=0.05 first_sample=57.2 capture=0.78 | discontinuities=7 failed_hops=0 samples_lost_per_hop=1286210
+new hop rate=20.0 total_ms p50=64.0 p95=76.0 max=79.7 | stop=6.0 set=0.01 start=0.06 first_sample=57.1 capture=0.71 | discontinuities=0 failed_hops=0 samples_lost_per_hop=1275124

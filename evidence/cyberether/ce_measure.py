@@ -4,13 +4,14 @@
 Reconfigures the block "sdr", waits, then reports from the output tensor's attributes and the scheduler: samples
 received, samples CyberEther counts as lost by the radio, gaps, buffer overwrites, frames that reached the
 display; CPU of the process and GPU load from /proc and sysfs.
+CE_PORT, CE_PID: another port than 7373, one process of several.
   ce_measure.py SECS '{"sampleRate":40e6}' ['{...}' ...]
 """
 import glob, json, os, subprocess, sys, time, urllib.request
 
 def call(name, args):
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}
-    r = urllib.request.Request("http://127.0.0.1:7373/mcp", json.dumps(body).encode(),
+    r = urllib.request.Request("http://127.0.0.1:%s/mcp" % os.environ.get("CE_PORT", "7373"), json.dumps(body).encode(),
                                {"Content-Type": "application/json", "Accept": "application/json", "MCP-Protocol-Version": "2025-06-18"})
     c = json.load(urllib.request.urlopen(r, timeout=60))["result"]["content"][0]["text"]
     try:
@@ -29,7 +30,7 @@ def snap():
             "elements": a.get("elements", 0)}
 
 def pid():
-    return int(subprocess.run(["pgrep", "-x", "cyberether"], capture_output=True, text=True).stdout.split()[0])
+    return int(os.environ.get("CE_PID") or subprocess.run(["pgrep", "-x", "cyberether"], capture_output=True, text=True).stdout.split()[0])
 
 def cpu(p):
     f = open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()
