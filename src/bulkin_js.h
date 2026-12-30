@@ -116,12 +116,17 @@ public:
     emscripten_atomic_notify(&_sh->done[i], 1);
     _head++;
   }
+  // for ms, and then until nothing is left that has arrived (the thread may have slept through a short ms)
   void drain(unsigned ms) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     Done d;
-    while (std::chrono::steady_clock::now() < end)
-      if (next(d, 1))
+    for (;;) {
+      const bool got = next(d, 1), over = std::chrono::steady_clock::now() >= end;
+      if (got)
         release();
+      if (over && (!got || std::chrono::steady_clock::now() >= end + std::chrono::milliseconds(100)))
+        return;
+    }
   }
   // Waits for JavaScript to acknowledge (it aborts what is in flight: up to ~1 s); past 3 s the reader gives up
   // waiting, and its memory goes on a list (orphan) until JavaScript has acknowledged: it may still write there.
