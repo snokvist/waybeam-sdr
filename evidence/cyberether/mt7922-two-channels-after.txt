@@ -1,0 +1,19 @@
+80 MS/s                                                        ok
+  then a stream of both channels                               refused: wsdr: the MT7922 receives one channel at 80 MS/s; both at 40 MS/s or less
+  a stream of channel 0 alone                                  ok
+   245760 samples at 80 MS/s, zeros per channel [0.]
+  a stream of channel 1 alone                                  ok
+   262144 samples at 80 MS/s, zeros per channel [0.]
+40 MS/s                                                        ok
+  a stream of both channels                                    ok
+   212992 samples at 40 MS/s, zeros per channel [0. 0.]
+  then 80 MS/s with that stream open                           refused: wsdr: the MT7922 receives one channel at 80 MS/s; both at 40 MS/s or less
+   196608 samples at 40 MS/s, zeros per channel [0. 0.]
+  20 MS/s with that stream open                                ok
+   163840 samples at 20 MS/s, zeros per channel [0. 0.]
+40 MS/s, two channels: block created, 40.0 MS/s, channels 2 | 
+then 80 MS/s: block created, 40.0 MS/s, channels 2 | 
+then one channel: block created, 40.0 MS/s, channels 1 | 
+JETSTREAM [ERROR] | [BLOCK_SPECTRUM_ANALYZER] Channel inputs are not supported.
+JETSTREAM [ERROR] | [SDR_SOAPY] Failed to set up 2 receivers together on MT7922 :: PCIe 0000:02:00.0, vfio-pci (SoapySDR): wsdr: the MT7922 receives one channel at 80 MS/s; both at 40 MS/s or less
+JETSTREAM [ERROR] | [BLOCK_SPECTRUM_ANALYZER] Channel inputs are not supported.

@@ -38,7 +38,7 @@
 //                to share it (SoapySDR allows that) can't in the open that switches
 //   8812CU       USB 2 only here: 2.5 / 5 MS/s, 20 MHz path.
 //   MT7922       40 MS/s (the default) and, made from it on the host, 20, 10, 5, 2.5 MS/s on both channels (one alone: half the load), or
-//                80 MS/s on one (a stream of both reads zeros on channel 1 there), 2390-2500,
+//                80 MS/s on one (a stream of both is refused there), 2390-2500,
 //                5150-6440 MHz (the MT7921 to 5945); gain element "RF", 0..41.3 dB (mt_chip.h)
 //                transmits, if its module allows it (Receiver::tx_start): one TX channel at 2390-2500 and 5150-5925 MHz
 //                (5805 by default; which frequencies may be used is for you to know), 50 kS/s to 5.85 MS/s (7.53 with the module's sdr_tx_fast, which also makes every rate cleaner); gain element "TX", -30 to 9.5 dB:
@@ -401,6 +401,8 @@ public:
     std::lock_guard<std::mutex> l(_streamm);
     if (_stream)
       throw std::runtime_error("wsdr: stream already open");
+    if (chans.size() > 1)
+      check_both(_rx.settings().rate_sel);
     _stream = std::make_unique<WsdrStream>();
     _stream->format = format;
     _stream->channels = chans;
@@ -711,6 +713,9 @@ public:
         rs = r;
     if (std::abs(rate - Receiver::rate_of(rs)) > 1)
       SoapySDR::logf(SOAPY_SDR_WARNING, "wsdr: %.0f S/s not supported, using %.0f", rate, Receiver::rate_of(rs));
+    std::lock_guard<std::mutex> l(_streamm); // (until the rate is set: a stream of both set up meanwhile would slip through)
+    if (_stream && _stream->channels.size() > 1)
+      check_both(rs);
     update([&](RxSettings &s) { s.rate_sel = rs; });
   }
   double getSampleRate(const int dir, const size_t) const override {
@@ -778,6 +783,11 @@ public:
 
 private:
   bool mt() const { return mt_pid(_caps.pid); }
+  // A MediaTek card has one channel at 80 MS/s: the other would be zeros
+  void check_both(const int rate_sel) const {
+    if (mt() && rate_sel < 1)
+      throw std::runtime_error("wsdr: the " + _caps.chip + " receives one channel at 80 MS/s; both at 40 MS/s or less");
+  }
   bool agc_bu(const RxSettings &s) const { return s.agc && _caps.pid == kPid8812bu; }
   bool is_tx(SoapySDR::Stream *s) const { return _tx && s == reinterpret_cast<SoapySDR::Stream *>(_tx.get()); }
   // The transmitter on. With _txm held, as for all the rest here.
