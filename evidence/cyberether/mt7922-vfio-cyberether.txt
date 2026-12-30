@@ -1,0 +1,53 @@
+MT7922 on vfio-pci, no kernel module, real-time rights given;  17:21:52 up 15:57,  1 user,  load average: 0.57, 1.03, 2.23
+10.0 MS/s, Multiplier  4: received 10.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0, CPU 49 % of a core
+20.0 MS/s, Multiplier  4: received 20.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0, CPU 70 % of a core
+40.0 MS/s, Multiplier  4: received 40.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0, CPU 98 % of a core
+80.0 MS/s, Multiplier  4: received 80.00, shown 99.9 %, radio lost 0, gaps 0, buffer lost 188416, CPU 159 % of a core
+80.0 MS/s, Multiplier 32: received 80.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0, CPU 160 % of a core
+20.0 MS/s, Multiplier  4: received 20.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0, CPU 70 % of a core
+80.0 MS/s, Multiplier  4: received 80.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 270336, CPU 158 % of a core
+80.0 MS/s, Multiplier 32: received 80.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0, CPU 163 % of a core
+ 2.5 MS/s, Multiplier  4: received 2.51, shown 100.3 %, radio lost 0, gaps 0, buffer lost 0, CPU 42 % of a core
+ 5.0 MS/s, Multiplier  4: received 5.00, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0, CPU 49 % of a core
+80 MS/s, Multiplier 32, 10 s: shown 100.0 %, radio lost 0, gaps 0, buffer lost 0 | busiest others (% of a core), load: cc1plus 100.0 top 9.1 2.16 
+80 MS/s, Multiplier 32, 10 s: shown 100.0 %, radio lost 0, gaps 0, buffer lost 0 | busiest others (% of a core), load: claude 8.3 top 8.3 2.05 
+80 MS/s, Multiplier 32, 10 s: shown 100.0 %, radio lost 0, gaps 0, buffer lost 0 | busiest others (% of a core), load: qs 9.1 top 9.1 2.19 
+80 MS/s, Multiplier 32, 10 s: shown 100.0 %, radio lost 0, gaps 0, buffer lost 0 | busiest others (% of a core), load: qs 9.1 top 9.1 2.08 
+80 MS/s, Multiplier 32, 10 s: shown 100.0 %, radio lost 0, gaps 0, buffer lost 0 | busiest others (% of a core), load: qs 18.2 top 9.1 2.30 
+80 MS/s, Multiplier 32, 10 s: shown 100.0 %, radio lost 0, gaps 0, buffer lost 0 | busiest others (% of a core), load: gh 18.2 python 9.1 2.26 
+== live changes
+{"cfg": {"frequency": 5200000000.0}, "call_ms": 1230, "state": "created", "MHz": 5200.0, "fs": 80.0, "MSps": 80.0, "err": null}
+{"cfg": {"frequency": 5201300000.0}, "call_ms": 1240, "state": "created", "MHz": 5201.299968, "fs": 80.0, "MSps": 80.0, "err": null}
+{"cfg": {"frequency": 5745000000.0}, "call_ms": 1242, "state": "created", "MHz": 5744.999936, "fs": 80.0, "MSps": 80.0, "err": null}
+{"cfg": {"frequency": 2437000000.0}, "call_ms": 1335, "state": "created", "MHz": 2436.999936, "fs": 80.0, "MSps": 80.0, "err": null}
+{"cfg": {"frequency": 5180000000.0}, "call_ms": 1241, "state": "created", "MHz": 5180.000256, "fs": 80.0, "MSps": 80.0, "err": null}
+{"cfg": {"manualGain": 10}, "call_ms": 1229, "state": "created", "MHz": 5180.000256, "fs": 80.0, "MSps": 79.9, "err": null}
+{"cfg": {"manualGain": 45}, "call_ms": 1228, "state": "created", "MHz": 5180.000256, "fs": 80.0, "MSps": 80.0, "err": null}
+{"cfg": {"manualGain": 30}, "call_ms": 1221, "state": "created", "MHz": 5180.000256, "fs": 80.0, "MSps": 80.0, "err": null}
+{"cfg": {"automaticGain": true}, "call_ms": 1261, "state": "created", "MHz": 5180.000256, "fs": 80.0, "MSps": 79.9, "err": null}
+{"cfg": {"automaticGain": false}, "call_ms": 1251, "state": "created", "MHz": 5180.000256, "fs": 80.0, "MSps": 80.0, "err": null}
+{"cfg": {"sampleRate": 20000000.0}, "call_ms": 1261, "state": "created", "MHz": 5180.000256, "fs": 20.0, "MSps": 20.0, "err": null}
+{"cfg": {"sampleRate": 5000000.0}, "call_ms": 1254, "state": "created", "MHz": 5180.000256, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"sampleRate": 80000000.0}, "call_ms": 1224, "state": "created", "MHz": 5180.000256, "fs": 80.0, "MSps": 80.0, "err": null}
+{"cfg": {"sampleRate": 8000000.0}, "call_ms": 1224, "state": "created", "MHz": 5180.000256, "fs": 10.0, "MSps": 10.0, "err": null}
+{"cfg": {"sampleRate": 40000000.0}, "call_ms": 1223, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"frequency": 5075000000.0}, "call_ms": 4139, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.1, "err": null}
+{"cfg": {"frequency": 5180000000.0}, "call_ms": 99, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}
+== 20 stop / starts
+{"restarts": 20, "ok": 20, "open_ms_min": 2730, "open_ms_max": 3934}
+== SDR Sweep
+{"config": {"startFrequency": 2400000000.0, "endFrequency": 2490000000.0}, "state": "created", "sweeps": 0, "sweeps_per_s": 0.0, "speed": "0.25 GHz/s (2.8 Hz)", "err": null, "attrs": {"batchAxis": 0, "frequency": 2445009920.0, "sampleAxis": 1, "sampleRate": 90000000.0, "sweepBinWidth": 20000.0, "sweepCaptureRate": 20000000.0, "sweepEndFrequency": 2490000000.0, "sweepGeneration": 1, "sweepHostDuration": 0.323889283, "sweepId": 37, "sweepMethod": "retune", "sweepOutputBins": 4500, "sweepRequestedResolution": 20000.0, "sweepStartFrequency": 2400000000.0, "sweepSynthetic": true}}
+{"config": {"startFrequency": 5150000000.0, "endFrequency": 5350000000.0}, "state": "created", "sweeps": 0, "sweeps_per_s": 0.0, "speed": "0.20 GHz/s (1.0 Hz)", "err": null, "attrs": {"batchAxis": 0, "frequency": 5250010112.0, "sampleAxis": 1, "sampleRate": 200000000.0, "sweepBinWidth": 20000.0, "sweepCaptureRate": 20000000.0, "sweepEndFrequency": 5350000000.0, "sweepGeneration": 2, "sweepHostDuration": 0.963218092, "sweepId": 11, "sweepMethod": "retune", "sweepOutputBins": 10000, "sweepRequestedResolution": 20000.0, "sweepStartFrequency": 5150000000.0, "sweepSynthetic": true}}
+{"config": {"startFrequency": 5150000000.0, "endFrequency": 5850000000.0}, "state": "created", "sweeps": 0, "sweeps_per_s": 0.0, "speed": "0.20 GHz/s (0.3 Hz)", "err": null, "attrs": {"batchAxis": 0, "frequency": 5500009984.0, "sampleAxis": 1, "sampleRate": 700000000.0, "sweepBinWidth": 20000.0, "sweepCaptureRate": 20000000.0, "sweepEndFrequency": 5850000000.0, "sweepGeneration": 3, "sweepHostDuration": 3.470452806, "sweepId": 3, "sweepMethod": "retune", "sweepOutputBins": 35000, "sweepRequestedResolution": 20000.0, "sweepStartFrequency": 5150000000.0, "sweepSynthetic": true}}
+== soapy_check
+read back: 5180000000.0 20000000.0 30.0
+{"samples": 199204864, "seconds": 10.0, "first_sample_s": 0.041, "rate_avg": 20001500, "overflows": 0, "timeouts": 0, "errors": 0}
+{"samples": 158433280, "seconds": 8.0, "first_sample_s": 0.003, "rate_avg": 19810491, "overflows": 0, "timeouts": 0, "errors": 0}
+{"samples": 59203584, "seconds": 3.0, "first_sample_s": 0.041, "rate_avg": 20005565, "overflows": 0, "timeouts": 0, "errors": 0}
+{"info": {"hw": "MT7922", "rates": [2500000.0, 5000000.0, 10000000.0, 20000000.0, 40000000.0, 80000000.0], "freq_ranges": ["2.39e+09, 2.5e+09", "5.15e+09, 5.925e+09", "5.925e+09, 6.44e+09"], "gains": ["RF"], "gain_range": "0, 41.3, 1.9", "has_agc": true, "formats": ["CS16", "CF32"], "channels": 2, "hw_info": {"chip": "MT7922", "link": "PCIe", "path": "chain 0 (ch 0), chain 1 (ch 1); both at once up to 40 MS/s"}}, "clean": {"samples": 199204864, "seconds": 10.0, "first_sample_s": 0.041, "rate_avg": 20001500, "overflows": 0, "timeouts": 0, "errors": 0}, "changes": {"samples": 158433280, "seconds": 8.0, "first_sample_s": 0.003, "rate_avg": 19810491, "overflows": 0, "timeouts": 0, "errors": 0}, "reopen": {"samples": 59203584, "seconds": 3.0, "first_sample_s": 0.041, "rate_avg": 20005565, "overflows": 0, "timeouts": 0, "errors": 0}}
+read back: 5180000000.0 80000000.0 30.0
+{"samples": 796770304, "seconds": 10.0, "first_sample_s": 0.042, "rate_avg": 80012562, "overflows": 0, "timeouts": 0, "errors": 0}
+{"samples": 633602048, "seconds": 8.0, "first_sample_s": 0.003, "rate_avg": 79232041, "overflows": 0, "timeouts": 0, "errors": 0}
+{"samples": 236748800, "seconds": 3.0, "first_sample_s": 0.041, "rate_avg": 80021290, "overflows": 0, "timeouts": 0, "errors": 0}
+{"info": {"hw": "MT7922", "rates": [2500000.0, 5000000.0, 10000000.0, 20000000.0, 40000000.0, 80000000.0], "freq_ranges": ["2.39e+09, 2.5e+09", "5.15e+09, 5.925e+09", "5.925e+09, 6.44e+09"], "gains": ["RF"], "gain_range": "0, 41.3, 1.9", "has_agc": true, "formats": ["CS16", "CF32"], "channels": 2, "hw_info": {"chip": "MT7922", "link": "PCIe", "path": "chain 0 (ch 0), chain 1 (ch 1); both at once up to 40 MS/s"}}, "clean": {"samples": 796770304, "seconds": 10.0, "first_sample_s": 0.042, "rate_avg": 80012562, "overflows": 0, "timeouts": 0, "errors": 0}, "changes": {"samples": 633602048, "seconds": 8.0, "first_sample_s": 0.003, "rate_avg": 79232041, "overflows": 0, "timeouts": 0, "errors": 0}, "reopen": {"samples": 236748800, "seconds": 3.0, "first_sample_s": 0.041, "rate_avg": 80021290, "overflows": 0, "timeouts": 0, "errors": 0}}
+ 17:28:55 up 16:04,  1 user,  load average: 1.33, 1.33, 1.95

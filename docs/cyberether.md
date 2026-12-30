@@ -171,7 +171,7 @@ Multiplier 4 unless said otherwise. The MT7922 was in SDR mode under the kernel 
 | One retune, before / now | 253 / **223 ms**, 0 failed | 51 or 65 ms with both, 0 failed: the change does not reach it | the same |
 | CyberEther: shown | 100 % at both rates, 0 lost | 100 % at all six; at 80 MS/s up to 0.05 % lost in its buffer in 5 s, none with Multiplier 32 | `cu-cyberether.txt`, `mt7922-cyberether.txt` |
 | 80 MS/s for a minute, Multiplier 32 | - | 100 %, 0 lost; in another minute 0.9 % was lost in CyberEther's buffer, with another program on 4 cores shortly before | `mt7922-cyberether-80.txt` |
-| 16 changes while streaming | all streaming again; 5075 MHz refused, 8 MS/s became 5 | the same; 8 MS/s became 10 | `cu-cyberether.txt`, `mt7922-live-sweep.txt` |
+| Changes while streaming (16 / 17) | all streaming again; 5075 MHz refused, 8 MS/s became 5 | the same; 8 MS/s became 10 | `cu-cyberether.txt`, `mt7922-live-sweep.txt` |
 | 20 stop / starts | 20 of 20, 8.3 to 9.3 s each | 20 of 20, 2.2 to 2.4 s each | the same |
 | SDR Sweep 2400-2490 / 5150-5350 / 5150-5850 MHz | 8.7 s / 20 s / not tested | 0.39 / 1.2 / 4.4 s | the same |
 | Random restarts | 1000, 0 faults | not tested | `cu-churn.txt` |
@@ -182,12 +182,26 @@ Multiplier 4 unless said otherwise. The MT7922 was in SDR mode under the kernel 
 all of it lost in CyberEther's buffer (`mt7922-cyberether-busy.txt`).
 
 What they showed that is not good yet:
-- **8812CU, 2.4 GHz sweep: parts of it are not real.** Its captures are 5 MS/s wide, its centres further apart. By the driver's own warning 9 of the
-  frequencies the sweep asks for (2402 to 2408, 2475 to 2481 and 2488 MHz) lie outside what it captures there. Gap 6 below, worse than on the 8812BU.
+- **8812CU sweeps show signals that are not there.** Nothing filters its samples before the rate is lowered (FINDINGS, "lower LA rates are sample selection"), so at 5 MS/s
+  signals from all of the 20 MHz channel fall on each other. Besides, it tunes in steps of 5 MHz, as wide as the capture, so most hops lie off its
+  centre; on 2.4 GHz 9 of them (2402 to 2408, 2475 to 2481 and 2488 MHz) lie outside what it captures. The driver only warns in the log.
 - **MT7922, two channels at 80 MS/s:** accepted, but channel 1 is all zeros (`mt7922-two-channels.txt`). As designed (the card streams one antenna there), but
   nothing in CyberEther says so.
 
-**Not tested:** the MT7922 through `vfio-pci`; the 8812EU, MT7921 and MT7921AU; two adapters of one kind.
+**The MT7922 without the kernel module** (`mediatek/tools/vfio.sh up`, real-time rights given; `mt7922-vfio-soapy.txt`, `mt7922-vfio-cyberether.txt`)
+passed the same tests, in about 7 minutes of receiving, and the card went back to Wi-Fi afterwards:
+
+| Test | Result |
+|---|---|
+| False time jumps, 2.5 to 80 MS/s | 0 |
+| CyberEther, all six rates | 100 % shown; at 80 MS/s with Multiplier 4 up to 0.07 % lost in its buffer in 5 s, none with 32 |
+| 80 MS/s for a minute, Multiplier 32 | 100 %, 0 lost |
+| One retune | 40 ms, old driver and new (51 or 65 ms with the module) |
+| SDR Sweep 2400-2490 / 5150-5350 / 5150-5850 MHz | 0.32 / 0.96 / 3.5 s |
+| 17 changes while streaming, 20 stop / starts | all; 2.7 to 3.9 s a start |
+| `soapy_check.py` at 20 and 80 MS/s | full rate, 0 overflows, timeouts, errors |
+
+**Not tested:** the 8812EU, MT7921 and MT7921AU; two adapters of one kind.
 
 ## Gaps, by benefit against effort
 
