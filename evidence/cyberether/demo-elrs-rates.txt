@@ -1,0 +1,18 @@
+elrs-80ms.yml at 4fdc937 (after the review) in CyberEther 2.1.0 on an MT7922 (vfio-pci) at 80 MS/s, gain 30, 2026-12-30: a real radio nearby, its rate changed by its owner. One look a second.
+== first part (the logger stopped at the F or D rate's message, so no shares for these rates; that message was then read from the running view)
+    0 s  No ExpressLRS radio heard: switch one on   | left out 0
+  310 s  1 ExpressLRS radio on the air  radio 1 500 Hz | left out 0
+  322 s  1 ExpressLRS radio on the air  radio 1 50 Hz | left out 0
+  329 s  1 ExpressLRS radio on the air   | left out 0
+  330 s  No ExpressLRS radio heard: switch one on   | left out 0
+  331 s  1 ExpressLRS radio on the air  radio 1 50 Hz | left out 0
+  335 s  1 ExpressLRS radio on the air  radio 1 100 Hz | left out 0
+  352 s  1 ExpressLRS radio on the air   | left out 0
+   later  F or D rate: seen, not readable
+== second part
+    0 s  1 ExpressLRS radio on the air  radio 1 333 Hz
+    3 s  1 ExpressLRS radio on the air  radio 1 50 Hz
+== 29 looks, about one a second; 0 of them with an F or D rate seen; left out at most 0.0 %
+radio 1 333 Hz: 3 looks, heard median 94 % best 94 %, level median 50 dB, receiver answers no, armed no
+radio 1 50 Hz: 26 looks, heard median 93 % best 100 %, level median 49 dB, receiver answers no, armed no
+== 8 s of CyberEther's own figures: at the start 79.99 MS/s received, 100.0 % shown, nothing lost; during the second part 80.00 received, 99.4 % shown, 2785280 samples lost in CyberEther's buffer

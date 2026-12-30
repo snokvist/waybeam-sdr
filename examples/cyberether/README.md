@@ -56,9 +56,9 @@ turn up. Only the old formats are decoded (beacons use them); traffic shows as a
 | No radio on, 20 s at two gains, the library without CyberEther | none reported (no log kept) |
 | Made packets, 250 and 50 Hz at once, with Wi-Fi-like bursts (`elrs_view_test`) | both found, sticks right, 356 of 372 packets at their place in the map and no mark elsewhere; also with a hole in the samples, and with more of them than it can scan (`demo-elrs-offline.txt`) |
 | The same made packets shown in CyberEther | both radios in the table, the map and the sticks (no log kept) |
-| After the last changes to the ExpressLRS block (losses, clean-up) | in CyberEther on an 8812BU at 40 MS/s, 8 s: 100 % shown; not again on the MT7922 or with a real radio |
+| A real radio again, after the last changes, its rate switched | 333 Hz: 94 % read; 50 Hz: 93 %; 500 and 100 Hz: found, share not logged; at an F or D rate: seen, as it should be (`demo-elrs-rates.txt`). 99.4 to 100 % of 80 MS/s shown |
 
-Not tried: other rates over the air, ExpressLRS 4, an F or D rate, a receiver that answers, two real radios, an MT7921.
+Not tried: 150 and 250 Hz over the air, ExpressLRS 4, a receiver that answers, two real radios, an MT7921.
 
 ## Whose code
 
