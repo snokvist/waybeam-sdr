@@ -182,9 +182,10 @@ Multiplier 4 unless said otherwise. The MT7922 was in SDR mode under the kernel 
 all of it lost in CyberEther's buffer (`mt7922-cyberether-busy.txt`).
 
 What they showed that is not good yet:
-- **8812CU sweeps show signals that are not there.** Nothing filters its samples before the rate is lowered (FINDINGS, "lower LA rates are sample selection"), so at 5 MS/s
-  signals from all of the 20 MHz channel fall on each other. Besides, it tunes in steps of 5 MHz, as wide as the capture, so most hops lie off its
-  centre; on 2.4 GHz 9 of them (2402 to 2408, 2475 to 2481 and 2488 MHz) lie outside what it captures. The driver only warns in the log.
+- **8812CU sweeps show the wrong frequency near the ends of 2.4 GHz.** It captures 5 MHz and tunes to channel centres only (2412 to 2472 in steps of 5,
+  and 2484 MHz), so 9 of the frequencies the sweep asks for (2402 to 2408, 2475 to 2481 and 2488 MHz) lie outside what it captures. The driver only
+  warns in the log. Elsewhere its low rates let signals from all of the 20 MHz channel fall on each other (FINDINGS, "lower LA rates are sample
+  selection"); against an 8812BU at the same moments, around 2437 and 5190 MHz, that did not show (no log kept).
 - **MT7922, two channels at 80 MS/s:** accepted, but channel 1 is all zeros (`mt7922-two-channels.txt`). As designed (the card streams one antenna there), but
   nothing in CyberEther says so.
 
