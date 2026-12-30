@@ -10,7 +10,10 @@
 //   adapter: pid=0xb812 (8812BU, the default when several are plugged in), pid=0xc812 (8812CU), pid=0xa81a (8812EU)
 //            or pid=0x0616 (MT7922), pid=0x7961 (MT7921): listed while the kernel module in mediatek/ has it in SDR mode
 //            (/dev/mt7921_sdr), or while it is bound to vfio-pci (no module; needs the rights to /dev/vfio);
-//            bus=N [port=P] picks one of several (as SoapySDRUtil --find lists them)
+//            bus=N [port=P] or serial=S picks one of several (as SoapySDRUtil --find lists them). serial is the model, "8812BU", for the only
+//            one of its kind (their USB serial numbers are all 123456), and with several the model and the USB socket,
+//            "8812BU-0000:65:00.3-1": either stays the same from USB 2 to USB 3 (where the system pairs the ports). The longer one is
+//            always taken; a client that compares it with the list itself (CyberEther) has to pick again when a second one is plugged in
 // The client opens the adapter itself, so it needs USB access: install tools/70-wsdr.rules (udev) or
 // run the client as root. Keep the rtw88 guard ON so the kernel driver does not claim the adapter.
 //
@@ -108,6 +111,7 @@
 #include "stream88xx.h"
 #include "stream_cu.h"
 #include "txshape.h"
+#include "usbmode.h"
 
 using namespace wsdr;
 
@@ -259,25 +263,31 @@ public:
     if (args.count("freq"))
       initial.freq = std::stod(args.at("freq"));
     uint16_t pid = kPid8812bu;
-    if (args.count("pid")) {
-      pid = static_cast<uint16_t>(std::stoul(args.at("pid"), nullptr, 0));
-    } else {
+    SoapySDR::Kwargs at = args; // which adapter
+    const bool named = args.count("serial") && !args.at("serial").empty();
+    if (named || !args.count("pid")) {
       const auto found = find_wsdr(args); // 8812BU entries first
+      if (named && found.empty()) // (SoapySDR asks for the device even when find has none: not another one then)
+        throw std::runtime_error("wsdr: no adapter with serial=" + args.at("serial") + " here (SoapySDRUtil --find=driver=wsdr lists them)");
       if (!found.empty())
-        pid = static_cast<uint16_t>(std::stoul(found.front().at("pid"), nullptr, 0));
+        for (const char *key : {"pid", "bus", "port"})
+          if (found.front().count(key) && (named || std::string(key) == "pid"))
+            at[key] = found.front().at(key);
     }
+    if (at.count("pid"))
+      pid = static_cast<uint16_t>(std::stoul(at.at("pid"), nullptr, 0));
     if (mt_pid(pid))
       initial.rate_sel = 1; // 40 MS/s: every frequency is within reach of the 5 MHz raster, and it needs no work here
     int bus = -1;
-    if (args.count("bus")) { // pick one of several identical adapters (as find_wsdr lists them)
-      const std::string &b = args.at("bus");
+    if (at.count("bus")) { // pick one of several identical adapters (as find_wsdr lists them)
+      const std::string &b = at.at("bus");
       char *end = nullptr;
       const long v = std::strtol(b.c_str(), &end, 10);
       if (b.empty() || *end || v < 0)
         throw std::runtime_error("wsdr: bad bus=" + b);
       bus = static_cast<int>(v);
     }
-    _rx.open(pid, initial, bus, args.count("port") ? args.at("port") : std::string()); // throws; SoapySDR reports it
+    _rx.open(pid, initial, bus, at.count("port") ? at.at("port") : std::string()); // throws; SoapySDR reports it
     _caps = _rx.caps();
     if (_caps.pid == kPidMt7921)
       _tx_hz = Receiver::kTxHzMt7921;
@@ -887,9 +897,18 @@ private:
   bool _gap_told = false;        // readStream: the overflow for the bank at the front (BankMeta::gap, or a fault) was reported
 };
 
+// args: does k fit bus, port and serial? model, socket: the shorter and the longer serial, "" if k has none.
+bool fits(const SoapySDR::Kwargs &args, const SoapySDR::Kwargs &k, const std::string &model = {}, const std::string &socket = {}) {
+  for (const char *key : {"bus", "port"})
+    if (args.count(key) && (!k.count(key) || args.at(key) != k.at(key)))
+      return false;
+  const std::string s = args.count("serial") ? args.at("serial") : "";
+  return s.empty() || s == k.at("serial") || s == socket || (s == model && args.count("bus") && args.count("port")); // (all of an earlier result)
+}
+
 // Enumerate without opening: only USB descriptors, bus and port numbers (and the MediaTek card's device node).
 SoapySDR::KwargsList find_usb(const SoapySDR::Kwargs &args) {
-  SoapySDR::KwargsList out;
+  SoapySDR::KwargsList out, all; // all: every adapter plugged in, for the serials
   libusb_context *ctx = nullptr;
   if (libusb_init(&ctx) != 0)
     return out;
@@ -904,8 +923,6 @@ SoapySDR::KwargsList find_usb(const SoapySDR::Kwargs &args) {
       continue;
     char pid[8];
     std::snprintf(pid, sizeof pid, "0x%04x", rpid);
-    if (args.count("pid") && std::stoul(args.at("pid"), nullptr, 0) != rpid)
-      continue;
     uint8_t ports[8];
     const int np = libusb_get_port_numbers(list[i], ports, sizeof ports);
     std::string port;
@@ -913,10 +930,6 @@ SoapySDR::KwargsList find_usb(const SoapySDR::Kwargs &args) {
       port += (k ? "." : "") + std::to_string(ports[k]);
     const std::string bus = std::to_string(libusb_get_bus_number(list[i]));
     const bool ss = libusb_get_device_speed(list[i]) >= LIBUSB_SPEED_SUPER;
-    if (args.count("bus") && args.at("bus") != bus)
-      continue;
-    if (args.count("port") && args.at("port") != port)
-      continue;
     SoapySDR::Kwargs k;
     k["driver"] = "wsdr";
     k["label"] = std::string(rpid == kPid8812cu ? "RTL8812CU (RTL8822C)" : rpid == kPid8812eu ? "RTL8812EU (RTL8822E)" : "RTL8812BU (RTL8822B)") +
@@ -926,11 +939,21 @@ SoapySDR::KwargsList find_usb(const SoapySDR::Kwargs &args) {
     k["bus"] = bus;
     k["port"] = port;
     k["usb"] = ss ? "3" : "2";
-    out.push_back(k);
+    all.push_back(k);
   }
   if (list)
     libusb_free_device_list(list, 1);
   libusb_exit(ctx);
+  const auto socket_of = [](const SoapySDR::Kwargs &k) { return usb_socket(std::stoi(k.at("bus")), k.at("port")); };
+  for (SoapySDR::Kwargs k : all) {
+    const std::string model = k["pid"] == "0xb812" ? "8812BU" : k["pid"] == "0xc812" ? "8812CU" : "8812EU";
+    std::string socket = model + "-" + socket_of(k);
+    if (std::count_if(all.begin(), all.end(), [&](const auto &o) { return socket_of(o) == socket_of(k); }) > 1) // (ports the system pairs wrongly)
+      socket += "-bus" + k["bus"] + "-" + k["port"];
+    k["serial"] = std::count_if(all.begin(), all.end(), [&](const auto &o) { return o.at("pid") == k["pid"]; }) == 1 ? model : socket;
+    if (fits(args, k, model, socket) && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == std::stoul(k["pid"], nullptr, 0)))
+      out.push_back(k);
+  }
   // 8812BU first (the default adapter), then 8812CU, then 8812EU: by rank, not by the pid string
   const auto rank = [](const SoapySDR::Kwargs &k) { return k.at("pid") == "0xb812" ? 0 : k.at("pid") == "0xc812" ? 1 : 2; };
   std::stable_sort(out.begin(), out.end(), [&](const auto &a, const auto &b) { return rank(a) < rank(b); });
@@ -939,16 +962,21 @@ SoapySDR::KwargsList find_usb(const SoapySDR::Kwargs &args) {
 SoapySDR::KwargsList find_wsdr(const SoapySDR::Kwargs &args) {
   SoapySDR::KwargsList out = find_usb(args);
   // last: with an adapter plugged in, the MediaTek card is used only when asked for
+  const auto add = [&](const uint16_t pid, const std::string &where) {
+    const SoapySDR::Kwargs k{{"driver", "wsdr"}, {"label", mt_chip(pid).name + where}, {"pid", mt_chip(pid).pid}, {"serial", mt_chip(pid).name}};
+    if (fits(args, k))
+      out.push_back(k);
+  };
   const uint16_t card = mt_card_pid();
-  if (card && !args.count("bus") && !args.count("port") && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == card))
-    out.push_back({{"driver", "wsdr"}, {"label", std::string(mt_chip(card).name) + " :: PCIe, SDR mode"}, {"pid", mt_chip(card).pid}});
+  if (card && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == card))
+    add(card, " :: PCIe, SDR mode");
   if (!card && !args.count("bus") && !args.count("port")) // in the order Receiver::open takes them in: without the module, then USB
     for (const uint16_t pid : {kPidMt7922, kPidMt7921})
       if (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == pid) {
         if (const std::string bdf = mt_vfio_card(pid); !bdf.empty())
-          out.push_back({{"driver", "wsdr"}, {"label", std::string(mt_chip(pid).name) + " :: PCIe " + bdf + ", vfio-pci"}, {"pid", mt_chip(pid).pid}});
+          add(pid, " :: PCIe " + bdf + ", vfio-pci");
         else if (pid == kPidMt7921 && mt_usb_present())
-          out.push_back({{"driver", "wsdr"}, {"label", "MT7921 :: USB"}, {"pid", mt_chip(kPidMt7921).pid}});
+          add(pid, " :: USB");
       }
   return out;
 }

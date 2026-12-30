@@ -4,6 +4,8 @@
 #include <libusb.h>
 
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <thread>
@@ -141,6 +143,35 @@ Usb3Switch request_usb3_fd(int sys_fd, std::string *detail, bool force) {
 
 Usb3Switch request_usb2(uint16_t pid, int bus, const std::string &port, std::string *detail) {
   return request_mode(pid, bus, port, false, detail);
+}
+
+std::string usb_socket(int bus, const std::string &port, const std::string &sys) {
+  namespace fs = std::filesystem;
+  const std::string b = std::to_string(bus), as_is = "bus" + b + "-" + port;
+  const size_t dot = port.find('.');
+  const std::string rest = dot == std::string::npos ? "" : port.substr(dot);
+  std::error_code ec;
+  const auto hub = [&](const std::string &n) { return fs::canonical(sys + "/bus/usb/devices/usb" + n, ec); };
+  const fs::path here = hub(b);
+  if (ec)
+    return as_is;
+  // the other speed's port of this socket: .../usb1/1-0:1.0/usb1-port1; the lower bus of the two names it
+  const fs::path peer = fs::canonical(here / (b + "-0:1.0") / ("usb" + b + "-port" + port.substr(0, dot)) / "peer", ec);
+  if (ec) { // (a socket with one speed only)
+    int mbps = 0;
+    std::ifstream(here / "speed") >> mbps;
+    return here.parent_path().filename().string() + (mbps >= 5000 ? "-usb3-" : "-usb2-") + port;
+  }
+  const std::string p = peer.filename().string(); // usb1-port1
+  const size_t at = p.find("-port");
+  if (p.rfind("usb", 0) != 0 || at == std::string::npos)
+    return as_is;
+  const std::string pb = p.substr(3, at - 3);
+  const bool own = pb.size() > b.size() || (pb.size() == b.size() && pb > b);
+  const fs::path of = own ? here : hub(pb);
+  if (ec)
+    return as_is;
+  return of.parent_path().filename().string() + "-" + (own ? port : p.substr(at + 5) + rest);
 }
 
 } // namespace wsdr
