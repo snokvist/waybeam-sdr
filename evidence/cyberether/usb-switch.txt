@@ -1,0 +1,11 @@
+at USB 3:
+ bus = 2; driver = wsdr; label = RTL8812BU (RTL8822B) :: bus 2 port 1 (USB 3); pid = 0xb812; port = 1; usb = 3; bus = 7; driver = wsdr; label = RTL8812CU (RTL8822C) :: bus 7 port 1 (USB 2); pid = 0xc812; port = 1; usb = 2;
+{"ev":"usbmode","to":2,"result":"requested","detail":""}
+at USB 2:
+ bus = 1; driver = wsdr; label = RTL8812BU (RTL8822B) :: bus 1 port 1 (USB 2); pid = 0xb812; port = 1; usb = 2; bus = 7; driver = wsdr; label = RTL8812CU (RTL8822C) :: bus 7 port 1 (USB 2); pid = 0xc812; port = 1; usb = 2;
+CyberEther at USB 2, flowgraph saved at USB 3: state incomplete | error [SDR] Selected device (driver=soapy,serial=args-be8b98cafcd78cb5) is not connected.
+devices listed: [{'label': 'None', 'value': ''}, {'label': 'RTL8812BU (RTL8822B) :: bus 1 port 1 (USB 2) (SoapySDR)', 'value': 'driver=soapy,serial=args-5e202f339626faab'}, {'label': 'RTL8812CU (RTL8822C) :: bus 7 port 1 (USB 2) (SoapySDR)', 'value': 'driver=soapy,serial=args-f36ab7faac47ba30'}, {'label': 'Configured device', 'value': 'driver=soapy,serial=args-be8b98cafcd78cb5'}]
+picked again at USB 2, 5 MS/s: {'state': 'created', 'fs': 2500000.0, 'secs': 4.1, 'received_MSps': 2.5, 'radio_lost': 911, 'radio_gaps': 0, 'buffer_lost': 0, 'displayed_pct': 100.0, 'cpu_pct_core': 18, 'gpu_pct': 10}
+      1 JETSTREAM [ERROR] | [BLOCK] Block 'spectrum_analyzer' has unresolved input 'buffer'.
+      1 JETSTREAM [ERROR] | [SDR] Selected device (driver=soapy,serial=args-be8b98cafcd78cb5) is not connected.
+{"ev":"usbmode","to":3,"result":"requested","detail":""}

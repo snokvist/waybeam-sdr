@@ -1,0 +1,35 @@
+---
+version: 2
+title: wsdr viewer
+summary: 8812BU through SoapySDR, spectrum and waterfall
+graph:
+  - name: sdr
+    module: sdr
+    device: cpu
+    runtime: native
+    provider: generic
+    config:
+      deviceString: ''  # pick the adapter in the block
+      frequency: 5180000000
+      frequencyStep: 5000000
+      sampleRate: 40000000
+      automaticGain: false
+      manualGain: 30
+      numberOfBatches: 1
+      bufferMultiplier: 64
+      numberOfTimeSamples: 8192
+    meta:
+      node: {x: 40, y: 90, width: 340}
+  - name: spectrum_analyzer
+    module: spectrum_analyzer
+    device: cpu
+    runtime: native
+    provider: generic
+    config:
+      rangeMin: -120
+      rangeMax: 0
+    input:
+      buffer: '${graph.sdr.output.signal}'
+    meta:
+      node: {x: 440, y: 90, width: 900}
+      surface_default: {attachedHeight: 640, detached: false}

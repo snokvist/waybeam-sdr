@@ -1,0 +1,28 @@
+---
+version: 2
+title: wsdr sweep
+graph:
+  - name: sdr
+    module: sdr_sweep
+    device: cpu
+    runtime: native
+    provider: generic
+    config:
+      deviceString: ''  # pick the adapter in the block
+      startFrequency: 2400000000
+      endFrequency: 2490000000
+      resolution: 20000
+      manualGain: 30
+    meta:
+      node: {x: 40, y: 90, width: 340}
+  - name: spectrum_analyzer
+    module: spectrum_analyzer
+    device: cpu
+    runtime: native
+    provider: generic
+    config: {rangeMin: -120, rangeMax: 0}
+    input:
+      buffer: '${graph.sdr.output.signal}'
+    meta:
+      node: {x: 440, y: 90, width: 900}
+      surface_default: {attachedHeight: 640, detached: false}
