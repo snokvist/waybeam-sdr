@@ -168,7 +168,7 @@ Its default buffer (Multiplier 4) holds 6.5 ms at 40 MS/s, and 0.8 ms with Batch
 | 7 | Bandwidth list depends on the rate at open | ours | low | small |
 | 8 | No gain per path | ours; whether the chip can: not tested | low | medium |
 | 9 | Stale banks not reported | ours | low (0 in 293k banks in earlier runs here) | small |
-| 10 | **Discarded samples are not shown:** Buffer Loss 0 % and no GAP while up to all of them are thrown away | CyberEther's | high for anyone with this problem | - |
+| 10 | **Discarded samples are not shown as loss:** Buffer Loss 0 % and no GAP while up to all of them are thrown away; only Throughput falls | CyberEther's | reporting only: it saves the search for the cause | - |
 | 11 | Frequencies are carried as 32-bit floats: 5180 MHz becomes 5180.000256 | CyberEther's | low | - |
 | 12 | Spectrum Analyzer refuses two channels: put a Slice block before it | CyberEther's, documented | low | - |
 | 13 | 40 MS/s leaves its one-thread chain little room on a busy PC | CyberEther's | medium | - |
@@ -185,4 +185,5 @@ timestamps move by `JITTER_NS` on every other read. At 10 MS/s with Batches 8 (`
 
 `StreamBuffer::push` marks a break wherever a timestamp is not the expected one, and `pop` discards what is left of a frame before it
 (`src/domains/io/sdr/tools/stream_buffer.cc`). The block's Buffer Loss counts only `overwrittenSamples`; the discarded and skipped ones appear
-only in the tensor attribute `radioLostSamples`. Our wobble is our fault; that nothing on the screen says so is theirs. Not reported to them yet.
+only in the tensor attribute `radioLostSamples`. Our wobble is our fault. Theirs is small: Throughput
+falls, but Buffer Loss and GAP, where one looks for lost samples, stay at 0. Not reported to them yet.
