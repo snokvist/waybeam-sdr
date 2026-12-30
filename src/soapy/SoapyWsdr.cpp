@@ -32,6 +32,10 @@
 //                bandwidth); only the ends of 5 GHz have nothing else at 20 MS/s (channels 16, 17, 232, 233). The
 //                8812BU below 20 MS/s tunes a 10 / 5 MHz channel (RxSettings::narrow): bandwidth
 //                min(rate, 8.8 / 4.8 MHz), the flat part of those filters (notes/usb2-bandwidth-ideas.md)
+//                It comes up at USB 2 after every plug-in: with WSDR_USB3=1 in the environment, or usb3=1 in the
+//                device string, opening it switches it to USB 3 first (usbmode.h; 0.7 s more, once per plug-in). Off by default.
+//                Its bus number changes with that: pick it by serial=, not bus=. A program that opens the same adapter twice
+//                to share it (SoapySDR allows that) can't in the open that switches
 //   8812CU       USB 2 only here: 2.5 / 5 MS/s, 20 MHz path.
 //   MT7922       40 MS/s (the default) and, made from it on the host, 20, 10, 5, 2.5 MS/s on both channels (one alone: half the load), or
 //                80 MS/s on one (a stream of both reads zeros on channel 1 there), 2390-2500,
@@ -98,6 +102,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -255,6 +260,8 @@ private:
 };
 
 SoapySDR::KwargsList find_wsdr(const SoapySDR::Kwargs &args);
+bool asks_usb3(const SoapySDR::Kwargs &args);
+SoapySDR::Kwargs to_usb3(const SoapySDR::Kwargs &k);
 
 class SoapyWsdr : public SoapySDR::Device {
 public:
@@ -274,6 +281,16 @@ public:
           if (found.front().count(key) && (named || std::string(key) == "pid"))
             at[key] = found.front().at(key);
     }
+    bool switched = false;
+    if (asks_usb3(args)) {
+      const auto found = find_wsdr(at);
+      if (!found.empty() && found.front().at("pid") == "0xb812" && found.front().at("usb") == "2") {
+        const SoapySDR::Kwargs k = to_usb3(found.front());
+        switched = k.at("usb") == "3";
+        for (const char *key : {"pid", "bus", "port"})
+          at[key] = k.at(key);
+      }
+    }
     if (at.count("pid"))
       pid = static_cast<uint16_t>(std::stoul(at.at("pid"), nullptr, 0));
     if (mt_pid(pid))
@@ -287,7 +304,16 @@ public:
         throw std::runtime_error("wsdr: bad bus=" + b);
       bus = static_cast<int>(v);
     }
-    _rx.open(pid, initial, bus, at.count("port") ? at.at("port") : std::string()); // throws; SoapySDR reports it
+    for (int tries = 0;; tries++) {
+      try {
+        _rx.open(pid, initial, bus, at.count("port") ? at.at("port") : std::string()); // throws; SoapySDR reports it
+        break;
+      } catch (const OpenError &e) {
+        if (!switched || e.kind != OpenError::Permission || tries >= 20) // (just come back: udev may not have set its rights yet)
+          throw;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
+    }
     _caps = _rx.caps();
     if (_caps.pid == kPidMt7921)
       _tx_hz = Receiver::kTxHzMt7921;
@@ -899,11 +925,14 @@ private:
 
 // args: does k fit bus, port and serial? model, socket: the shorter and the longer serial, "" if k has none.
 bool fits(const SoapySDR::Kwargs &args, const SoapySDR::Kwargs &k, const std::string &model = {}, const std::string &socket = {}) {
+  bool here = true;
   for (const char *key : {"bus", "port"})
-    if (args.count(key) && (!k.count(key) || args.at(key) != k.at(key)))
-      return false;
+    here &= !args.count(key) || (k.count(key) && args.at(key) == k.at(key));
   const std::string s = args.count("serial") ? args.at("serial") : "";
-  return s.empty() || s == k.at("serial") || s == socket || (s == model && args.count("bus") && args.count("port")); // (all of an earlier result)
+  if (s.empty())
+    return here;
+  // A client may give all of an earlier find result: the bus changes from USB 2 to USB 3, so the serial decides, unless there are several of the model by now
+  return s == k.at("serial") || s == socket || (s == model && here && args.count("bus") && args.count("port"));
 }
 
 // Enumerate without opening: only USB descriptors, bus and port numbers (and the MediaTek card's device node).
@@ -979,6 +1008,52 @@ SoapySDR::KwargsList find_wsdr(const SoapySDR::Kwargs &args) {
           add(pid, " :: USB");
       }
   return out;
+}
+
+bool asks_usb3(const SoapySDR::Kwargs &args) {
+  const char *e = std::getenv("WSDR_USB3");
+  const std::string v = args.count("usb3") ? args.at("usb3") : e ? e : "";
+  return v == "1" || v == "true" || v == "yes" || v == "on";
+}
+
+// Switches k (a find result, an 8812BU at USB 2) to USB 3 and waits until it is back: its find result then. k if it stays at USB 2.
+SoapySDR::Kwargs to_usb3(const SoapySDR::Kwargs &k) {
+  const auto list = [] { return find_usb({{"pid", "0xb812"}}); };
+  const auto same = [](const auto &a, const auto &b) { return a.at("bus") == b.at("bus") && a.at("port") == b.at("port"); };
+  const auto socket = [](const auto &a) { return usb_socket(std::stoi(a.at("bus")), a.at("port")); };
+  const std::string where = socket(k);
+  const auto before = list();
+  std::string why;
+  const Usb3Switch r = request_usb3(kPid8812bu, std::stoi(k.at("bus")), k.at("port"), &why);
+  if (r != Usb3Switch::Requested) {
+    SoapySDR::logf(SOAPY_SDR_WARNING, "wsdr: stays at USB 2: %s", r == Usb3Switch::AlreadyTried
+                       ? "a switch to USB 3 was tried since it was plugged in (a port or cable without USB 3?)" : why.empty() ? usb3_switch_name(r) : why.c_str());
+    return k;
+  }
+  bool here = true;
+  // 100 ms steps: back, since it went away or, from then on, came back at USB 2; strange, with nothing but adapters that are new at USB 3 in what
+  // looks like another socket (it, where the system does not pair the ports; or another one that another program is switching just now)
+  for (int i = 0, back = 0, strange = 0; i < 60 && back < 10; i++) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    here = false;
+    SoapySDR::KwargsList other;
+    for (const auto &n : list()) {
+      here |= same(n, k);
+      if (n.at("usb") != "3" || std::any_of(before.begin(), before.end(), [&](const auto &b) { return same(b, n); }))
+        continue;
+      if (socket(n) == where)
+        return n;
+      other.push_back(n);
+    }
+    strange = !here && !other.empty() ? strange + 1 : 0;
+    if (strange > 15)
+      for (const auto &n : other)
+        if (other.size() == 1 || n.at("port") == k.at("port"))
+          return n;
+    back = !here ? 1 : back ? back + 1 : 0;
+  }
+  SoapySDR::log(SOAPY_SDR_WARNING, here ? "wsdr: came back at USB 2 (a port or cable without USB 3?)" : "wsdr: did not come back from the switch to USB 3: plug it in again");
+  return k;
 }
 
 SoapySDR::Device *make_wsdr(const SoapySDR::Kwargs &args) { return new SoapyWsdr(args); }

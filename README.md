@@ -110,7 +110,7 @@ packet receivers or as a `txdemo` test source. Of the Jaguar1 parts only the RTL
   recovers). In October it was the other way round: bus 2 wedged on large C2H packets and bus 6 ran clean. What changed is not
   known (it may not have been the same adapter), so try another port or cable before suspecting the adapter. The 8812BU comes up at USB 2 after a cold
   plug and stays there until something switches it: rtw88 does so at probe, but the guard below keeps rtw88 away.
-  **Nothing in this repo switches it by itself**, not the Receiver, the Soapy module or the tools: run
+  **Nothing in this repo switches it by itself**, not the Receiver, the tools or (without `WSDR_USB3=1`) the Soapy module: run
   `build/wsdr_usbmode --bus N --port P --to 3` once after plugging in (it lasts until the adapter loses power), or call
   `wsdr::request_usb3()`. wsdr-studio does it at Start. `request_usb2()` / `--to 2` switches back without a replug.
   `--force` is only for a chip that reads as if a switch had been tried already (`already_tried`).
@@ -232,6 +232,8 @@ On a small board `WSDR_REST_US=1000` lets the receivers sleep 1 ms at a time and
 ```sh
 # gqrx via SoapySDR (pid=0xc812 selects the 8812CU, pid=0xa81a the 8812EU, pid=0x0616 the MT7922, pid=0x7961 the MT7921; the 8812BU is the default)
 SOAPY_SDR_PLUGIN_PATH=$PWD/build-soapy gqrx          # device string: soapy=0,driver=wsdr
+# WSDR_USB3=1 in front of it (or usb3=1 in the device string): an 8812BU at USB 2 is switched to USB 3 as it is opened
+# serial=8812BU (as SoapySDRUtil --find lists it) picks one adapter, at USB 2 or USB 3 (its bus number changes)
 # MT7922 in gqrx: soapy=0,driver=wsdr,pid=0x0616 at 2.5 to 80 MS/s
 
 # SDR++ via SoapySDR: the official builds leave its SoapySDR module out (upstream calls it deprecated), so build SDR++
