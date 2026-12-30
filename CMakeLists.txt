@@ -160,6 +160,8 @@ target_link_libraries(wsdr_usbmode wsdrcore)
 
 add_executable(recording_test src/recording_test.cpp) # offline: every recording format, read back
 target_link_libraries(recording_test wsdrcore)
+add_executable(run_clock_test src/run_clock_test.cpp) # offline: the Soapy module's time stamps
+target_link_libraries(run_clock_test wsdrcore)
 add_executable(txshape_test src/txshape_test.cpp) # offline: the transmitter's rate conversion
 target_link_libraries(txshape_test iqdsp)
 add_executable(halve_test src/halve_test.cpp) # offline: the MediaTek cards' slower receive rates

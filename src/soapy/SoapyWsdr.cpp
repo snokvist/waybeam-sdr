@@ -57,8 +57,9 @@
 //                processor cycles (measured: 16/3, 8/3 and 4/3 MS/s): tx_convert=1 brings most rates up to exactly 16/3 with sdr_tx_fast, else 3.2 (8 dB noisier than 8/3). Its leftover carrier is strong: put the offset between two crystals
 //                into setFrequency (+-100 kHz, both cards), not into the samples
 //   time         readStream gives the capture time of its first sample (SOAPY_SDR_HAS_TIME): the system clock, ns since the Unix epoch, as
-//                getHardwareTime. Estimated from the arrival of the banks (receiver.h, CaptureClock): late by the fastest delivery, steady
-//                within a run. A call ends where samples are missing. No timed commands
+//                getHardwareTime. Estimated from the arrival of the banks (receiver.h, CaptureClock): late by the fastest delivery. Within
+//                a run it counts the samples, to less than half a sample in 16384 (run_clock.h), so a client can tell missing samples by it.
+//                A call ends where samples are missing. No timed commands
 //   channels     two RX channels on both chips: 0 = path A, 1 = path B, from the same LA word
 //                (dma_type 4). On the 8812BU B leads A by ~146 ns, not compensated; on the 8812CU by nothing. On the 8812BU coherent at 40 MS/s; its lower rates
 //                select samples without a filter, so there the two channels are separate receivers
@@ -100,6 +101,7 @@
 #include "mt_card.h"
 #include "mt_chip.h"
 #include "receiver.h"
+#include "run_clock.h"
 #include "session.h"
 #include "stream88xx.h"
 #include "stream_cu.h"
@@ -133,7 +135,7 @@ public:
     {
       std::lock_guard<std::mutex> l(_m);
       if (_count == _meta.size()) {
-        _lost++;
+        _lost += 1 + m.gap; // (and those the stream had dropped before it)
         return;
       }
       i = _head;
@@ -224,15 +226,15 @@ public:
       _nco[k].process(_x[k].data(), kN);
     }
     pos = 0;
-    _t = m.t_utc;
+    _clock.take(m);
   }
   static constexpr size_t kN = Stream8822b::kBankSamples;
   // m follows a restart the client didn't cause (a fault: samples are missing before it)
   bool after_fault(const BankMeta &m) const { return _gen && m.gen != _gen && m.cfg == _cfg; }
   size_t left() const { return kN - pos; }
-  double time() const { return _t + static_cast<double>(pos) / _fs; } // of the next sample handed out (BankMeta::t_utc's clock)
+  long long time_ns() const { return _clock.at(pos); } // of the next sample handed out (BankMeta::t_utc's clock, made steady)
   // m doesn't follow on in time from the bank before: a new run (retune, gain, rate: samples are missing), or the system clock was set
-  bool breaks(const BankMeta &m) const { return m.gen != _gen || std::abs(m.t_utc - _t - static_cast<double>(kN) / _fs) > 1e-3; }
+  bool breaks(const BankMeta &m) const { return _clock.breaks(m); }
   const cf *at(size_t k) const { return _x[k].data() + pos; }
   size_t pos = kN; // samples of the current bank already handed out
 
@@ -242,7 +244,8 @@ private:
   std::vector<DcBlock> _dc;
   std::vector<Nco> _nco;
   uint32_t _gen = 0, _cfg = 0;
-  double _shift = 0, _fs = 0, _gain = -1, _t = 0;
+  double _shift = 0, _fs = 0, _gain = -1;
+  RunClock _clock{kN};
 };
 
 SoapySDR::KwargsList find_wsdr(const SoapySDR::Kwargs &args);
@@ -477,7 +480,7 @@ public:
     return SOAPY_SDR_STREAM_ERROR;
   }
   // Hands out what the current bank has left, then whole banks already waiting (no more waiting). timeNs: when the first sample was
-  // captured, the system clock in ns since the Unix epoch (BankMeta::t_utc; getHardwareTime is the same clock).
+  // captured, the system clock in ns since the Unix epoch (RunClock; getHardwareTime is the same clock).
   int readStream(SoapySDR::Stream *stream, void *const *buffs, const size_t numElems, int &flags, long long &timeNs,
                  const long timeoutUs) override {
     flags = 0;
@@ -511,7 +514,7 @@ public:
       }
       const size_t n = std::min(numElems - out, d.left());
       if (!out) {
-        timeNs = std::llround(d.time() * 1e9);
+        timeNs = d.time_ns();
         flags |= SOAPY_SDR_HAS_TIME;
       }
       for (size_t k = 0; k < st->channels.size(); k++) {
