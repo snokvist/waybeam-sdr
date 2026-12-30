@@ -49,12 +49,12 @@ turn up. Only the old formats are decoded (beacons use them); traffic shows as a
 
 | | Result |
 |---|---|
-| Wi-Fi, 8812BU, 30 s, before the files moved here | 100 % of 40 MS/s shown, nothing lost, 2.3 cores; 4 networks |
-| Wi-Fi, these files, on a recording of 0.6 s | 3 networks decoded |
+| Wi-Fi, 8812BU, 24 s | 40 MS/s, nothing lost by the radio or in the buffer, 2.1 to 2.5 cores; 4 networks |
 | ExpressLRS, MT7922 through `vfio-pci` | 99.7 to 100 % of 80 MS/s shown, 2.2 to 2.5 cores |
 | A real radio at 500 Hz, nearby | 94 % of its packets read, 47 dB over the noise (`evidence/cyberether/demo-elrs-live.txt`) |
 | No radio on, 20 s at two gains, the library without CyberEther | none reported |
 | Made packets, 250 and 50 Hz at once, with Wi-Fi-like bursts (`elrs_view_test`) | both found, sticks right, 342 of 358 packets at their place in the map (`demo-elrs-offline.txt`) |
+| The same made packets shown in CyberEther | both radios in the table, the map and the sticks |
 
 Not tried: other rates over the air, ExpressLRS 4, an F or D rate, a receiver that answers, two real radios, an MT7921.
 
