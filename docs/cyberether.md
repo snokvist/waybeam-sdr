@@ -12,7 +12,7 @@ _Tested 2026-12-30: CyberEther 2.1.0 (AppImage, x86-64), one RTL8812BU on USB 3,
   were lost with 32 too (below), and the two were not compared under the same load.
 - **Buffer Loss after a rate change is CyberEther's own:** its chain stops for a moment while our samples keep coming, and the figure counts from
   the start of the stream, so the burst stays in it and only fades (8.4 % at 20 MS/s and 10.7 % at
-  40, 4 s after the change; `after-live.txt`). Nothing more was lost in the seconds after that; in an earlier run on a
+  40, 4 s after the change; the 10.7 % includes the burst at 20 MS/s before it; `after-live.txt`). Nothing more was lost in the seconds after that; in an earlier run on a
   busier PC (load 4.5) 40 MS/s with Multiplier 4 went on losing a little (no log kept). Changing Buffer Multiplier starts it again at 0.
 
 ## Install
@@ -92,6 +92,9 @@ Evidence is in [`evidence/cyberether/`](../evidence/cyberether/).
 
 ### In CyberEther
 
+Seen, no log kept: the 15 live changes, the two refused settings, the 8 stop / starts of the copy, the exact words of the sweep's error, and the
+1.1 ms of chain time below.
+
 | Test | Driver as it is | Copy without timestamps |
 |---|---|---|
 | Listed, opens | yes, 3.8 s to open | yes |
@@ -160,7 +163,7 @@ Its default buffer (Multiplier 4) holds 6.5 ms at 40 MS/s, and 0.8 ms with Batch
 | # | Gap | Whose | Benefit | Effort |
 |---|---|---|---|---|
 | 1 | **Fixed. Timestamps wobble.** Two causes: `BankMeta::t_utc` is seconds in a double (238 ns steps: 5 samples at 20 MS/s), and `CaptureClock` moves its anchor within a run | ours | very high: the display and sweeps | small |
-| 2 | **Fixed. AGC at 20 MS/s freezes the capture:** 39 to 368 times a second with CyberEther's `setBandwidth(20e6)`, 0 without it (4 of 4 pairs). CyberEther turns AGC on by default | ours | high | small |
+| 2 | **Fixed. AGC at 20 MS/s freezes the capture:** 39 to 368 times a second with CyberEther's `setBandwidth(20e6)`, 0 without it (3 of 3 pairs, `probe.txt`). CyberEther turns AGC on by default | ours | high | small |
 | 3 | **Fixed. No stable `serial`** | ours | high | small |
 | 4 | **Fixed. 94 ms a hop.** 19 ms stop, 74 ms to the first sample. 30 ms of that is the Receiver waiting for more setter calls, 30 ms its bulk-IN drain | ours | high for sweeps | medium |
 | 5 | **Fixed.** USB 3 switch, opt-in | ours | medium | small |
@@ -175,7 +178,7 @@ Its default buffer (Multiplier 4) holds 6.5 ms at 40 MS/s, and 0.8 ms with Batch
 
 ### For CyberEther (10): a repro without hardware
 
-[`repro/jitter_device.cpp`](../evidence/cyberether/repro/jitter_device.cpp) is a SoapySDR device of 45 lines. Its samples never stop; its
+[`repro/jitter_device.cpp`](../evidence/cyberether/repro/jitter_device.cpp) is a SoapySDR device of 47 lines. Its samples never stop; its
 timestamps move by `JITTER_NS` on every other read. At 10 MS/s with Batches 8 (`repro/result.txt`):
 
 | `JITTER_NS` | Shown | GAP | Buffer Loss |
