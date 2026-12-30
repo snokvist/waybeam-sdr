@@ -13,12 +13,14 @@ def centre(f):
 for fs in (2.5e6, 5e6, 20e6, 40e6):
     for lo, hi in ((2400e6, 2490e6), (5150e6, 5350e6)):
         n = round(fs / 20e3); half = int(0.4 * n); bw = fs / n; bins = int((hi - lo) / bw); bad = [0.0] * bins; all_ = [0.0] * bins
-        for g in range(half, bins + half, half):
+        dc = math.ceil(20e3 / bw) + 3; g = dc  # the bins around a capture's centre are not used (sweep_plan.cc)
+        while not all(all_):
+            g += half - dc
             c = centre(lo + (g + 0.5) * bw)
             for o in range(-half, half):
-                if 0 <= g + o < bins:
+                if 0 <= g + o < bins and not -dc <= o < dc:
                     w = math.cos(math.pi * (o + 0.5) / (2 * half)) ** 2; all_[g + o] += w
                     bad[g + o] += w * (abs(lo + (g + o + 0.5) * bw - c) > fs / 2)
         s = [b / a for b, a in zip(bad, all_)]
-        print("%4.1f MS/s, %d-%d MHz: mostly another frequency at %2.0f %% of the band, partly at %2.0f %% more" %
+        print("%4.1f MS/s, %d-%d MHz: mostly another frequency at %4.1f %% of the band, partly at %4.1f %% more" %
               (fs / 1e6, lo / 1e6, hi / 1e6, 100 * sum(x > 0.5 for x in s) / bins, 100 * sum(0 < x <= 0.5 for x in s) / bins))

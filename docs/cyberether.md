@@ -199,9 +199,10 @@ What they showed that is not good yet:
 
   | Sweep | 2.5 MS/s (8812BU, where USB 2 allows no more) | 5 MS/s (8812CU) | 20 MS/s, with the option | 40 MS/s, with it |
   |---|---|---|---|---|
-  | 2400-2490 MHz | 61 % | 29 %, and partly at 20 % more | 2 % (2400 to 2402), partly at 2 % more | 0 |
-  | 5150-5350 MHz | 50 % | 10 %, and partly at 30 % more | 0 | 0 |
+  | 2400-2490 MHz | 61 % | 30 %, and partly at 20 % more | 2 % (2400 to 2402), partly at 3 % more | under 1 % |
+  | 5150-5350 MHz | 50 % | 13 %, and partly at 29 % more | under 1 % | 0 |
 
+  At 2.5 MS/s the 8812BU also folds its 5 MHz channel twice (FINDINGS): two frequencies lie on top of each other everywhere there.
   The driver only warns in the log. On the 8812CU, 9 of the frequencies the sweep asks for on 2.4 GHz (2402 to 2408, 2475 to 2481 and 2488 MHz) are out of reach
   altogether; measured at 2478 MHz (`cu-where.txt`). Besides, its low rates let signals from all of the 20 MHz channel fall on each other (FINDINGS, "lower LA
   rates are sample selection"); against an 8812BU at the same moments, around 2437 and 5190 MHz, that did not show (no log kept).
@@ -214,7 +215,7 @@ highest rate (`after-replug.txt`):
 | Test | 8812BU, USB 2 | 8812BU, USB 3 | 8812CU |
 |---|---|---|---|
 | Rates, 100 % shown (at USB 3 with Multiplier 32) | 2.5 MS/s, the only one offered on this port | 10, 20, 40 MS/s | 2.5, 5 MS/s |
-| SDR Sweep 2400-2490 MHz | 7.7 s, but 61 % of it wrong (calculated, above) | 0.42 s | 8.8 s, 29 % of it wrong |
+| SDR Sweep 2400-2490 MHz | 7.7 s, but 61 % of it wrong (calculated, above) | 0.42 s | 8.8 s, 30 % of it wrong |
 | The same with `WSDR_GAPPED=1`, Settling Time 0.001 ms: 20 / 40 MS/s | 2.0 / 1.1 s | - | 2.2 / 0.9 s |
 | SDR Sweep 5150-5350 MHz, with the option: 20 / 40 MS/s | 3.6 s / not tested | 0.82 s without it | 5.3 / 2.4 s |
 | Random restarts | not tested | 300, 0 faults | 200, 0 faults |
