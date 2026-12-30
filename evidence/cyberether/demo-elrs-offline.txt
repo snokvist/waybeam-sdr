@@ -1,3 +1,13 @@
-{... links":[{"id":"1235","rate":250,"ota":0,"heard":96,"db":23.4,"mhz":2476.4,"packets":385,"answers":0,"arm":1,"sticks":[100,300,700,900],"age":0.03},{"id":"2A47","rate":50,"ota":0,"heard":85,"db":17.1,"mhz":2424.4,"packets":68,"answers":0,"arm":1,"sticks":[100,300,700,900],"age":0.03}]}
-hop map: 1469 rows, 342 of 358 packets at their place, 2149 marks
+-- whole
+{... "links":[{"id":"1235","rate":250,"ota":0,"heard":96,"db":23.4,"mhz":2476.4,"packets":385,"answers":0,"arm":1,"sticks":[100,300,700,900],"age":0.03},{"id":"2A47","rate":50,"ota":0,"heard":85,"db":17.1,"mhz":2424.4,"packets":68,"answers":0,"arm":1,"sticks":[100,300,700,900],"age":0.03}]}
+hop map: 356 of 372 packets at their place, 2240 marks, 0 of them where no packet was
+-- a hole of 0.2 s, told
+{... "links":[{"id":"1235","rate":250,"ota":0,"heard":84,"db":23.4,"mhz":2476.4,"packets":334,"answers":0,"arm":1,"sticks":[100,300,700,900],"age":0.03},{"id":"2A47","rate":50,"ota":0,"heard":74,"db":17.0,"mhz":2424.4,"packets":59,"answers":0,"arm":1,"sticks":[100,300,700,900],"age":0.03}]}
+hop map: 284 of 360 packets at their place, 1796 marks, 0 of them where no packet was
+-- pieces of 40000 samples
+{... "links":[{"id":"1235","rate":250,"ota":0,"heard":96,"db":23.4,"mhz":2476.4,"packets":385,"answers":0,"arm":1,"sticks":[100,300,700,900],"age":0.03},{"id":"2A47","rate":50,"ota":0,"heard":85,"db":17.1,"mhz":2424.4,"packets":68,"answers":0,"arm":1,"sticks":[100,300,700,900],"age":0.03}]}
+hop map: 356 of 372 packets at their place, 2240 marks, 0 of them where no packet was
+-- faster than it can
+{... "links":[{"id":"1235","rate":250,"ota":0,"heard":78,"db":23.4,"mhz":2476.4,"packets":313,"answers":0,"arm":1,"sticks":[100,300,700,900],"age":0.03},{"id":"2A47","rate":50,"ota":0,"heard":66,"db":17.0,"mhz":2424.4,"packets":53,"answers":0,"arm":1,"sticks":[100,300,700,900],"age":0.04}]}
+hop map: 177 of 197 packets at their place, 1133 marks, 0 of them where no packet was
 all passed

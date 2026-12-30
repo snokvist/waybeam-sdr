@@ -2,7 +2,7 @@
 // ExpressLRS for the CyberEther flowgraph elrs-80ms.yml: fpvNOW's Scanner (elrs/) behind a few C calls, for elrs_view.py. Receive only.
 // ev_feed() copies the samples and returns; a thread of its own scans them, so CyberEther's display never waits for it. If the thread falls
 // behind, samples are left out (and counted), and the display goes on.
-// Besides the packets it makes the hop map: a row of 80 values (ExpressLRS's channels, 2400.4 + k MHz) for each piece fed. A packet that was
+// Besides the packets it makes the hop map: a row of 80 values (ExpressLRS's channels, 2400.4 + k MHz) for each 65536 samples, the lost ones too. A packet that was
 // read, checksum right, is 0.7 to 1 (a level for each radio); anything else is its power over the channel's floor, 0 to 0.45.
 #include "elrs/dsp.h"
 #include "elrs/elrs.h"
@@ -38,12 +38,14 @@ using namespace studio::elrs;
 constexpr int kCh = 80, kFft = 4096;
 constexpr size_t kPiece = 65536;  // (the Scanner's most at 80 MS/s)
 constexpr size_t kQueue = 256;    // pieces waiting at most: 0.2 s at 80 MS/s
+constexpr size_t kRows = 1800;    // of the map, kept: 1.5 s at 80 MS/s
 constexpr double kDelay = 0.35;   // s: the map is shown this late, when the packets in it have been read
 constexpr double kGone = 20;      // s without a packet: a radio leaves the list
 
 struct Piece {
   std::vector<cf> x;
   double fs, hz;
+  uint64_t lost; // samples missing just before it
 };
 using Row = std::array<float, kCh>;
 
@@ -61,15 +63,15 @@ struct View {
   std::condition_variable cv;
   std::deque<Piece> queue;
   std::vector<std::vector<cf>> spare;
-  bool stop = false, hole = false;
-  uint64_t fed = 0, dropped = 0;
+  bool stop = false;
+  uint64_t fed = 0, dropped = 0, lost = 0; // lost: since the last piece queued
   // from here on the results, also under m
   std::deque<Row> rows; // the newest last
   uint64_t rows_made = 0, rows_given = 0;
   double row_s = 0, now = 0;
   std::map<uint16_t, Link> links;
   bool unread = false;
-  int channels = 0;
+  int channels = 0, colours = 0;
   double busy = 0; // the thread's share of a core
   // the thread's own
   Scanner scan;
@@ -135,11 +137,10 @@ struct View {
 
   void run() {
     std::vector<Packet> pk;
-    uint64_t at = 0; // samples since the last reset
+    uint64_t at = 0; // samples since the last reset, the lost ones too
     auto idle_from = std::chrono::steady_clock::now();
     for (;;) {
       Piece p;
-      bool gap;
       {
         std::unique_lock<std::mutex> g(m);
         cv.wait(g, [&] { return stop || !queue.empty(); });
@@ -147,17 +148,17 @@ struct View {
           return;
         p = std::move(queue.front());
         queue.pop_front();
-        gap = std::exchange(hole, false);
       }
       const auto began = std::chrono::steady_clock::now();
       if (p.fs != fs || p.hz != hz) {
         fs = p.fs, hz = p.hz, at = 0, floor.fill(0);
         scan.reset(fs, hz);
         std::lock_guard<std::mutex> g(m);
-        rows.clear(), links.clear(), rows_made = rows_given = 0, now = 0, row_s = double(p.x.size()) / fs, channels = scan.channels();
-      } else if (gap) {
-        scan.gap();
+        rows.clear(), links.clear(), rows_made = rows_given = 0, now = 0, row_s = double(kPiece) / fs, colours = 0, channels = scan.channels();
+      } else if (p.lost) {
+        scan.gap(p.lost), at += p.lost;
       }
+      const uint64_t from = at / kPiece;
       at += p.x.size();
       pk.clear();
       scan.feed(p.x.data(), p.x.size(), double(at) / fs, double(at) / fs, pk);
@@ -167,9 +168,18 @@ struct View {
       std::lock_guard<std::mutex> g(m);
       busy += 0.002 * (took / std::max(whole, 1e-9) - busy);
       now = double(at) / fs, unread = scan.unread();
-      rows.push_back(r), rows_made++;
-      while (double(rows.size()) * row_s > 1.5)
+      const uint64_t upto = (at + kPiece - 1) / kPiece; // (rows; the last may still grow)
+      if (upto > rows_made + kRows)
+        rows.clear(), rows_made = upto - kRows;
+      while (rows_made < upto)
+        rows.emplace_back(Row{}), rows_made++;
+      while (rows.size() > kRows)
         rows.pop_front();
+      for (uint64_t i = std::max(from, rows_made - rows.size()); i < upto; i++) {
+        Row &to = rows[size_t(i - (rows_made - rows.size()))];
+        for (size_t k = 0; k < kCh; k++)
+          to[k] = std::max(to[k], r[k]);
+      }
       for (const Packet &q : pk)
         take(q);
       std::erase_if(links, [&](const auto &l) { return now - l.second.last > kGone; });
@@ -182,7 +192,7 @@ struct View {
     auto [it, fresh] = links.try_emplace(p.seed);
     Link &l = it->second;
     if (fresh)
-      l.colour = int((links.size() - 1) % 3);
+      l.colour = colours++ % 3;
     l.rate = p.rate_hz, l.last = p.t, l.mhz = p.mhz, l.packets++;
     if (p.ota)
       l.ota = p.ota;
@@ -221,7 +231,7 @@ void ev_feed(void *h, const float *iq, size_t n, double fs, double hz) {
       std::lock_guard<std::mutex> g(v.m);
       v.fed += k;
       if (v.queue.size() >= kQueue) {
-        v.dropped += k, v.hole = true;
+        v.dropped += k, v.lost += k;
         continue;
       }
       if (!v.spare.empty())
@@ -230,23 +240,30 @@ void ev_feed(void *h, const float *iq, size_t n, double fs, double hz) {
     b.assign(x + i, x + i + k);
     {
       std::lock_guard<std::mutex> g(v.m);
-      v.queue.push_back({std::move(b), fs, hz});
+      v.queue.push_back({std::move(b), fs, hz, std::exchange(v.lost, 0)});
     }
     v.cv.notify_one();
   }
 }
 
-// The next row of the hop map (80 values), some 0.35 s late. False: there is none yet
+// So many samples were lost before the next ev_feed(), in the radio or on the way here
+void ev_gap(void *h, uint64_t lost) {
+  View &v = *static_cast<View *>(h);
+  std::lock_guard<std::mutex> g(v.m);
+  v.lost += lost;
+}
+
+// The next row of the hop map (80 values), some 0.35 s late. Returns its number (from 1, 65536 samples each); 0: there is none yet
 int ev_row(void *h, float *out) {
   View &v = *static_cast<View *>(h);
   std::lock_guard<std::mutex> g(v.m);
   const uint64_t oldest = v.rows_made - v.rows.size(), late = v.row_s > 0 ? uint64_t(kDelay / v.row_s) : 0;
-  if (v.rows_made < late || v.rows_given + late >= v.rows_made)
+  if (v.rows.empty() || v.rows_made < late || v.rows_given + late >= v.rows_made)
     return 0;
   v.rows_given = std::max({v.rows_given, oldest, v.rows_made - late > 200 ? v.rows_made - late - 200 : 0});
   const Row &r = v.rows[size_t(v.rows_given++ - oldest)];
   std::copy(r.begin(), r.end(), out);
-  return 1;
+  return int(v.rows_given);
 }
 
 // What was heard, as JSON. Returns its length; 0: it does not fit

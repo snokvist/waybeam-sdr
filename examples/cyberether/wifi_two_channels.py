@@ -43,7 +43,9 @@ parts, worker, state = [], None, {"n": 0, "ms": 0.0, "err": "", "t": 0.0, "f": 0
 WIN = np.blackman(1024).astype(np.float32); WIN /= WIN.sum()
 def surface(ctx):
     """The row for the 3D view: the strongest of 16 short spectra (26 us each), so that bursts stand out. 0 to 1 is -68 to -23 dBFS."""
-    x = np.asarray(ctx.inputs[0]).reshape(-1)[:65536].reshape(-1, 4, 1024)[:, 0]
+    x = np.asarray(ctx.inputs[0]).reshape(-1)[:65536]
+    if x.size < 4096: return
+    x = x[:x.size // 4096 * 4096].reshape(-1, 4, 1024)[:, 0]
     p = np.abs(np.fft.fftshift(np.fft.fft(x * WIN, axis=1), axes=1)).max(0)
     p = np.maximum(p[0::2], p[1::2])
     ctx.outputs[1][0] = np.clip((20 * np.log10(p + 1e-9) + 68) / 45, 0, 1)

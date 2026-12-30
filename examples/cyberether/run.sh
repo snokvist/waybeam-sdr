@@ -13,9 +13,11 @@ mod=${WSDR_MOD:-$here/../../build-soapy}
 app=${CYBERETHER:-CyberEther}
 [ -e "$mod/libwsdrSupport.so" ] || { echo "no libwsdrSupport.so in $mod: build it first (README.md)" >&2; exit 1; }
 command -v "$app" >/dev/null || { echo "CyberEther not found: set CYBERETHER to its AppImage" >&2; exit 1; }
+mod=$(cd "$mod" && pwd) app=$(readlink -f "$(command -v "$app")") # (whole paths: the folder changes below)
 if [ $graph = elrs-80ms.yml ]; then
 	export ELRS_VIEW_LIB="${ELRS_VIEW_LIB:-$mod/libelrs_view.so}"
 	[ -e "$ELRS_VIEW_LIB" ] || { echo "no $ELRS_VIEW_LIB: install libfftw3-dev and build again (README.md)" >&2; exit 1; }
+	ELRS_VIEW_LIB=$(readlink -f "$ELRS_VIEW_LIB")
 	# A card on vfio-pci (no kernel module) needs more locked memory than a user has, and real-time rights help it: for this process only
 	if [ ! -e /dev/mt7921_sdr ] && [ "$(ulimit -l)" != unlimited ]; then
 		sudo prlimit --pid $$ --memlock=unlimited --rtprio=50 || echo "without more locked memory the card may not open" >&2

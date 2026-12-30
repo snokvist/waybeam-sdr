@@ -11,6 +11,8 @@ TRAIL, EDGE = 200, 40                # points of the sticks' trail, and of each 
 
 lib = ctypes.CDLL(LIB)
 lib.ev_new.restype = ctypes.c_void_p
+lib.ev_free.argtypes = [ctypes.c_void_p]
+lib.ev_gap.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
 lib.ev_feed.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_double, ctypes.c_double]
 lib.ev_row.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
 lib.ev_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
@@ -20,7 +22,13 @@ view = lib.ev_new()
 NAMES = {-1: "-", 0: "no", 1: "YES"}
 text = ctypes.create_string_buffer(65536)
 row = np.zeros(80, np.float32)
-state = {"t": 0.0}
+state = {"t": 0.0, "lost": 0}
+
+def cleanup():                       # CyberEther calls it when the block is reloaded or removed
+    global view
+    if view:
+        lib.ev_free(view)
+    view = None
 
 def box(x):
     s = np.linspace(-0.45, 0.45, EDGE, dtype=np.float32)
@@ -38,9 +46,16 @@ def compute(ctx):
     a = ctx.input_attrs[0]
     fs, hz = float(a.get("sampleRate", 0)), float(a.get("frequency", 0))
     x = np.ascontiguousarray(ctx.inputs[0], np.complex64)
+    lost = int(a.get("radioLostSamples", 0)) + int(a.get("bufferLostSamples", 0))    # (CyberEther's counts since the stream began)
+    if lost > state["lost"]:
+        lib.ev_gap(view, lost - state["lost"])
+    state["lost"] = lost
     lib.ev_feed(view, x.ctypes.data, x.size, fs, hz)
-    lib.ev_row(view, row.ctypes.data)                                    # (none yet: the last one again)
-    ctx.outputs[0][0] = row
+    seen = np.zeros(80, np.float32) if x.size > 65536 else row
+    for _ in range(max(1, x.size // 65536)):                             # (one row each time, however large the update)
+        if lib.ev_row(view, row.ctypes.data):                            # (none yet: the last one again)
+            seen = np.maximum(seen, row) if x.size > 65536 else row
+    ctx.outputs[0][0] = seen
     ctx.output_attrs[0]["frequency"] = np.float32(2439.9e6)              # the middle of 80 channels of 1 MHz from 2400.4 MHz on
     ctx.output_attrs[0]["sampleRate"] = np.float32(80e6)
     now = time.monotonic()

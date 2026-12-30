@@ -10,7 +10,8 @@ Two flowgraphs for [CyberEther](https://cyberether.org) 2.1.0 with this repo's S
 ## Start
 
 ```sh
-sudo apt install libsoapysdr-dev libfftw3-dev          # fftw3 for the ExpressLRS demo only
+# besides what the main README's build needs; NumPy for CyberEther's Python blocks (it uses the system's Python); fftw3 for the ExpressLRS demo only
+sudo apt install libsoapysdr-dev python3-numpy libfftw3-dev
 git submodule update --init external/devourer
 cmake -S . -B build-soapy -DWSDR_SOAPY=ON && cmake --build build-soapy -j --target wsdrSupport elrs_view
 export CYBERETHER=$PWD/CyberEther-linux-x64.AppImage   # where to get it: docs/cyberether.md
@@ -38,7 +39,7 @@ Or with the kernel module: `mediatek/tools/sdr-up.sh` and `sdr-down.sh` (not tri
   everything else is blue. "Heard" is the share of the packets due in the last 2 s that were read.
 - **Radio** is the number its checksums start from. It comes from the binding phrase, so leave it out of what you publish.
 - Each packet's sticks are sent in the clear: this shows the sticks of any radio in reach.
-- The scanner has a thread of its own. If the PC is too slow samples are left out ("Left out"), and the display goes on.
+- The scanner has a thread of its own. If the PC is too slow samples are left out ("Left out"), and the display goes on; the map is dark there.
 
 ## Wi-Fi
 
@@ -49,12 +50,13 @@ turn up. Only the old formats are decoded (beacons use them); traffic shows as a
 
 | | Result |
 |---|---|
-| Wi-Fi, 8812BU, 24 s | 40 MS/s, nothing lost by the radio or in the buffer, 2.1 to 2.5 cores; 4 networks |
-| ExpressLRS, MT7922 through `vfio-pci` | 99.7 to 100 % of 80 MS/s shown, 2.2 to 2.5 cores |
+| Wi-Fi, 8812BU, 24 s | 40 MS/s, nothing lost by the radio or in the buffer, 2.1 to 2.5 cores; 4 networks (no log kept) |
+| ExpressLRS, MT7922 through `vfio-pci` | 99.7 to 100 % of 80 MS/s shown, 2.2 to 2.5 cores in four runs of 8 or 10 s (only the last is in the log) |
 | A real radio at 500 Hz, nearby | 94 % of its packets read, 47 dB over the noise (`evidence/cyberether/demo-elrs-live.txt`) |
-| No radio on, 20 s at two gains, the library without CyberEther | none reported |
-| Made packets, 250 and 50 Hz at once, with Wi-Fi-like bursts (`elrs_view_test`) | both found, sticks right, 342 of 358 packets at their place in the map (`demo-elrs-offline.txt`) |
-| The same made packets shown in CyberEther | both radios in the table, the map and the sticks |
+| No radio on, 20 s at two gains, the library without CyberEther | none reported (no log kept) |
+| Made packets, 250 and 50 Hz at once, with Wi-Fi-like bursts (`elrs_view_test`) | both found, sticks right, 356 of 372 packets at their place in the map and no mark elsewhere; also with a hole in the samples, and with more of them than it can scan (`demo-elrs-offline.txt`) |
+| The same made packets shown in CyberEther | both radios in the table, the map and the sticks (no log kept) |
+| After the last changes to the ExpressLRS block (losses, clean-up) | in CyberEther on an 8812BU at 40 MS/s, 8 s: 100 % shown; not again on the MT7922 or with a real radio |
 
 Not tried: other rates over the air, ExpressLRS 4, an F or D rate, a receiver that answers, two real radios, an MT7921.
 

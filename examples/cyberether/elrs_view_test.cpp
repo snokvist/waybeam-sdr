@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Offline: two made ExpressLRS links (250 and 50 Hz) at 80 MS/s, in noise and with Wi-Fi-like wide bursts over them, through elrs_view.cpp:
-// are both found, with their sticks, and are their packets where they belong in the hop map? Nothing is transmitted.
+// are both found, with their sticks, and are their packets where they belong in the hop map (and nothing else)? The same with a hole in the
+// samples that is told, with pieces of another size, and with more samples than it can scan in the time. Nothing is transmitted.
 #include "elrs/elrs.h"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -20,6 +22,7 @@ extern "C" {
 void *ev_new();
 void ev_free(void *);
 void ev_feed(void *, const float *, size_t, double, double);
+void ev_gap(void *, uint64_t);
 int ev_row(void *, float *);
 size_t ev_json(void *, char *, size_t);
 }
@@ -98,63 +101,99 @@ int main() {
   const uint16_t ids[2] = {0x1235, 0x2A47};
   const auto fast = add_link(x, 250, ids[0], 0.02f, 37, 0.0101), slow = add_link(x, 50, ids[1], 0.01f, 23, 0.0052);
 
-  void *v = ev_new();
-  std::vector<char> text(65536);
-  const auto json = [&] { return ev_json(v, text.data(), text.size()) ? std::string(text.data()) : std::string(); };
-  const auto number = [](const std::string &s, const std::string &key, size_t from = 0) {
-    const size_t at = s.find("\"" + key + "\":", from);
-    return at == std::string::npos ? NAN : std::atof(s.c_str() + at + key.size() + 3);
-  };
-  std::vector<std::array<float, 80>> rows;
-  std::array<float, 80> r;
-  for (size_t i = 0; i < x.size(); i += 65536) {
-    ev_feed(v, reinterpret_cast<const float *>(&x[i]), 65536, kFs, kHz);
-    for (int wait = 0; number(json(), "now") < double(i) / kFs - 0.05 && wait < 5000; wait++) // (not faster than it can)
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    while (ev_row(v, r.data()))
-      rows.push_back(r);
-  }
-  for (int wait = 0; number(json(), "now") < double(x.size()) / kFs - 1e-6 && wait < 5000; wait++)
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  const std::string s = json();
-  std::printf("%s\n", s.c_str());
-  CHECK(number(s, "channels") == 80);
-  CHECK(number(s, "dropped") == 0);
   const std::vector<Made> *made[2] = {&fast, &slow};
-  for (int k = 0; k < 2; k++) {
-    char id[16];
-    std::snprintf(id, sizeof id, "\"%04X\"", ids[k]);
-    const size_t at = s.find(id);
-    CHECK(at != std::string::npos);
-    if (at == std::string::npos)
-      continue;
-    CHECK(number(s, "rate", at) == (k ? 50 : 250));
-    CHECK(number(s, "packets", at) >= 0.85 * double(made[k]->size()));
-    CHECK(number(s, "arm", at) == 1);
-    CHECK(s.compare(s.find("\"sticks\":", at), 26, "\"sticks\":[100,300,700,900]") == 0);
-  }
-  CHECK(std::count(s.begin(), s.end(), '{') == 3); // these two and no other
-  // The map: each packet's middle lies in a row that has it at its channel
   const double row_s = 65536 / kFs;
-  int looked = 0, there = 0;
-  for (int k = 0; k < 2; k++)
-    for (const Made &p : *made[k]) {
-      const size_t i = size_t((p.t + mode_for(k ? 50 : 250)->burst_s() / 2) / row_s);
-      if (i < rows.size())
-        looked++, there += rows[i][size_t(p.channel)] >= 0.7f;
+  enum Way { Whole, Hole, Small, Flood };
+  for (const Way way : {Whole, Hole, Small, Flood}) {
+    std::printf("-- %s\n", std::array{"whole", "a hole of 0.2 s, told", "pieces of 40000 samples", "faster than it can"}[way]);
+    void *v = ev_new();
+    std::vector<char> text(65536);
+    const auto json = [&] { return ev_json(v, text.data(), text.size()) ? std::string(text.data()) : std::string(); };
+    const auto number = [](const std::string &s, const std::string &key, size_t from = 0) {
+      const size_t at = s.find("\"" + key + "\":", from);
+      return at == std::string::npos ? NAN : std::atof(s.c_str() + at + key.size() + 3);
+    };
+    std::vector<std::array<float, 80>> rows(x.size() / 65536 + 1);
+    std::vector<bool> given(rows.size());
+    std::array<float, 80> r;
+    const auto poll = [&] {
+      for (int n; (n = ev_row(v, r.data())) != 0;)
+        if (size_t(n) <= rows.size())
+          rows[size_t(n - 1)] = r, given[size_t(n - 1)] = true;
+    };
+    const auto wait_for = [&](double t) { // until it has scanned up to there
+      for (int k = 0; !(number(json(), "now") >= t) && k < 8000; k++)
+        poll(), std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      poll();
+    };
+    const size_t piece = way == Small ? 40000 : 65536, hole = size_t(0.7 * kFs) / piece * piece, after = hole + size_t(0.2 * kFs) / piece * piece;
+    size_t fed = 0;
+    for (size_t i = 0; i + piece <= x.size(); i += piece) {
+      if (way == Hole && i >= hole && i < after)
+        continue;
+      if (way == Hole && i == after)
+        ev_gap(v, after - hole);
+      ev_feed(v, reinterpret_cast<const float *>(&x[i]), piece, kFs, kHz);
+      fed = i + piece;
+      if (way != Flood)
+        wait_for(double(i) / kFs - 0.05); // (not faster than it can)
+      else if (i / piece % 450 == 449)
+        std::this_thread::sleep_for(std::chrono::milliseconds(250)), poll(); // (time for some 100 to 250 of them)
     }
-  int marked = 0;
-  for (const auto &q : rows)
-    for (float c : q)
-      marked += c >= 0.7f;
-  std::printf("hop map: %zu rows, %d of %d packets at their place, %d marks\n", rows.size(), there, looked, marked);
-  CHECK(looked > 200 && there >= 0.85 * looked);
-  // Another frequency: everything anew, no link left
-  ev_feed(v, reinterpret_cast<const float *>(x.data()), 65536, kFs, 5180e6);
-  for (int wait = 0; number(json(), "channels") != 0 && wait < 2000; wait++)
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  CHECK(json().find("\"links\":[]") != std::string::npos);
-  ev_free(v);
+    if (way == Flood) { // the last ones may have been left out: one more, after them, says how many
+      std::this_thread::sleep_for(std::chrono::milliseconds(400));
+      std::vector<cf> quiet(65536);
+      ev_feed(v, reinterpret_cast<const float *>(quiet.data()), quiet.size(), kFs, kHz);
+      fed += quiet.size();
+    }
+    wait_for(double(fed) / kFs - 1e-6);
+    const std::string s = json();
+    std::printf("%s\n", s.c_str());
+    CHECK(std::abs(number(s, "now") - double(fed) / kFs) < 1e-3); // (the lost ones count)
+    CHECK(number(s, "channels") == 80);
+    CHECK(way == Flood ? number(s, "dropped") > 20 * 65536. : number(s, "dropped") == 0);
+    for (int k = 0; k < 2; k++) {
+      char id[16];
+      std::snprintf(id, sizeof id, "\"%04X\"", ids[k]);
+      const size_t at = s.find(id);
+      CHECK(at != std::string::npos);
+      if (at == std::string::npos)
+        continue;
+      CHECK(number(s, "rate", at) == (k ? 50 : 250));
+      CHECK(number(s, "packets", at) >= (way == Flood ? 0.1 : way == Hole ? 0.7 : 0.85) * double(made[k]->size()));
+      CHECK(number(s, "arm", at) == 1);
+      CHECK(s.compare(s.find("\"sticks\":", at), 26, "\"sticks\":[100,300,700,900]") == 0);
+    }
+    CHECK(std::count(s.begin(), s.end(), '{') == 3); // these two and no other
+    // The map: each packet's middle lies in a row that has it at its channel, and no mark is where no packet was
+    int looked = 0, there = 0, marks = 0, stray = 0;
+    std::vector<std::array<bool, 80>> sent(rows.size());
+    for (int k = 0; k < 2; k++) {
+      const double len = mode_for(k ? 50 : 250)->burst_s();
+      for (const Made &p : *made[k]) {
+        for (int i = int(p.t / row_s) - 1; i <= int((p.t + len) / row_s) + 1; i++)
+          if (i >= 0 && size_t(i) < sent.size())
+            sent[size_t(i)][size_t(p.channel)] = true;
+        const size_t mid = size_t((p.t + len / 2) / row_s);
+        if (mid < rows.size() && given[mid])
+          looked++, there += rows[mid][size_t(p.channel)] >= 0.7f;
+      }
+    }
+    for (size_t i = 0; i < rows.size(); i++)
+      for (size_t c = 0; c < 80; c++)
+        if (rows[i][c] >= 0.7f)
+          marks++, stray += !sent[i][c];
+    std::printf("hop map: %d of %d packets at their place, %d marks, %d of them where no packet was\n", there, looked, marks, stray);
+    CHECK(there >= (way == Flood ? 0.1 : way == Hole ? 0.7 : 0.85) * looked && looked > (way == Flood ? 100 : 200));
+    CHECK(stray == 0);
+    if (way == Whole) { // another frequency: everything anew, no link left
+      ev_feed(v, reinterpret_cast<const float *>(x.data()), 65536, kFs, 5180e6);
+      for (int k = 0; number(json(), "channels") != 0 && k < 2000; k++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      CHECK(json().find("\"links\":[]") != std::string::npos);
+    }
+    ev_free(v);
+  }
   std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);
   return g_fail != 0;
 }
