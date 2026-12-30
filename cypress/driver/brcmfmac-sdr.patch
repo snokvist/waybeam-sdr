@@ -282,3 +282,14 @@ diff -ru a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c b/drivers/net
  }
  #else
  static int brcmf_sdio_checkdied(struct brcmf_sdio *bus)
+@@ -4829,6 +5044,10 @@
+ 		kfree(bus);
+ 	}
+ 
++#ifdef DEBUG
++	vfree(wsdr_res);
++	wsdr_res = NULL;
++#endif
+ 	brcmf_dbg(TRACE, "Disconnected\n");
+ }
+ 
