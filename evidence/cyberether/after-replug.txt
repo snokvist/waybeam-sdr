@@ -1,15 +1,18 @@
 Trials of main 7a66af6 on 2026-12-30, right after both adapters had been unplugged and plugged in again. PC lightly loaded.
-soapy_check.py --seconds 5: average rate and faults of its three segments. CyberEther 2.1.0 without a window, 6 s each, from 2 s after the change.
+soapy_check.py --seconds 5: average rate and faults of its three segments: undisturbed; with two retunes and a gain change (each may restart the
+stream, so its average is lower); opened again. CyberEther 2.1.0 without a window, 6 s each, from 2 s after the change:
+ce_headless.sh with wsdr-viewer.yml, which picks the 8812BU by its serial, the same file at USB 2 and USB 3.
+"From the terminal": copied by hand from the output, no log file kept.
 == RTL8812BU, USB 2
-soapy_check 2.5e6: 2501677 S/s, 0 overflows, 0 timeouts, 0 errors; 2411666 S/s, 0 overflows, 0 timeouts, 0 errors; 2502865 S/s, 0 overflows, 0 timeouts, 0 errors; 
-soapy_check 5e6: 2501626 S/s, 0 overflows, 0 timeouts, 0 errors; 2411873 S/s, 0 overflows, 0 timeouts, 0 errors; 2502816 S/s, 0 overflows, 0 timeouts, 0 errors; 
-time stamps 5e6: avg=2.5027 MS/s over=0 time_jumps=0 
+soapy_check 2.5e6: 2501677 S/s, 0 overflows, 0 timeouts, 0 errors; 2411666 S/s, 0 overflows, 0 timeouts, 0 errors; 2502865 S/s, 0 overflows, 0 timeouts, 0 errors;
+soapy_check 5e6: 2501626 S/s, 0 overflows, 0 timeouts, 0 errors; 2411873 S/s, 0 overflows, 0 timeouts, 0 errors; 2502816 S/s, 0 overflows, 0 timeouts, 0 errors;
+time stamps 5e6: avg=2.5027 MS/s over=0 time_jumps=0
 {"config": {"sampleRate": 2500000.0, "bufferMultiplier": 4}, "state": "created", "fs": 2500000.0, "secs": 6.1, "received_MSps": 2.5, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 16, "gpu_pct": 9}
 {"config": {"sampleRate": 5000000.0, "bufferMultiplier": 4}, "state": "created", "fs": 2500000.0, "secs": 6.1, "received_MSps": 2.5, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 17, "gpu_pct": 9}
 == RTL8812CU, USB 2
-soapy_check 2.5e6: 2501705 S/s, 0 overflows, 0 timeouts, 0 errors; 2360828 S/s, 0 overflows, 0 timeouts, 0 errors; 2502882 S/s, 0 overflows, 0 timeouts, 0 errors; 
-soapy_check 5e6: 5001719 S/s, 0 overflows, 0 timeouts, 0 errors; 4714200 S/s, 0 overflows, 0 timeouts, 0 errors; 5003063 S/s, 0 overflows, 0 timeouts, 0 errors; 
-time stamps 5e6: avg=5.0028 MS/s over=0 time_jumps=0 
+soapy_check 2.5e6: 2501705 S/s, 0 overflows, 0 timeouts, 0 errors; 2360828 S/s, 0 overflows, 0 timeouts, 0 errors; 2502882 S/s, 0 overflows, 0 timeouts, 0 errors;
+soapy_check 5e6: 5001719 S/s, 0 overflows, 0 timeouts, 0 errors; 4714200 S/s, 0 overflows, 0 timeouts, 0 errors; 5003063 S/s, 0 overflows, 0 timeouts, 0 errors;
+time stamps 5e6: avg=5.0028 MS/s over=0 time_jumps=0
 {"config": {"sampleRate": 2500000.0, "bufferMultiplier": 4}, "state": "created", "fs": 2500000.0, "secs": 6.1, "received_MSps": 2.5, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 18, "gpu_pct": 9}
 {"config": {"sampleRate": 5000000.0, "bufferMultiplier": 4}, "state": "created", "fs": 5000000.0, "secs": 6.2, "received_MSps": 4.998, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 22, "gpu_pct": 7}
 == the slowest of open()'s 64 gapped banks (RxCaps::ship_us), RTL8812BU, USB 2, bus 1 port 1, four opens (from the terminal)

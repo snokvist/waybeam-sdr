@@ -10,8 +10,8 @@ _Tested 2026-12-30: CyberEther 2.1.0 (AppImage, x86-64), one RTL8812BU on USB 3,
   (`after-replug.txt`).
 - **At 40 MS/s raise Buffer Multiplier to 32:** 52 ms of room instead of 6.5. It helps over short pauses only: on a PC that stays busy samples
   were lost with 32 too (below), and the two were not compared under the same load.
-- **SDR Sweep on USB 2 (8812CU): start CyberEther with `WSDR_GAPPED=1`, and set Settling Time to 0.001 ms.** At 5 MS/s the 8812CU doesn't reach every
-  frequency of 2.4 GHz (2475 to 2481 MHz, for one: it shows another one there). With the option CyberEther sweeps at 20 MS/s, 2400 to 2490 MHz in 2.2 s instead of
+- **SDR Sweep on USB 2 (8812CU, 8812BU): start CyberEther with `WSDR_GAPPED=1`, and set Settling Time to 0.001 ms.** Without it part of what
+  a sweep shows is another frequency (2475 to 2481 MHz, for one; how much: below). With the option CyberEther sweeps at 20 MS/s, on the 8812CU 2400 to 2490 MHz in 2.2 s instead of
   8.7 s; with Capture Rate at 40 MS/s in 0.9 s. The samples come in pieces of 8192, and CyberEther gives up when a hop needs more in one piece:
 
   | Settling Time | 20 MS/s (its own choice) | 40 MS/s |
@@ -20,7 +20,7 @@ _Tested 2026-12-30: CyberEther 2.1.0 (AppImage, x86-64), one RTL8812BU on USB 3,
   | 0.001 ms | 10 kHz with Dwell 4: works | 10 kHz with Dwell 1: works |
 
   Finer or longer than that may still stop. (`cu-gapped-limits.txt`, `cu-gapped-cyberether.txt`; what it shows at 2478 MHz: `cu-where.txt`.) At 20 MS/s the lowest 2 MHz, 2400 to 2402, are still wrong
-  (calculated); whether 40 MS/s has them right the measurement could not tell. Not for the SDR block: it would show gaps. An 8812BU at USB 2 gains about as much (below). An 8812EU: not tried.
+  (calculated); whether 40 MS/s has them right the measurement could not tell. Not for the SDR block: it would show gaps. An 8812BU at USB 2: as fast (below). An 8812EU: not tried.
 - **Buffer Loss after a rate change is CyberEther's own:** its chain stops for a moment while our samples keep coming, and the figure counts from
   the start of the stream, so the burst stays in it and only fades (8.4 % at 20 MS/s and 10.7 % at
   40, 4 s after the change; the 10.7 % includes the burst at 20 MS/s before it; `after-live.txt`). Nothing more was lost in the seconds after that; in an earlier run on a
@@ -193,12 +193,20 @@ Multiplier 4 unless said otherwise. The MT7922 was in SDR mode under the kernel 
 all of it lost in CyberEther's buffer (`mt7922-cyberether-busy.txt`).
 
 What they showed that is not good yet:
-- **8812CU sweeps show the wrong frequency near the ends of 2.4 GHz.** It captures 5 MHz and tunes to channel centres only (2412 to 2472 in steps of 5,
-  and 2484 MHz), so 9 of the frequencies the sweep asks for (2402 to 2408, 2475 to 2481 and 2488 MHz) lie outside what it captures. The driver only
-  warns in the log. Elsewhere its low rates let signals from all of the 20 MHz channel fall on each other (FINDINGS, "lower LA rates are sample
-  selection"); against an 8812BU at the same moments, around 2437 and 5190 MHz, that did not show (no log kept).
-- **MT7922, two channels at 80 MS/s:** accepted, but channel 1 is all zeros (`mt7922-two-channels.txt`). As designed (the card streams one antenna there), but
-  nothing in CyberEther says so.
+- **Sweeps at USB 2 without `WSDR_GAPPED=1` show wrong frequencies.** The Realtek adapters tune to channel centres only (2412 to 2472 in steps of 5, and
+  2484 MHz; every 5 MHz on 5 GHz) and capture 5 MHz around them at 5 MS/s, 2.5 at 2.5 MS/s. What a hop needs beyond that is another frequency. Calculated for
+  CyberEther's hops (`ce_reach.py`, `ce_reach.txt`), the share of the band that shows mostly another frequency:
+
+  | Sweep | 2.5 MS/s (8812BU, where USB 2 allows no more) | 5 MS/s (8812CU) | 20 MS/s, with the option | 40 MS/s, with it |
+  |---|---|---|---|---|
+  | 2400-2490 MHz | 61 % | 29 %, and partly at 20 % more | 2 % (2400 to 2402), partly at 2 % more | 0 |
+  | 5150-5350 MHz | 50 % | 10 %, and partly at 30 % more | 0 | 0 |
+
+  The driver only warns in the log. On the 8812CU, 9 of the frequencies the sweep asks for on 2.4 GHz (2402 to 2408, 2475 to 2481 and 2488 MHz) are out of reach
+  altogether; measured at 2478 MHz (`cu-where.txt`). Besides, its low rates let signals from all of the 20 MHz channel fall on each other (FINDINGS, "lower LA
+  rates are sample selection"); against an 8812BU at the same moments, around 2437 and 5190 MHz, that did not show (no log kept).
+- **Fixed (#134). MT7922, two channels at 80 MS/s:** were accepted, with channel 1 all zeros (`mt7922-two-channels.txt`). The card streams one antenna there; now the
+  driver refuses, and CyberEther logs why (`mt7922-two-channels-after.txt`).
 
 **An 8812BU at USB 2, and both Realtek adapters once more** with the driver as merged (7a66af6), after a replug: no sample lost, and no false time jump at each one's
 highest rate (`after-replug.txt`):
@@ -206,13 +214,13 @@ highest rate (`after-replug.txt`):
 | Test | 8812BU, USB 2 | 8812BU, USB 3 | 8812CU |
 |---|---|---|---|
 | Rates, 100 % shown (at USB 3 with Multiplier 32) | 2.5 MS/s, the only one offered on this port | 10, 20, 40 MS/s | 2.5, 5 MS/s |
-| SDR Sweep 2400-2490 MHz | 7.7 s | 0.42 s | 8.8 s |
+| SDR Sweep 2400-2490 MHz | 7.7 s, but 61 % of it wrong (calculated, above) | 0.42 s | 8.8 s, 29 % of it wrong |
 | The same with `WSDR_GAPPED=1`, Settling Time 0.001 ms: 20 / 40 MS/s | 2.0 / 1.1 s | - | 2.2 / 0.9 s |
 | SDR Sweep 5150-5350 MHz, with the option: 20 / 40 MS/s | 3.6 s / not tested | 0.82 s without it | 5.3 / 2.4 s |
 | Random restarts | not tested | 300, 0 faults | 200, 0 faults |
 | Both at once, in two SDR blocks, 2 x 10 s | not tested | 40 MS/s, 100 % shown | 5 MS/s, 99.9 and 100 % shown |
 
-At USB 2 this port is a little too slow for 5 MS/s with the driver's margin (README, note 3); the driver before #131 offered 2.5 MS/s there too.
+At USB 2 the link measured a little too slow for 5 MS/s with the driver's margin (README, note 3); why is not known. The driver before #131 offered 2.5 MS/s there too.
 
 **The MT7922 without the kernel module** (`mediatek/tools/vfio.sh up`, real-time rights given; `mt7922-vfio-soapy.txt`, `mt7922-vfio-cyberether.txt`)
 passed the same tests, in about 7 minutes of receiving, and the card went back to Wi-Fi afterwards:

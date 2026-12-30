@@ -1,0 +1,8 @@
+ 2.5 MS/s, 2400-2490 MHz: mostly another frequency at 61 % of the band, partly at  0 % more
+ 2.5 MS/s, 5150-5350 MHz: mostly another frequency at 50 % of the band, partly at  0 % more
+ 5.0 MS/s, 2400-2490 MHz: mostly another frequency at 29 % of the band, partly at 20 % more
+ 5.0 MS/s, 5150-5350 MHz: mostly another frequency at 10 % of the band, partly at 30 % more
+20.0 MS/s, 2400-2490 MHz: mostly another frequency at  2 % of the band, partly at  2 % more
+20.0 MS/s, 5150-5350 MHz: mostly another frequency at  0 % of the band, partly at  0 % more
+40.0 MS/s, 2400-2490 MHz: mostly another frequency at  0 % of the band, partly at  0 % more
+40.0 MS/s, 5150-5350 MHz: mostly another frequency at  0 % of the band, partly at  0 % more
