@@ -24,7 +24,9 @@
 //                FINDINGS §4, notes/wide-tap.md); the 8812BU at 20 MS/s tunes a 40 MHz channel under
 //                it (20 MHz at the ends of 5 GHz), as wsdr::Receiver does. With the chip AGC on
 //                (setGainMode true) that channel keeps the BW40 DFIR, because BW20 with CCA on freezes the
-//                capture: +-20 MHz folds into the 20 MS/s, and the bandwidth reported is 40 MHz. The
+//                capture: +-20 MHz folds into the 20 MS/s, and the bandwidth reported is 40 MHz. For the same reason
+//                setBandwidth does not get the 20 MHz path while the AGC is on, at any rate (CyberEther sets the rate as
+//                bandwidth); only the ends of 5 GHz have nothing else at 20 MS/s (channels 16, 17, 232, 233). The
 //                8812BU below 20 MS/s tunes a 10 / 5 MHz channel (RxSettings::narrow): bandwidth
 //                min(rate, 8.8 / 4.8 MHz), the flat part of those filters (notes/usb2-bandwidth-ideas.md)
 //   8812CU       USB 2 only here: 2.5 / 5 MS/s, 20 MHz path.
@@ -705,9 +707,9 @@ public:
       return;
     // > 25 MHz: the 40 MHz channel at 40 MS/s; > 10 MHz below 20 MS/s: the 20 MHz channel, folded down
     update([&](RxSettings &s) {
-      s.wide = bw <= 0 || bw > 25e6;
+      _wide = bw <= 0 || bw > 25e6;
       if (s.rate_sel > 2) // (the width the client picks for this rate)
-        s.narrow = bw <= 0 || bw <= 10e6;
+        _narrow = bw <= 0 || bw <= 10e6;
     });
   }
   double getBandwidth(const int dir, const size_t) const override { return dir == SOAPY_SDR_RX ? bandwidth_of(_rx.settings()) : _tx_rate.load(); }
@@ -726,9 +728,9 @@ public:
     if (dir != SOAPY_SDR_RX)
       return _caps.tx ? std::vector<double>{_tx_rate} : std::vector<double>{};
     const RxSettings s = _rx.settings();
-    if (s.rate_sel == 1 && !mt())
+    if (s.rate_sel == 1 && !mt() && !agc_bu(s))
       return {kAnalogBw, 40e6};
-    if (s.rate_sel > 2 && !_caps.cu) { // the narrow width's band, or the 20 MHz channel's
+    if (s.rate_sel > 2 && !_caps.cu && !agc_bu(s)) { // the narrow width's band, or the 20 MHz channel's
       RxSettings n = s, w = s;
       n.narrow = true;
       w.narrow = false;
@@ -740,6 +742,7 @@ public:
 
 private:
   bool mt() const { return mt_pid(_caps.pid); }
+  bool agc_bu(const RxSettings &s) const { return s.agc && _caps.pid == kPid8812bu; }
   bool is_tx(SoapySDR::Stream *s) const { return _tx && s == reinterpret_cast<SoapySDR::Stream *>(_tx.get()); }
   // The transmitter on. With _txm held, as for all the rest here.
   bool tx_on(const bool shaped) {
@@ -829,13 +832,17 @@ private:
     std::lock_guard<std::mutex> l(_updm);
     RxSettings s = _rx.settings();
     f(s);
+    // The 8812BU's AGC freezes the capture on a 20 MHz channel, which has the BW20 DFIR (RxSettings::wide)
+    s.wide = _wide || agc_bu(s);
+    s.narrow = _narrow || agc_bu(s);
     // A frequency the client drags keeps the hardware centre up to fs/8 away (5 MHz at 40 MS/s) instead of
     // ending the run at every 5 MHz step; the Receiver moves to the nearest centre once the drag stops.
     s.max_shift_hz = Receiver::rate_of(s.rate_sel) / 8;
     _rx.set(s);
     const RxSettings n = _rx.settings(); // (as the hardware takes it)
     const double fs = Receiver::rate_of(n.rate_sel), shift = n.freq - Receiver::centre_for(n, _caps.cu, mt());
-    if (std::abs(shift) > 0.05 * fs && (n.freq != _warned.freq || n.rate_sel != _warned.rate_sel || n.wide != _warned.wide))
+    if (std::abs(shift) > 0.05 * fs && (n.freq != _warned.freq || n.rate_sel != _warned.rate_sel ||
+                                        Receiver::centre_for(n, _caps.cu, mt()) != Receiver::centre_for(_warned, _caps.cu, mt())))
       SoapySDR::logf(SOAPY_SDR_WARNING, "wsdr: %.3f MHz is %.0f kHz from the nearest centre; the band edge on that "
                      "side is aliased%s", n.freq / 1e6, shift / 1e3,
                      Receiver::in_reach(n, _caps.cu, mt()) ? "" : " (outside the capture)");
@@ -872,6 +879,7 @@ private:
   std::vector<float> _tx_f;
   std::atomic<bool> _active{false}, _reported{false};
   std::mutex _updm;      // update()
+  bool _wide = true, _narrow = true; // under _updm: the channel setBandwidth asked for
   RxSettings _warned;    // update(): the settings last warned about
   BankRing _ring;
   std::unique_ptr<BankDsp> _dsp; // readStream's (made by activateStream)
