@@ -1,0 +1,65 @@
+---
+version: 2
+title: two adapters
+summary: an 8812BU and an 8812CU at once
+graph:
+  - name: sdr
+    module: sdr
+    device: cpu
+    runtime: native
+    provider: generic
+    config:
+      deviceString: 'driver=soapy,serial=8812BU'
+      frequency: 5180000000
+      frequencyStep: 5000000
+      sampleRate: 40000000
+      automaticGain: false
+      manualGain: 30
+      numberOfBatches: 8
+      bufferMultiplier: 32
+      numberOfTimeSamples: 8192
+    meta:
+      node: {x: 40, y: 90, width: 340}
+  - name: spectrum_analyzer
+    module: spectrum_analyzer
+    device: cpu
+    runtime: native
+    provider: generic
+    config:
+      rangeMin: -120
+      rangeMax: 0
+    input:
+      buffer: '${graph.sdr.output.signal}'
+    meta:
+      node: {x: 440, y: 90, width: 900}
+      surface_default: {attachedHeight: 640, detached: false}
+  - name: sdr2
+    module: sdr
+    device: cpu
+    runtime: native
+    provider: generic
+    config:
+      deviceString: 'driver=soapy,serial=8812CU'
+      frequency: 2437000000
+      frequencyStep: 5000000
+      sampleRate: 5000000
+      automaticGain: false
+      manualGain: 30
+      numberOfBatches: 8
+      bufferMultiplier: 32
+      numberOfTimeSamples: 8192
+    meta:
+      node: {x: 40, y: 1100, width: 340}
+  - name: spectrum2
+    module: spectrum_analyzer
+    device: cpu
+    runtime: native
+    provider: generic
+    config:
+      rangeMin: -120
+      rangeMax: 0
+    input:
+      buffer: '${graph.sdr2.output.signal}'
+    meta:
+      node: {x: 440, y: 1100, width: 900}
+      surface_default: {attachedHeight: 640, detached: false}

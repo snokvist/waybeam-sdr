@@ -1,0 +1,5 @@
+RTL8812BU (USB 3, 40 MS/s) and RTL8812CU (USB 2, 5 MS/s) in two SDR blocks of one CyberEther
+8812BU: created, 40.0 MS/s at 5180 MHz, received 40.00 MS/s, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0
+8812CU: created, 5.0 MS/s at 2437 MHz, received 5.00 MS/s, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0
+8812BU: created, 40.0 MS/s at 5180 MHz, received 40.00 MS/s, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0
+8812CU: created, 5.0 MS/s at 2437 MHz, received 4.99 MS/s, shown 100.0 %, radio lost 0, gaps 0, buffer lost 0

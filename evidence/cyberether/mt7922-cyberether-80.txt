@@ -1,0 +1,13 @@
+80 MS/s, one channel, 60 s: state created, 80.0 MS/s, received 80.00 (all channels), radio lost 0, gaps 0, buffer lost 42049536 shown 99.1 %
+40 MS/s, two channels: state created, 40.0 MS/s, received 80.03 (all channels), radio lost 0, gaps 0, buffer lost 0 shown 200.9 %
+   {"block_count": 2, "health": {"issue_count": 1, "issues": [{"block": "spectrum_analyzer", "code": "BLOCK_ERRORED", "config_options": {"amplitudeScale": [{"label": "Log (dB/div)", "value": "log"}, {"label": "Compressed", "value": "compressed"}], "colormap": [{"label": "Grayscale", "value": "grayscale
+80 MS/s asked for with two channels: state created | null | {"block_count": 2, "health": {"issue_count": 1, "issues": [], "valid": false}, "results": [{"bounds": {"height": 546.2857666015625, "width": 356.0, "x": 40.0, "y": 90.0}, "config": {"sampleRate": 80000000.0}, "index": 0, "layout_status": "measured", "name": "sdr", "node": {"width": 340.0, "x": 40.0,
+  then: state created, 80.0 MS/s, received 159.98 (all channels), radio lost 0, gaps 0, buffer lost 0 shown 199.3 %
+CyberEther's log:
+      1 JETSTREAM [ERROR] | [BLOCK_SPECTRUM_ANALYZER] Channel inputs are not supported.
+80 MS/s, Multiplier 32, 10 s: shown 100.0 %, radio lost 0, gaps 0, buffer lost 0 | busiest others (% of a core), load: qs 18.2 napi/phy9-0 18.2 2.78 
+80 MS/s, Multiplier 32, 10 s: shown 100.0 %, radio lost 0, gaps 0, buffer lost 0 | busiest others (% of a core), load: qs 9.1 napi/phy9-0 9.1 2.51 
+80 MS/s, Multiplier 32, 10 s: shown 100.0 %, radio lost 0, gaps 0, buffer lost 0 | busiest others (% of a core), load: napi/phy9-0 18.2 driftwm 9.1 2.51 
+80 MS/s, Multiplier 32, 10 s: shown 100.0 %, radio lost 0, gaps 0, buffer lost 0 | busiest others (% of a core), load: qs 18.2 napi/phy9-0 9.1 2.50 
+80 MS/s, Multiplier 32, 10 s: shown 100.0 %, radio lost 0, gaps 0, buffer lost 0 | busiest others (% of a core), load: napi/phy9-0 18.2 top 9.1 2.74 
+80 MS/s, Multiplier 32, 10 s: shown 100.0 %, radio lost 0, gaps 0, buffer lost 0 | busiest others (% of a core), load: napi/phy9-0 18.2 top 9.1 2.54 

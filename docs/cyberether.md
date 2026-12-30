@@ -158,6 +158,37 @@ Its default buffer (Multiplier 4) holds 6.5 ms at 40 MS/s, and 0.8 ms with Batch
 | Overflow | `SOAPY_SDR_OVERFLOW` | shown as GAP; the stale banks are not reported (9) |
 | No samples for 2 s | an in-place re-open takes longer | CyberEther would stop with "stopped delivering samples". Read in the code, not seen |
 
+## The 8812CU and the MT7922
+
+Measured on 2026-12-30 with the merged driver (1f014ae); "before" is 4d8996a. CyberEther 2.1.0 ran without a window (`ce_headless.sh`), Batches 8,
+Multiplier 4 unless said otherwise. The MT7922 was in SDR mode under the kernel module.
+
+| Test | RTL8812CU, USB 2 | MT7922, PCIe | Evidence (`evidence/cyberether/`) |
+|---|---|---|---|
+| Listed, opened by its serial | `8812CU` | `MT7922` | `cu-soapy.txt`, `mt7922-soapy-check.txt` |
+| `soapy_check.py` | 2.5 and 5 MS/s: full rate, 0 overflows, timeouts, errors | the same at 2.5, 5, 10, 20, 40 and 80 MS/s | the same |
+| False time jumps a second, before / now | 217 to 319 / **0** | 234 to 2625 / **0** | `cu-soapy.txt`, `mt7922-soapy.txt` |
+| One retune, before / now | 253 / **223 ms**, 0 failed | 51 or 65 ms with both, 0 failed: the change does not reach it | the same |
+| CyberEther: shown | 100 % at both rates, 0 lost | 100 % at all six; at 80 MS/s up to 0.05 % lost in its buffer in 5 s, none with Multiplier 32 | `cu-cyberether.txt`, `mt7922-cyberether.txt` |
+| 80 MS/s for a minute, Multiplier 32 | - | 100 %, 0 lost; in another minute 0.9 % was lost in CyberEther's buffer, with another program on 4 cores shortly before | `mt7922-cyberether-80.txt` |
+| 16 changes while streaming | all streaming again; 5075 MHz refused, 8 MS/s became 5 | the same; 8 MS/s became 10 | `cu-cyberether.txt`, `mt7922-live-sweep.txt` |
+| 20 stop / starts | 20 of 20, 8.3 to 9.3 s each | 20 of 20, 2.2 to 2.4 s each | the same |
+| SDR Sweep 2400-2490 / 5150-5350 / 5150-5850 MHz | 8.7 s / 20 s / not tested | 0.39 / 1.2 / 4.4 s | the same |
+| Random restarts | 1000, 0 faults | not tested | `cu-churn.txt` |
+
+**An 8812BU (40 MS/s) and the 8812CU (5 MS/s) at once**, in two SDR blocks (`wsdr-two.yml`): 100 % shown on both, 0 lost, 2 x 10 s (`two-adapters.txt`).
+
+**Two CyberEthers at once** are too much at the high rates: with a second one on the 8812CU, the MT7922's showed 87 % at 20 MS/s and 86 to 91 % at 80,
+all of it lost in CyberEther's buffer (`mt7922-cyberether-busy.txt`).
+
+What they showed that is not good yet:
+- **8812CU, 2.4 GHz sweep: parts of it are not real.** Its captures are 5 MS/s wide, its centres further apart. By the driver's own warning 9 of the
+  frequencies the sweep asks for (2402 to 2408, 2475 to 2481 and 2488 MHz) lie outside what it captures there. Gap 6 below, worse than on the 8812BU.
+- **MT7922, two channels at 80 MS/s:** accepted, but channel 1 is all zeros (`mt7922-two-channels.txt`). As designed (the card streams one antenna there), but
+  nothing in CyberEther says so.
+
+**Not tested:** the MT7922 through `vfio-pci`; the 8812EU, MT7921 and MT7921AU; two adapters of one kind.
+
 ## Gaps, by benefit against effort
 
 | # | Gap | Whose | Benefit | Effort |

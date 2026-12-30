@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // ce_churn N SEED [level]: N stop / change / start rounds as CyberEther makes them (rate, band and gain at random), each reading 1 to 40 ms.
 // Faults show on stderr (stray packets, starts that came to nothing, restarts); here: starts without samples, overflows, the times.
+// CE_SERIAL=8812CU CE_MAX_RATE=5e6: another adapter than the 8812BU, and its highest rate.
 // level: instead, the noise level of the first 4096 samples after a hop against 60 ms later, per frequency (dB, median). Receive only.
 #include <SoapySDR/Device.hpp>
 #include <SoapySDR/Errors.hpp>
@@ -13,16 +14,19 @@
 #include <cstdlib>
 #include <map>
 #include <random>
+#include <string>
 #include <vector>
 static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 int main(int c, char **v) {
   const int n = std::atoi(v[1]);
   std::mt19937 g(std::atoi(v[2]));
-  auto *d = SoapySDR::Device::make("driver=wsdr,serial=8812BU");
+  auto *d = SoapySDR::Device::make(std::string("driver=wsdr,serial=") + (std::getenv("CE_SERIAL") ? std::getenv("CE_SERIAL") : "8812BU"));
   auto *s = d->setupStream(SOAPY_SDR_RX, SOAPY_SDR_CF32);
   std::vector<std::complex<float>> b(16384);
   void *p[1] = {b.data()};
-  const std::vector<double> rates{2.5e6, 5e6, 10e6, 20e6, 40e6}, freqs{2412e6, 2437e6, 2462e6, 5180e6, 5240e6, 5500e6, 5745e6, 5825e6};
+  std::vector<double> rates{2.5e6, 5e6, 10e6, 20e6, 40e6};
+  if (const char *m = std::getenv("CE_MAX_RATE")) std::erase_if(rates, [&](double r) { return r > std::atof(m); });
+  const std::vector<double> freqs{2412e6, 2437e6, 2462e6, 5180e6, 5240e6, 5500e6, 5745e6, 5825e6};
   std::vector<double> first, stop;
   std::map<double, std::vector<double>> early;
   int empty = 0, over = 0, err = 0;
