@@ -1,0 +1,6 @@
+== the reader stalled for 0.4 s, twice (ce_gap.cpp)
+overflow after read 2612
+read 2613: jump of 149.914 ms (732.00 banks)
+overflow after read 5612
+read 5613: jump of 149.914 ms (732.00 banks)
+overflows 2, now minus the last sample 287 us

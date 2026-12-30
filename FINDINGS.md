@@ -895,7 +895,8 @@ One unit, desktop, USB 3 and USB 2 alike (`wsdr_probe shipbench`, 200 reps each)
   first): faults injected on a healthy stream left a 151 ms hole with 100 + 30, 38 ms with 10 + 10 (fpvDROID's
   values) and 18 ms with 0 + 2; restarts after an overrun (the FIFO overflowed: what the drain is for) the same
   ~110 ms shorter. Every configuration started every run the first time, with no extra fault. The Receiver
-  now pauses 10 ms and drains 10 ms after a fault; 30 ms after open or a re-open.
+  now pauses 10 ms and drains 10 ms after a fault; 30 ms after open or a re-open; 2 ms after a run whose program came to rest
+  (a stop, a settings change, a sweep step; docs/cyberether.md).
 
 ### The wait before a bank ships at 40 MS/s (8822B, USB 3, 2026-12-09, `evidence/guard/`)
 - A 64 KiB bank ships in ~180 us of the 204.8 us before the ADC is back at it. With the old 20 us wait

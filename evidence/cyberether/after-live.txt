@@ -1,0 +1,22 @@
+== loss from the first moment after each change (Batches 8, Multiplier 4)
+{"sampleRate":10e6,"bufferMultiplier":4} | 10.0 MS/s: received 40835312, overwritten 0 = 0.00 % since start; when (s after the change, samples): []
+{"sampleRate":20e6} | 20.0 MS/s: received 133606096, overwritten 11245808 = 8.42 % since start; when (s after the change, samples): [(0.1, 11245808)]
+{"sampleRate":40e6} | 40.0 MS/s: received 319229584, overwritten 34147024 = 10.70 % since start; when (s after the change, samples): [(0.1, 34147024)]
+== changes while running
+{"cfg": {"frequency": 5200000000.0}, "call_ms": 1223, "state": "created", "MHz": 5200.0, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"frequency": 5201300000.0}, "call_ms": 1211, "state": "created", "MHz": 5201.299968, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"frequency": 5745000000.0}, "call_ms": 1312, "state": "created", "MHz": 5744.999936, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"frequency": 2437000000.0}, "call_ms": 1225, "state": "created", "MHz": 2436.999936, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"frequency": 5180000000.0}, "call_ms": 1220, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"manualGain": 10}, "call_ms": 1193, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"manualGain": 45}, "call_ms": 1196, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.1, "err": null}
+{"cfg": {"manualGain": 30}, "call_ms": 1192, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"automaticGain": true}, "call_ms": 1209, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 39.9, "err": null}
+{"cfg": {"automaticGain": false}, "call_ms": 1190, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"sampleRate": 20000000}, "call_ms": 1224, "state": "created", "MHz": 5180.000256, "fs": 20.0, "MSps": 20.0, "err": null}
+{"cfg": {"sampleRate": 5000000}, "call_ms": 1310, "state": "created", "MHz": 5180.000256, "fs": 5.0, "MSps": 5.0, "err": null}
+{"cfg": {"sampleRate": 40000000}, "call_ms": 1213, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"sampleRate": 8000000}, "call_ms": 1224, "state": "created", "MHz": 5180.000256, "fs": 10.0, "MSps": 10.0, "err": null}
+{"cfg": {"sampleRate": 40000000}, "call_ms": 1197, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}
+{"cfg": {"frequency": 5075000000.0}, "call_ms": 4977, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.1, "err": null}
+{"cfg": {"frequency": 5180000000.0}, "call_ms": 59, "state": "created", "MHz": 5180.000256, "fs": 40.0, "MSps": 40.0, "err": null}

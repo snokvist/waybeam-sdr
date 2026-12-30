@@ -1,0 +1,15 @@
+== opened from USB 2 with WSDR_USB3=1, saved as serial=8812BU
+{"config": {}, "state": "created", "fs": 40000000.0, "secs": 4.1, "received_MSps": 40.001, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 117, "gpu_pct": 13}
+== CyberEther's defaults: Batches 8, Multiplier 4, Automatic Gain on
+{"config": {"sampleRate": 2500000.0, "automaticGain": true, "numberOfBatches": 8, "bufferMultiplier": 4}, "state": "created", "fs": 2500000.0, "secs": 6.1, "received_MSps": 2.508, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.3, "cpu_pct_core": 16, "gpu_pct": 4}
+{"config": {"sampleRate": 5000000.0}, "state": "created", "fs": 5000000.0, "secs": 6.1, "received_MSps": 5.003, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.1, "cpu_pct_core": 28, "gpu_pct": 10}
+{"config": {"sampleRate": 10000000.0}, "state": "created", "fs": 10000000.0, "secs": 6.1, "received_MSps": 10.001, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 42, "gpu_pct": 10}
+{"config": {"sampleRate": 20000000.0}, "state": "created", "fs": 20000000.0, "secs": 6.1, "received_MSps": 20.001, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 65, "gpu_pct": 10}
+{"config": {"sampleRate": 40000000.0}, "state": "created", "fs": 40000000.0, "secs": 6.1, "received_MSps": 39.998, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 109, "gpu_pct": 14}
+== Multiplier 32, Automatic Gain off
+{"config": {"sampleRate": 40000000.0, "bufferMultiplier": 32, "automaticGain": false}, "state": "created", "fs": 40000000.0, "secs": 6.1, "received_MSps": 40.004, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 129, "gpu_pct": 13}
+ 15:51:07 up 14:26,  1 user,  load average: 1.38, 1.15, 1.63
+== two channels at 40 MS/s, Batches 8, Multiplier 32 (no display: the Spectrum Analyzer takes one channel)
+{"config": {"channels": 2, "sampleRate": 40000000.0, "numberOfBatches": 8, "bufferMultiplier": 32}, "state": "created", "fs": 40000000.0, "secs": 8.2, "received_MSps": 79.985, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 200.0, "cpu_pct_core": 71, "gpu_pct": 2}
+== back to one
+{"config": {"channels": 1}, "state": "created", "fs": 40000000.0, "secs": 5.1, "received_MSps": 40.0, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 110, "gpu_pct": 13}

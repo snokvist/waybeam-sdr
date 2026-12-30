@@ -1,15 +1,19 @@
 # CyberEther with the `wsdr` SoapySDR driver
 
-_Tested 2026-12-30: CyberEther 2.1.0 (AppImage, x86-64), our driver at 4d8996a, one RTL8812BU on USB 3, Ubuntu 26.04, Ryzen 5 7640HS
-with its Radeon 760M (Vulkan). Receive only. No driver change has been made yet: this is the report before the fixes._
+_Tested 2026-12-30: CyberEther 2.1.0 (AppImage, x86-64), one RTL8812BU on USB 3, Ubuntu 26.04, Ryzen 5 7640HS with its Radeon 760M
+(Vulkan). Receive only. "Before" is our driver at 4d8996a, "after" is with the five fixes below._
 
 ## In short
 
-- **It runs, but with the driver as it is the display gets 0 to 20 % of the samples, and SDR Sweep stops with an error.** The driver
-  delivers everything. Its timestamps wobble by a few samples, and CyberEther takes each forward step of half a sample as lost data.
-- **Without the timestamps** (a throwaway copy of the driver) 2.5 to 20 MS/s show 100 %, and 40 MS/s ran its last 6 minutes of 10 without a loss.
-- **Until that is fixed:** SDR block with **Batches 1, Buffer Multiplier 64, Automatic Gain off**. On a quiet PC that shows 100 % at 40 MS/s;
-  over 10 minutes on a busy one 99.4 %. Sweeps have no workaround.
+- **It works with CyberEther's own settings.** Shown at 2.5 to 40 MS/s: 100 % at each rate (before: 0 to 20 %). SDR Sweep runs (before: it
+  stopped with an error). A saved flowgraph finds the adapter at USB 2 and USB 3
+  (CyberEther at USB 2: seen, no log kept).
+- **At 40 MS/s raise Buffer Multiplier to 32:** 52 ms of room instead of 6.5. It helps over short pauses only: on a PC that stays busy samples
+  were lost with 32 too (below), and the two were not compared under the same load.
+- **Buffer Loss after a rate change is CyberEther's own:** its chain stops for a moment while our samples keep coming, and the figure counts from
+  the start of the stream, so the burst stays in it and only fades (8.4 % at 20 MS/s and 10.7 % at
+  40, 4 s after the change; `after-live.txt`). Nothing more was lost in the seconds after that; in an earlier run on a
+  busier PC (load 4.5) 40 MS/s with Multiplier 4 went on losing a little (no log kept). Changing Buffer Multiplier starts it again at 0.
 
 ## Install
 
@@ -25,19 +29,54 @@ with its Radeon 760M (Vulkan). Receive only. No driver change has been made yet:
    sha256sum CyberEther-linux-x64.AppImage   # 9b409c15d0d42492452fd7eeed10979fbed5589e10afab3dbd8175fc2e5d40e4
    chmod +x CyberEther-linux-x64.AppImage
    ```
-3. The 8812BU to USB 3, once after each plugging in (bus and port as `lsusb -t` shows them):
+3. Start it. `WSDR_USB3=1` switches an 8812BU to USB 3 as it is opened (it comes up at USB 2 after every plug-in; by hand:
+   `build-soapy/wsdr_usbmode --bus 1 --port 1 --to 3`, bus and port as `lsusb -t` shows them).
    ```sh
-   build-soapy/wsdr_usbmode --bus 1 --port 1 --to 3
+   WSDR_USB3=1 SOAPY_SDR_PLUGIN_PATH=$PWD/build-soapy ./CyberEther-linux-x64.AppImage
    ```
-4. Start it, add an **SDR** block, pick the adapter under Device, and connect a **Spectrum Analyzer**. Or open
-   [`wsdr-viewer.yml`](../evidence/cyberether/wsdr-viewer.yml), which has the settings above, and pick the adapter there.
-   ```sh
-   SOAPY_SDR_PLUGIN_PATH=$PWD/build-soapy ./CyberEther-linux-x64.AppImage
-   ```
+4. Add an **SDR** block, pick the adapter under Device, and connect a **Spectrum Analyzer**. Or open
+   [`wsdr-viewer.yml`](../evidence/cyberether/wsdr-viewer.yml): 40 MS/s, Buffer Multiplier 32, the only 8812BU plugged in.
 
 One program at a time can hold the adapter. For the source at the same version: `git clone --branch v2.1.0 https://github.com/luigifcruz/CyberEther`.
 
-## Results
+## The five fixes
+
+One commit each on this branch, each with an adversarial review and its corrections in it. One 8812BU, USB 3.
+
+| # | Fix | Before | After | Evidence |
+|---|---|---|---|---|
+| 1 | **Steady timestamps** (`run_clock.h`): counted from the samples, drawn towards the clock by at most 0.2 samples a bank (faster only backwards, after a first bank read late) | 1203 false jumps a second at 40 MS/s (`probe.txt`); 0 to 20 % shown | 0 jumps; 100 % shown; a real hole keeps its length (732 banks) | `after-probe.txt`, `after-rates.txt`, `after-gap.txt` |
+| 2 | **AGC never on the 20 MHz channel**, whatever `setBandwidth` asks | with a 20 MHz bandwidth, frozen runs a second: 52 to 63 at 20 MS/s, 59 to 62 at 40, 58 to 82 at 10 (three rounds; 56 to 530 at 20 in four earlier ones) | 0 in all nine, and in the four earlier ones; in another earlier 6 s at 10 MS/s there was 1 (no log kept) | `after-agc.txt` |
+| 3 | **A stable `serial`:** `8812BU`, or `8812BU-0000:65:00.3-1` with several | saved flowgraph "not connected" after USB 3 to 2 | the same serial opens at both | `after-open.txt`, `after-rates.txt` |
+| 4 | **Faster start after a stop:** no 30 ms wait, 2 ms drain | 94 ms a hop | 34 to 35 ms a hop; 1500 random restarts without a fault | `after-probe.txt`, `after-churn.txt` |
+| 5 | **`WSDR_USB3=1`:** opening switches an 8812BU to USB 3 | 2.5 MS/s at most after a plug-in, until `wsdr_usbmode` | opens at USB 3 in 2.2 s | `after-open.txt` |
+
+| In CyberEther, with all five | Result | Evidence |
+|---|---|---|
+| 2.5 / 5 / 10 / 20 / 40 MS/s at its defaults (Batches 8, Multiplier 4, Automatic Gain on) | from 2 s after each change: 100 % shown, 0 lost; CPU 16 / 28 / 42 / 65 / 109 % of a core | `after-rates.txt` |
+| 40 MS/s for 10 minutes, Multiplier 32 | 100.0 % shown in all 40 windows, 0 lost, 0 gaps; 114 % CPU, 13 % GPU, load 1.4 to 3.1 | `soak-after.txt` |
+| Both channels at 40 MS/s | 2 x 40 MS/s, 0 lost, 71 % CPU (no display) | `after-rates.txt` |
+| 16 changes of frequency, gain, AGC and rate while running | all streaming; 5075 MHz refused | `after-live.txt` |
+| Stop / start 20 times | 20 of 20, 3.8 to 4.0 s to open | `after-restarts.txt` |
+| SDR Sweep 2400-2490 MHz, 20 MS/s | 0.42 s a sweep (0.99 without timestamps, before fix 4) | `after-sweep.txt` |
+| SDR Sweep 5150-5350 MHz, 20 / 40 MS/s | 0.82 / 0.35 s (2.24 / 1.01) | `after-sweep.txt` |
+| SDR Sweep 5150-5850 MHz, 40 MS/s | 1.4 s | `after-sweep.txt` |
+
+Other programs: `tools/soapy_check.py` at the five rates, full rate with 0 overflows, timeouts and errors (`after-soapy-check.txt`). gqrx 2.17.7 at 40 MS/s through its
+remote control: starts, five retunes (two of them between 5 and 2.4 GHz), stop and start again; the waterfall was seen running (`after-gqrx.txt`). SDR++ is not installed here: not
+tested (its call order only with a made-up USB list). `wsdr_rxtest` sweeps 5190 to 5790 MHz (120 ms slots, and
+a `set()` every 50 ms), 10 s each: 0 restarts, 0 drops (`after-rxtest-sweep.txt`). Noise level per channel (5510, 2437, 5190 MHz), old and new driver, three rounds each: medians within 0.2 dB, single
+runs up to 2.8 dB apart (`after-level.txt`; "old" there and in `after-churn.txt` is the driver before fix 4).
+
+What the fixes do not do:
+- **1:** a card whose crystal is over 24 ppm slower than the PC's clock still gets a false jump now and then. This one: about 6 ppm (from 20 s of time stamps; no log kept).
+- **2:** at 20 MS/s signals 10 to 20 MHz away fold in while the AGC is on. The ends of 5 GHz (channels 16, 17, 232, 233) have only the 20 MHz channel.
+- **3:** CyberEther compares the serial itself, so with a second 8812BU plugged in the adapter has to be picked again. Two of a kind: only tried with a made-up USB list.
+- **4:** `FastRetune` would save 5 ms more, but leaves the channel without its calibration; not used. In an earlier build of this fix the known RX-DMA stall
+  came once in 1500 restarts and cleared itself; 0 in 1500 with the old driver and 0 in 1500 with the final one. Too few to tell apart (`after-churn.txt`).
+- **5:** a port or cable without USB 3 is not tested on hardware.
+
+## Results before the fixes
 
 "Shown" is the share of the samples that reached the display. CPU is in percent of one core (this PC has 12 threads).
 Evidence is in [`evidence/cyberether/`](../evidence/cyberether/).
@@ -56,7 +95,7 @@ Evidence is in [`evidence/cyberether/`](../evidence/cyberether/).
 | Test | Driver as it is | Copy without timestamps |
 |---|---|---|
 | Listed, opens | yes, 3.8 s to open | yes |
-| 2.5 / 5 / 10 / 20 / 40 MS/s, default Batches 8: shown | **0 / 0.3 / 0.5 / 4.8 / 19.9 %** | 100 / 100 / 100 / 100 % and, on a busy PC, 91 % |
+| 2.5 / 5 / 10 / 20 / 40 MS/s, default Batches 8 (Multiplier 4; the copy at 40 MS/s with 32): shown | **0 / 0.3 / 0.5 / 4.8 / 19.9 %** | 100 / 100 / 100 / 100 % and, on a busy PC, 91 % |
 | 40 MS/s, Batches 1, Multiplier 64, 15 s | 100 %, 0 overwritten, 0 gaps | not tested |
 | 40 MS/s for 10 minutes | Batches 1, Multiplier 64: 0 gaps, 0.6 % overwritten in CyberEther's buffer, below | below |
 | CPU / GPU at 40 MS/s, one channel | 119 % / 13 % (Batches 1) | 112 % / 13 % on a quiet PC |
@@ -87,7 +126,7 @@ Its default buffer (Multiplier 4) holds 6.5 ms at 40 MS/s, and 0.8 ms with Batch
 | 5150-5350 MHz | 20 MS/s | 2.24 s |
 | 5150-5350 MHz | 40 MS/s | 1.01 s |
 
-## Your leads
+## Leads checked (as found before the fixes)
 
 | Lead | Finding |
 |---|---|
@@ -99,7 +138,7 @@ Its default buffer (Multiplier 4) holds 6.5 ms at 40 MS/s, and 0.8 ms with Batch
 | Stale banks not reported | True. CyberEther never asks for sensors, so it would not show them; it would act on an overflow. |
 | Sweeps at 20 MS/s, slow retune | **True:** 94 ms a hop at 20 MS/s for 0.05 ms of wanted samples, so about 1.9 M samples pass per hop. |
 
-## CyberEther's calls against our driver
+## CyberEther's calls against our driver (before the fixes)
 
 | Call | Ours | Gap |
 |---|---|---|
@@ -120,11 +159,11 @@ Its default buffer (Multiplier 4) holds 6.5 ms at 40 MS/s, and 0.8 ms with Batch
 
 | # | Gap | Whose | Benefit | Effort |
 |---|---|---|---|---|
-| 1 | **Timestamps wobble.** Two causes: `BankMeta::t_utc` is seconds in a double (238 ns steps: 5 samples at 20 MS/s), and `CaptureClock` moves its anchor within a run | ours | very high: the display and sweeps | small |
-| 2 | **AGC at 20 MS/s freezes the capture:** 39 to 368 times a second with CyberEther's `setBandwidth(20e6)`, 0 without it (4 of 4 pairs). CyberEther turns AGC on by default | ours | high | small |
-| 3 | **No stable `serial`** | ours | high | small |
-| 4 | **94 ms a hop.** 19 ms stop, 74 ms to the first sample. 30 ms of that is the Receiver waiting for more setter calls, 30 ms its bulk-IN drain | ours | high for sweeps | medium |
-| 5 | USB 3 switch, opt-in | ours | medium | small |
+| 1 | **Fixed. Timestamps wobble.** Two causes: `BankMeta::t_utc` is seconds in a double (238 ns steps: 5 samples at 20 MS/s), and `CaptureClock` moves its anchor within a run | ours | very high: the display and sweeps | small |
+| 2 | **Fixed. AGC at 20 MS/s freezes the capture:** 39 to 368 times a second with CyberEther's `setBandwidth(20e6)`, 0 without it (4 of 4 pairs). CyberEther turns AGC on by default | ours | high | small |
+| 3 | **Fixed. No stable `serial`** | ours | high | small |
+| 4 | **Fixed. 94 ms a hop.** 19 ms stop, 74 ms to the first sample. 30 ms of that is the Receiver waiting for more setter calls, 30 ms its bulk-IN drain | ours | high for sweeps | medium |
+| 5 | **Fixed.** USB 3 switch, opt-in | ours | medium | small |
 | 6 | 2.4 GHz range claims more than it can tune | ours, and maybe the chip | medium | small to say so; tuning between channels not tested |
 | 7 | Bandwidth list depends on the rate at open | ours | low | small |
 | 8 | No gain per path | ours; whether the chip can: not tested | low | medium |
@@ -147,13 +186,3 @@ timestamps move by `JITTER_NS` on every other read. At 10 MS/s with Batches 8 (`
 `StreamBuffer::push` marks a break wherever a timestamp is not the expected one, and `pop` discards what is left of a frame before it
 (`src/domains/io/sdr/tools/stream_buffer.cc`). The block's Buffer Loss counts only `overwrittenSamples`; the discarded and skipped ones appear
 only in the tensor attribute `radioLostSamples`. Our wobble is our fault; that nothing on the screen says so is theirs. Not reported to them yet.
-
-## Proposed fixes
-
-1. **Steady timestamps in the Soapy module.** Count in whole nanoseconds from the run's first sample, and follow the clock by less than half a
-   sample a read, so a real gap still shows. *Expected:* 100 % shown at CyberEther's defaults, and sweeps work.
-2. **Keep the 40 MHz channel for `setBandwidth(20e6)` at 20 MS/s with AGC**, as without that call. The cost: with AGC, signals 10 to 20 MHz away fold in.
-3. **A stable `serial`:** by model when one of a kind is plugged in, by physical port when there are more. Saved flowgraphs then survive USB 2 to 3.
-4. **Faster start after a stop:** no 30 ms wait, the 2 ms drain after a clean stop, and `FastRetune`. `Receiver::sweep` does the last two and
-   needs 21 ms a step at 40 MS/s (FINDINGS "Sweep steps in milliseconds"). *Expected:* roughly 30 ms a hop instead of 94, not measured.
-5. **`WSDR_USB3=1`:** the module switches an 8812BU to USB 3 before it opens it. Off by default.

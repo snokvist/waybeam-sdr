@@ -9,14 +9,14 @@ graph:
     runtime: native
     provider: generic
     config:
-      deviceString: ''  # pick the adapter in the block
+      deviceString: 'driver=soapy,serial=8812BU'  # the only one plugged in; else pick it in the block
       frequency: 5180000000
       frequencyStep: 5000000
       sampleRate: 40000000
       automaticGain: false
       manualGain: 30
-      numberOfBatches: 1
-      bufferMultiplier: 64
+      numberOfBatches: 8
+      bufferMultiplier: 32
       numberOfTimeSamples: 8192
     meta:
       node: {x: 40, y: 90, width: 340}

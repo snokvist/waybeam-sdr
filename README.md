@@ -185,7 +185,7 @@ git submodule update --init external/devourer   # pinned devourer; not --recursi
 cmake -S . -B build && cmake --build build -j
 ```
 
-This builds `wsdr_probe`, `wsdr_cu`, `wsdr_tcp`, `wsdr_rxtest`, `wsdr_usbmode`, `wsdr_hop` (sweep-step timing, FINDINGS), `iqdsp_test` and `recording_test`
+This builds `wsdr_probe`, `wsdr_cu`, `wsdr_tcp`, `wsdr_rxtest`, `wsdr_usbmode`, `wsdr_hop` (sweep-step timing, FINDINGS), `iqdsp_test`, `run_clock_test` and `recording_test`
 (offline: every recording format, written and read back). To use a devourer
 tree other than the submodule, pass `-DDEVOURER_DIR=/path/to/devourer`.
 
@@ -235,6 +235,8 @@ SOAPY_SDR_PLUGIN_PATH=$PWD/build-soapy gqrx          # device string: soapy=0,dr
 # WSDR_USB3=1 in front of it (or usb3=1 in the device string): an 8812BU at USB 2 is switched to USB 3 as it is opened
 # serial=8812BU (as SoapySDRUtil --find lists it) picks one adapter, at USB 2 or USB 3 (its bus number changes)
 # MT7922 in gqrx: soapy=0,driver=wsdr,pid=0x0616 at 2.5 to 80 MS/s
+
+# CyberEther (spectrum, waterfall, sweeps up to 40 MS/s): docs/cyberether.md
 
 # SDR++ via SoapySDR: the official builds leave its SoapySDR module out (upstream calls it deprecated), so build SDR++
 # yourself with -DOPT_BUILD_SOAPY_SOURCE=ON, then pick Source "SoapySDR" and the device by name

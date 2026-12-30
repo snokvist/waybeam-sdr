@@ -1,0 +1,20 @@
+gqrx 2.17.7, soapy=0,driver=wsdr, 40 MS/s, through its remote control
+version Gqrx 2.17.7
+DSP 0
+start RPRT 0
+DSP 1
+5190000000 RPRT 0 now 5190000000
+5230000000 RPRT 0 now 5230000000
+5510000000 RPRT 0 now 5510000000
+2437000000 RPRT 0 now 2437000000
+5190000000 RPRT 0 now 5190000000
+stop RPRT 0
+start RPRT 0
+DSP 1
+-- its log
+[INFO] wsdr: RTL8822B on USB 3, sample rates up to 40.0 MS/s
+[WARNING] wsdr: 5187.120 MHz is 2120 kHz from the nearest centre; the band edge on that side is aliased
+[WARNING] wsdr: 5227.120 MHz is 2120 kHz from the nearest centre; the band edge on that side is aliased
+[WARNING] wsdr: 5507.120 MHz is 2120 kHz from the nearest centre; the band edge on that side is aliased
+[WARNING] wsdr: 2439.880 MHz is -2120 kHz from the nearest centre; the band edge on that side is aliased
+[WARNING] wsdr: 5187.120 MHz is 2120 kHz from the nearest centre; the band edge on that side is aliased

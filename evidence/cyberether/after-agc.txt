@@ -1,0 +1,33 @@
+AGC on, 5180 MHz, 2 s each; before: the driver without fix 2; frozen_runs: 32 or more equal samples in a row
+before    rate=20e6 bw=20e6              reported_bw=18.4 frozen_runs=108 (54/s) clip=0.0000 % rms=-36.3 dBFS
+after     rate=20e6 bw=20e6              reported_bw=40.0 frozen_runs=0 (0/s) clip=0.0000 % rms=-28.0 dBFS
+before    rate=40e6 bw=20e6              reported_bw=18.4 frozen_runs=124 (62/s) clip=0.0000 % rms=-36.0 dBFS
+after     rate=40e6 bw=20e6              reported_bw=40.0 frozen_runs=0 (0/s) clip=0.0000 % rms=-36.9 dBFS
+before    rate=10e6 bw=20e6              reported_bw=10.0 frozen_runs=116 (58/s) clip=0.0000 % rms=-36.1 dBFS
+after     rate=10e6 bw=20e6              reported_bw=8.8 frozen_runs=0 (0/s) clip=0.0000 % rms=-40.5 dBFS
+before    rate=20e6 bw=20e6              reported_bw=18.4 frozen_runs=104 (52/s) clip=0.0000 % rms=-36.3 dBFS
+after     rate=20e6 bw=20e6              reported_bw=40.0 frozen_runs=0 (0/s) clip=0.0000 % rms=-39.2 dBFS
+before    rate=40e6 bw=20e6              reported_bw=18.4 frozen_runs=121 (60/s) clip=0.0000 % rms=-36.1 dBFS
+after     rate=40e6 bw=20e6              reported_bw=40.0 frozen_runs=0 (0/s) clip=0.0000 % rms=-36.2 dBFS
+before    rate=10e6 bw=20e6              reported_bw=10.0 frozen_runs=161 (80/s) clip=0.0000 % rms=-35.8 dBFS
+after     rate=10e6 bw=20e6              reported_bw=8.8 frozen_runs=0 (0/s) clip=0.0000 % rms=-41.6 dBFS
+before    rate=20e6 bw=20e6              reported_bw=18.4 frozen_runs=127 (63/s) clip=0.0000 % rms=-36.0 dBFS
+after     rate=20e6 bw=20e6              reported_bw=40.0 frozen_runs=0 (0/s) clip=0.0000 % rms=-38.1 dBFS
+before    rate=40e6 bw=20e6              reported_bw=18.4 frozen_runs=119 (59/s) clip=0.0000 % rms=-36.0 dBFS
+after     rate=40e6 bw=20e6              reported_bw=40.0 frozen_runs=0 (0/s) clip=0.0000 % rms=-40.2 dBFS
+before    rate=10e6 bw=20e6              reported_bw=10.0 frozen_runs=165 (82/s) clip=0.0000 % rms=-35.6 dBFS
+after     rate=10e6 bw=20e6              reported_bw=8.8 frozen_runs=0 (0/s) clip=0.0000 % rms=-41.8 dBFS
+
+Earlier runs, 20 MS/s unless given (f1: before fix 2; build-soapy: its first version, at 20 MS/s only)
+f1 stream CS16 ch=1 rate=20.0 agc=1 dc=0 bwcall=1 reported_bw=18.4 | ..=0.32 min_drift=-0.40 | frozen_runs=326 (163/s) clip=0.0000 % rms=-35.0 dBFS
+build-soapy stream CS16 ch=1 rate=20.0 agc=1 dc=0 bwcall=1 reported_bw=40.0 | ..=0.40 min_drift=-0.40 | frozen_runs=0 (0/s) clip=0.0000 % rms=-34.3 dBFS
+f1 stream CS16 ch=1 rate=20.0 agc=1 dc=0 bwcall=1 reported_bw=18.4 | ..=0.20 min_drift=-0.26 | frozen_runs=1013 (506/s) clip=0.0000 % rms=-32.3 dBFS
+build-soapy stream CS16 ch=1 rate=20.0 agc=1 dc=0 bwcall=1 reported_bw=40.0 | ..=0.34 min_drift=-0.32 | frozen_runs=0 (0/s) clip=0.0000 % rms=-35.4 dBFS
+f1 stream CS16 ch=1 rate=20.0 agc=1 dc=0 bwcall=1 reported_bw=18.4 | ..=0.12 min_drift=-0.20 | frozen_runs=113 (56/s) clip=0.0000 % rms=-37.2 dBFS
+build-soapy stream CS16 ch=1 rate=20.0 agc=1 dc=0 bwcall=1 reported_bw=40.0 | ..=0.24 min_drift=-0.40 | frozen_runs=0 (0/s) clip=0.0000 % rms=-34.3 dBFS
+f1 stream CS16 ch=1 rate=20.0 agc=1 dc=0 bwcall=1 reported_bw=18.4 | ..=0.24 min_drift=-0.40 | frozen_runs=1060 (530/s) clip=0.0000 % rms=-32.3 dBFS
+build-soapy stream CS16 ch=1 rate=20.0 agc=1 dc=0 bwcall=1 reported_bw=40.0 | ..=0.38 min_drift=-1645.02 | frozen_runs=0 (0/s) clip=0.0000 % rms=-38.7 dBFS
+stream CS16 ch=1 rate=20.0 agc=0 dc=0 bwcall=1 reported_bw=18.4 | ..=0.12 min_drift=-0.40 | frozen_runs=0 (0/s) clip=0.0000 % rms=-30.2 dBFS
+stream CS16 ch=1 rate=20.0 agc=0 dc=0 bwcall=0 reported_bw=18.4 | ..=0.24 min_drift=-0.24 | frozen_runs=0 (0/s) clip=0.0000 % rms=-32.0 dBFS
+stream CS16 ch=1 rate=40.0 agc=1 dc=0 bwcall=1 reported_bw=40.0 | ..=0.28 min_drift=-0.24 | frozen_runs=0 (0/s) clip=0.0000 % rms=-36.6 dBFS
+stream CS16 ch=1 rate=10.0 agc=1 dc=0 bwcall=1 reported_bw=8.8 | ..=0.21 min_drift=-0.32 | frozen_runs=0 (0/s) clip=0.0000 % rms=-35.7 dBFS

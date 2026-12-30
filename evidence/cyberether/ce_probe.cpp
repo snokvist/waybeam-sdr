@@ -2,7 +2,7 @@
 // ce_probe: what CyberEther 2.1.0's SoapySDR backend does (devices/soapy/stream.cc, sweep.cc), without CyberEther.
 // Same calls in the same order, same 16384-sample reads, same test of the timestamps. Receive only.
 //   g++ -O2 -std=c++20 ce_probe.cpp -o ce_probe -lSoapySDR
-//   ce_probe stream rate=40e6 freq=5180e6 secs=10 [ch=2] [fmt=CS16] [agc=1] [dc=0] [bw=0 (no setBandwidth)]
+//   ce_probe stream rate=40e6 freq=5180e6 secs=10 [ch=2] [fmt=CS16] [agc=1] [dc=0] [bw=0 (no setBandwidth), or Hz]
 //   ce_probe hop    rate=20e6 hops=60 list=5180e6,5200e6,... [n=4096 samples kept per hop] [settle=1e-3]
 //   ce_probe cycle  rate=40e6 n=20            (deactivate/close/setup/activate)
 #include <SoapySDR/Device.hpp>
@@ -70,7 +70,7 @@ int main(int argc, char **argv) {
   auto *d = SoapySDR::Device::make(o["args"]);
   if (o["dc"] == "0") d->setDCOffsetMode(SOAPY_SDR_RX, 0, false);
   for (size_t c = 0; c < ch; c++) d->setSampleRate(SOAPY_SDR_RX, c, rate);
-  if (o["bw"] == "1") for (size_t c = 0; c < ch; c++) d->setBandwidth(SOAPY_SDR_RX, c, rate);
+  if (o["bw"] != "0") for (size_t c = 0; c < ch; c++) d->setBandwidth(SOAPY_SDR_RX, c, o["bw"] == "1" ? rate : std::stod(o["bw"]));
   for (size_t c = 0; c < ch; c++) d->setFrequency(SOAPY_SDR_RX, c, std::stod(o["freq"]));
   for (size_t c = 0; c < ch; c++) d->setGainMode(SOAPY_SDR_RX, c, o["agc"] == "1");
   if (o["agc"] != "1") for (size_t c = 0; c < ch; c++) d->setGain(SOAPY_SDR_RX, c, std::stod(o["gain"]));
