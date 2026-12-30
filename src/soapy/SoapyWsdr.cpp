@@ -20,7 +20,8 @@
 // What the client sees:
 //   frequency    a double, so 5 GHz needs no tricks; snapped to the 5 MHz synthesizer grid
 //                (2.4 GHz ch1..14, 5 GHz ch16..233), the residual (<= 2.5 MHz) shifted digitally
-//   sample rate  Realtek: native LA rates, no resampling: 2.5 / 5 MS/s on USB 2; on USB 3 also 10 / 20 / 40 MS/s.
+//   sample rate  Realtek: native LA rates, no resampling: 2.5 / 5 MS/s on USB 2 (5 only if the link measures fast
+//                enough at open); on USB 3 also 10 / 20 / 40 MS/s.
 //                At 40 MS/s the radio runs at 40 MHz channel width with the vendor 40 MHz RX DFIR, so
 //                the whole +-20 MHz is real (bandwidth 40 MHz; setBandwidth <= 25 MHz forces the 20 MHz
 //                path). Below 40 MS/s the band is the BW20 DFIR (bandwidth min(rate, 18.4 MHz);
@@ -38,8 +39,8 @@
 //                to share it (SoapySDR allows that) can't in the open that switches
 //   8812CU       USB 2 only here: 2.5 / 5 MS/s, 20 MHz path. On 2.4 GHz some frequencies are out of its reach at these rates
 //                (it tunes to channel centres: 2478 MHz is 6 from the nearest). With WSDR_GAPPED=1 in the environment, or gapped=1
-//                in the device string, the rates up to 40 MS/s that USB 2 is too slow for are offered too (on an 8812EU, and an
-//                8812BU at USB 2, as well: not tried): pieces of 8192 samples, about 2 ms apart, each with its time. For sweeps
+//                in the device string, the rates up to 40 MS/s that USB 2 is too slow for are offered too (on an 8812BU at
+//                USB 2 as well; on an 8812EU too, not tried): pieces of 8192 samples, about 2 ms apart, each with its time. For sweeps
 //                and spectra; no use to a receiver. A program that needs longer pieces gets none: docs/cyberether.md. Off by default.
 //   MT7922       40 MS/s (the default) and, made from it on the host, 20, 10, 5, 2.5 MS/s on both channels (one alone: half the load), or
 //                80 MS/s on one (a stream of both is refused there), 2390-2500,
