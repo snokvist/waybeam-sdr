@@ -826,7 +826,8 @@ One unit, desktop, USB 3 and USB 2 alike (`wsdr_probe shipbench`, 200 reps each)
   latest a bank finished shipping (end_us, from its due time) x 1.08 fits the 1618 us budget. The margin
   is the Cardputer's: a continuous run's slowest bank over minutes was 4.7 % over the probe's. The
   Cardputer measures ~1740 us and gets 2.5 MS/s (5 MS/s and up gapped); a desktop's USB 2 port (1465-1484
-  us continuous, Phase 5: x 1.08 = 1603 us) keeps 5 MS/s, not re-measured since. USB 3 is not measured
+  us continuous, Phase 5: x 1.08 = 1603 us) keeps 5 MS/s. Not every one: on another day (2026-12-30, bus 1 port 1, `evidence/cyberether/after-replug.txt`) the probe
+  gave 1545-1552 us in four opens, x 1.08 = 1669-1676, so 2.5 MS/s. USB 3 is not measured
   (a 40 MS/s bank has ~3 us to spare). Another adapter streaming on the same USB 2 bus or hub during the
   probe slows both; `Receiver::limit_continuous()` caps the rate without measuring around that.
 

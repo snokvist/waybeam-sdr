@@ -7,7 +7,7 @@ _Tested 2026-12-30: CyberEther 2.1.0 (AppImage, x86-64), one RTL8812BU on USB 3,
 
 - **It works with CyberEther's own settings.** Shown at 2.5 to 40 MS/s: 100 % at each rate (before: 0 to 20 %). SDR Sweep runs (before: it
   stopped with an error). A saved flowgraph finds the adapter at USB 2 and USB 3
-  (CyberEther at USB 2: seen, no log kept).
+  (`after-replug.txt`).
 - **At 40 MS/s raise Buffer Multiplier to 32:** 52 ms of room instead of 6.5. It helps over short pauses only: on a PC that stays busy samples
   were lost with 32 too (below), and the two were not compared under the same load.
 - **SDR Sweep on USB 2 (8812CU): start CyberEther with `WSDR_GAPPED=1`, and set Settling Time to 0.001 ms.** At 5 MS/s the 8812CU doesn't reach every
@@ -20,7 +20,7 @@ _Tested 2026-12-30: CyberEther 2.1.0 (AppImage, x86-64), one RTL8812BU on USB 3,
   | 0.001 ms | 10 kHz with Dwell 4: works | 10 kHz with Dwell 1: works |
 
   Finer or longer than that may still stop. (`cu-gapped-limits.txt`, `cu-gapped-cyberether.txt`; what it shows at 2478 MHz: `cu-where.txt`.) At 20 MS/s the lowest 2 MHz, 2400 to 2402, are still wrong
-  (calculated); whether 40 MS/s has them right the measurement could not tell. Not for the SDR block: it would show gaps. An 8812BU at USB 2 and an 8812EU: not tried.
+  (calculated); whether 40 MS/s has them right the measurement could not tell. Not for the SDR block: it would show gaps. An 8812BU at USB 2 gains about as much (below). An 8812EU: not tried.
 - **Buffer Loss after a rate change is CyberEther's own:** its chain stops for a moment while our samples keep coming, and the figure counts from
   the start of the stream, so the burst stays in it and only fades (8.4 % at 20 MS/s and 10.7 % at
   40, 4 s after the change; the 10.7 % includes the burst at 20 MS/s before it; `after-live.txt`). Nothing more was lost in the seconds after that; in an earlier run on a
@@ -199,6 +199,20 @@ What they showed that is not good yet:
   selection"); against an 8812BU at the same moments, around 2437 and 5190 MHz, that did not show (no log kept).
 - **MT7922, two channels at 80 MS/s:** accepted, but channel 1 is all zeros (`mt7922-two-channels.txt`). As designed (the card streams one antenna there), but
   nothing in CyberEther says so.
+
+**An 8812BU at USB 2, and both Realtek adapters once more** with the driver as merged (7a66af6), after a replug: no sample lost, and no false time jump at each one's
+highest rate (`after-replug.txt`):
+
+| Test | 8812BU, USB 2 | 8812BU, USB 3 | 8812CU |
+|---|---|---|---|
+| Rates, 100 % shown (at USB 3 with Multiplier 32) | 2.5 MS/s, the only one offered on this port | 10, 20, 40 MS/s | 2.5, 5 MS/s |
+| SDR Sweep 2400-2490 MHz | 7.7 s | 0.42 s | 8.8 s |
+| The same with `WSDR_GAPPED=1`, Settling Time 0.001 ms: 20 / 40 MS/s | 2.0 / 1.1 s | - | 2.2 / 0.9 s |
+| SDR Sweep 5150-5350 MHz, with the option: 20 / 40 MS/s | 3.6 s / not tested | 0.82 s without it | 5.3 / 2.4 s |
+| Random restarts | not tested | 300, 0 faults | 200, 0 faults |
+| Both at once, in two SDR blocks, 2 x 10 s | not tested | 40 MS/s, 100 % shown | 5 MS/s, 99.9 and 100 % shown |
+
+At USB 2 this port is a little too slow for 5 MS/s with the driver's margin (README, note 3); the driver before #131 offered 2.5 MS/s there too.
 
 **The MT7922 without the kernel module** (`mediatek/tools/vfio.sh up`, real-time rights given; `mt7922-vfio-soapy.txt`, `mt7922-vfio-cyberether.txt`)
 passed the same tests, in about 7 minutes of receiving, and the card went back to Wi-Fi afterwards:

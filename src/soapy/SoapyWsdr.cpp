@@ -38,8 +38,8 @@
 //                to share it (SoapySDR allows that) can't in the open that switches
 //   8812CU       USB 2 only here: 2.5 / 5 MS/s, 20 MHz path. On 2.4 GHz some frequencies are out of its reach at these rates
 //                (it tunes to channel centres: 2478 MHz is 6 from the nearest). With WSDR_GAPPED=1 in the environment, or gapped=1
-//                in the device string, the rates up to 40 MS/s that USB 2 is too slow for are offered too (on an 8812EU, and an
-//                8812BU at USB 2, as well: not tried): pieces of 8192 samples, about 2 ms apart, each with its time. For sweeps
+//                in the device string, the rates up to 40 MS/s that USB 2 is too slow for are offered too (on an 8812BU at
+//                USB 2 as well; on an 8812EU too, not tried): pieces of 8192 samples, about 2 ms apart, each with its time. For sweeps
 //                and spectra; no use to a receiver. A program that needs longer pieces gets none: docs/cyberether.md. Off by default.
 //   MT7922       40 MS/s (the default) and, made from it on the host, 20, 10, 5, 2.5 MS/s on both channels (one alone: half the load), or
 //                80 MS/s on one (a stream of both is refused there), 2390-2500,

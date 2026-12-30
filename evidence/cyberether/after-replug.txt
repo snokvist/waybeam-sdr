@@ -1,0 +1,46 @@
+Trials of main 7a66af6 on 2026-12-30, right after both adapters had been unplugged and plugged in again. PC lightly loaded.
+soapy_check.py --seconds 5: average rate and faults of its three segments. CyberEther 2.1.0 without a window, 6 s each, from 2 s after the change.
+== RTL8812BU, USB 2
+soapy_check 2.5e6: 2501677 S/s, 0 overflows, 0 timeouts, 0 errors; 2411666 S/s, 0 overflows, 0 timeouts, 0 errors; 2502865 S/s, 0 overflows, 0 timeouts, 0 errors; 
+soapy_check 5e6: 2501626 S/s, 0 overflows, 0 timeouts, 0 errors; 2411873 S/s, 0 overflows, 0 timeouts, 0 errors; 2502816 S/s, 0 overflows, 0 timeouts, 0 errors; 
+time stamps 5e6: avg=2.5027 MS/s over=0 time_jumps=0 
+{"config": {"sampleRate": 2500000.0, "bufferMultiplier": 4}, "state": "created", "fs": 2500000.0, "secs": 6.1, "received_MSps": 2.5, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 16, "gpu_pct": 9}
+{"config": {"sampleRate": 5000000.0, "bufferMultiplier": 4}, "state": "created", "fs": 2500000.0, "secs": 6.1, "received_MSps": 2.5, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 17, "gpu_pct": 9}
+== RTL8812CU, USB 2
+soapy_check 2.5e6: 2501705 S/s, 0 overflows, 0 timeouts, 0 errors; 2360828 S/s, 0 overflows, 0 timeouts, 0 errors; 2502882 S/s, 0 overflows, 0 timeouts, 0 errors; 
+soapy_check 5e6: 5001719 S/s, 0 overflows, 0 timeouts, 0 errors; 4714200 S/s, 0 overflows, 0 timeouts, 0 errors; 5003063 S/s, 0 overflows, 0 timeouts, 0 errors; 
+time stamps 5e6: avg=5.0028 MS/s over=0 time_jumps=0 
+{"config": {"sampleRate": 2500000.0, "bufferMultiplier": 4}, "state": "created", "fs": 2500000.0, "secs": 6.1, "received_MSps": 2.5, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 18, "gpu_pct": 9}
+{"config": {"sampleRate": 5000000.0, "bufferMultiplier": 4}, "state": "created", "fs": 5000000.0, "secs": 6.2, "received_MSps": 4.998, "radio_lost": 0, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 22, "gpu_pct": 7}
+== the slowest of open()'s 64 gapped banks (RxCaps::ship_us), RTL8812BU, USB 2, bus 1 port 1, four opens (from the terminal)
+1552, 1546, 1552, 1545 us: 2.5 MS/s is the fastest rate offered each time; with gapped=1: 2.5, 5, 10, 20, 40. The driver of 4d8996a: 2.5 too
+== CyberEther's SDR Sweep, 20 kHz, dwell 1
+8812BU, USB 2, option off
+  2400-2490 MHz, rate auto, settling default ms: created, 3 sweeps, s each [7.74, 7.74, 7.76] at 2.5 MS/s
+8812BU, USB 2, WSDR_GAPPED=1
+  2400-2490 MHz, rate auto, settling 0.001 ms: created, 4 sweeps, s each [2.05, 2.04, 2.04] at 20.0 MS/s
+  5150-5350 MHz, rate auto, settling 0.001 ms: created, 3 sweeps, s each [3.6, 3.61, 3.61] at 20.0 MS/s
+  2400-2490 MHz, rate 40, settling 0.001 ms: created, 6 sweeps, s each [1.07, 1.07, 1.08] at 40.0 MS/s
+8812CU, option off
+  2400-2490 MHz, rate auto, settling default ms: created, 2 sweeps, s each [8.82, 8.81] at 5.0 MS/s
+8812CU, WSDR_GAPPED=1
+  2400-2490 MHz, rate auto, settling 0.001 ms: created, 3 sweeps, s each [2.19, 2.19, 2.19] at 20.0 MS/s
+  5150-5350 MHz, rate auto, settling 0.001 ms: created, 2 sweeps, s each [5.31, 5.31] at 20.0 MS/s
+  5150-5350 MHz, rate 40, settling 0.001 ms: created, 3 sweeps, s each [2.44, 2.43, 2.44] at 40.0 MS/s
+  2400-2490 MHz, rate 40, settling 0.001 ms: created, 8 sweeps, s each [0.9, 0.9, 0.9] at 40.0 MS/s
+8812BU, USB 3, option off
+  2400-2490 MHz, rate auto, settling default ms: created, 13 sweeps, s each [0.42, 0.42, 0.48] at 20.0 MS/s
+  5150-5350 MHz, rate auto, settling default ms: created, 8 sweeps, s each [0.82, 0.82, 0.82] at 20.0 MS/s
+  5150-5850 MHz, rate auto, settling default ms: created, 3 sweeps, s each [2.98, 2.98, 2.98] at 20.0 MS/s
+== random restarts (ce_churn.cpp, seed 7; the 8812BU at USB 3)
+8812BU: rounds 300, without samples 0, overflows 0, errors 0; first sample ms p50 16.7 p95 122.6 max 124.3; stop ms p50 11.0 max 19.4
+8812BU: fault messages: 0
+8812CU: rounds 200, without samples 0, overflows 0, errors 0; first sample ms p50 191.6 p95 193.6 max 195.3; stop ms p50 33.0 max 37.2
+8812CU: fault messages: 0
+== RTL8812BU, USB 3, switched by WSDR_USB3=1 at the first open that asked for it, after the runs at USB 2 (2.1 s); from the terminal
+soapy_check 20e6: 20001748 S/s, 0 overflows, 0 timeouts, 0 errors; 19757243 S/s, 0 overflows, 0 timeouts, 0 errors; 20003436 S/s, 0 overflows, 0 timeouts, 0 errors;
+soapy_check 40e6: 40002281 S/s, 0 overflows, 0 timeouts, 0 errors; 39535263 S/s, 0 overflows, 0 timeouts, 0 errors; 40003683 S/s, 0 overflows, 0 timeouts, 0 errors;
+time stamps 40e6: avg=40.0038 MS/s over=0 time_jumps=0
+CyberEther, Multiplier 32: 10, 20 and 40 MS/s: received 10.007, 20.002, 40.003; shown 100.0 % each; radio_lost, radio_gaps, buffer_lost 0
+== both in one CyberEther (wsdr-two.yml), 2 x 10 s; from the terminal
+8812BU: 40.0 MS/s, received 40.00 and 39.99, shown 100.0 and 100.0 %, lost 0; 8812CU: 5.0 MS/s, received 5.00 and 5.00, shown 99.9 and 100.0 %, lost 0
