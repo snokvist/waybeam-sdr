@@ -48,6 +48,8 @@ _Tested 2026-12-30: CyberEther 2.1.0 (AppImage, x86-64), one RTL8812BU on USB 3,
 4. Add an **SDR** block, pick the adapter under Device, and connect a **Spectrum Analyzer**. Or open
    [`wsdr-viewer.yml`](../evidence/cyberether/wsdr-viewer.yml): 40 MS/s, Buffer Multiplier 32, the only 8812BU plugged in.
 
+Two demos to start from, Wi-Fi at 40 MS/s and ExpressLRS at 80 MS/s: [`examples/cyberether`](../examples/cyberether/README.md).
+
 One program at a time can hold the adapter. For the source at the same version: `git clone --branch v2.1.0 https://github.com/luigifcruz/CyberEther`.
 
 ## The five fixes

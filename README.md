@@ -238,7 +238,7 @@ SOAPY_SDR_PLUGIN_PATH=$PWD/build-soapy gqrx          # device string: soapy=0,dr
 # serial=8812BU (as SoapySDRUtil --find lists it) picks one adapter, at USB 2 or USB 3 (its bus number changes)
 # MT7922 in gqrx: soapy=0,driver=wsdr,pid=0x0616 at 2.5 to 80 MS/s
 
-# CyberEther (spectrum, waterfall, sweeps up to 40 MS/s): docs/cyberether.md
+# CyberEther (spectrum, waterfall, sweeps up to 40 MS/s): docs/cyberether.md; two demos, Wi-Fi at 40 MS/s and ExpressLRS at 80: examples/cyberether
 
 # SDR++ via SoapySDR: the official builds leave its SoapySDR module out (upstream calls it deprecated), so build SDR++
 # yourself with -DOPT_BUILD_SOAPY_SOURCE=ON, then pick Source "SoapySDR" and the device by name
@@ -416,8 +416,8 @@ on USB 3 (`wsdr_usbmode --to 3`).
 
 ## License
 
-The code in `src/` and `tools/` is GPL-2.0-only ([LICENSE](LICENSE)), matching devourer, which it links, but for
-`src/mt7921_sdr_ioctl.h` (BSD-3-Clause-Clear, as the header it includes);
+The code in `src/`, `tools/` and `examples/` is GPL-2.0-only ([LICENSE](LICENSE)), matching devourer, which it links, but for
+`src/mt7921_sdr_ioctl.h` (BSD-3-Clause-Clear, as the header it includes) and `examples/cyberether/wifi_decoder.py` (MIT, CyberEther's);
 `mediatek/` has its own licences: the kernel driver is BSD-3-Clause-Clear, the rest there MIT ([mediatek/LICENSE](mediatek/LICENSE)); it comes from
 [unstablerobotgf/mt7922-sdr](https://github.com/unstablerobotgf/mt7922-sdr). No vendor firmware there either ([mediatek/FIRMWARE-POLICY.md](mediatek/FIRMWARE-POLICY.md)). Vendor firmware and
 driver files are extracted locally into `vendor/` by `tools/extract_vendor_fw.sh` and are never

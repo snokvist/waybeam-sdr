@@ -1,0 +1,23 @@
+examples/cyberether, elrs-80ms.yml in CyberEther 2.1.0 on an MT7922 (vfio-pci) at 80 MS/s, gain 30, 2026-12-30: a real ExpressLRS radio nearby, once a second.
+From 3 to 10 s and from 19 s on the radio was silent (its owner may have switched it; after 19 s the waterfall had no hops either).
+ 0 s: 500 Hz, heard 94 %, 47.5 dB over the noise, 27190 packets | scanner 40 % of a core, left out 0 %
+ 1 s: 500 Hz, heard 94 %, 47.4 dB over the noise, 27664 packets | scanner 42 % of a core, left out 0 %
+ 2 s: 500 Hz, heard 94 %, 47.2 dB over the noise, 28161 packets | scanner 42 % of a core, left out 0 %
+ 3 s: 500 Hz, heard 53 %, 48.2 dB over the noise, 28224 packets | scanner 55 % of a core, left out 0 %
+ 4 s: 500 Hz, heard 5 %, 48.2 dB over the noise, 28224 packets | scanner 53 % of a core, left out 0 %
+ 5 s: 500 Hz, heard 0 %, 48.2 dB over the noise, 28224 packets | scanner 55 % of a core, left out 0 %
+ 6 s: 500 Hz, heard 0 %, 48.2 dB over the noise, 28224 packets | scanner 59 % of a core, left out 0 %
+ 7 s: 500 Hz, heard 0 %, 48.2 dB over the noise, 28224 packets | scanner 46 % of a core, left out 0 %
+ 8 s: 500 Hz, heard 0 %, 48.2 dB over the noise, 28224 packets | scanner 38 % of a core, left out 0 %
+ 9 s: 500 Hz, heard 0 %, 48.2 dB over the noise, 28224 packets | scanner 33 % of a core, left out 0 %
+10 s: 500 Hz, heard 0 %, 48.2 dB over the noise, 28224 packets | scanner 44 % of a core, left out 0 %
+11 s: 500 Hz, heard 42 %, 46.1 dB over the noise, 28641 packets | scanner 43 % of a core, left out 0 %
+12 s: 500 Hz, heard 89 %, 46.8 dB over the noise, 29112 packets | scanner 42 % of a core, left out 0 %
+13 s: 500 Hz, heard 94 %, 48 dB over the noise, 29581 packets | scanner 38 % of a core, left out 0 %
+14 s: 500 Hz, heard 94 %, 48.2 dB over the noise, 30058 packets | scanner 38 % of a core, left out 0 %
+15 s: 500 Hz, heard 94 %, 48 dB over the noise, 30532 packets | scanner 41 % of a core, left out 0 %
+16 s: 500 Hz, heard 94 %, 47.2 dB over the noise, 31002 packets | scanner 40 % of a core, left out 0 %
+17 s: 500 Hz, heard 94 %, 46.7 dB over the noise, 31478 packets | scanner 42 % of a core, left out 0 %
+18 s: 500 Hz, heard 94 %, 47.1 dB over the noise, 31952 packets | scanner 40 % of a core, left out 0 %
+19 s: 500 Hz, heard 59 %, 47.9 dB over the noise, 32068 packets | scanner 45 % of a core, left out 0 %
+then 10 s: {'received_MSps': 79.753, 'radio_lost': 49152, 'radio_gaps': 1, 'buffer_lost': 0, 'displayed_pct': 99.7, 'cpu_pct_core': 244}
