@@ -1,0 +1,34 @@
+ce_where.py on the RTL8812CU (5 MS/s; 20 and 40 MS/s with gapped=1), two rounds each. 40 MS/s was measured later, with the time stamps of a
+stall corrected, and with both adapters' crystals a little off (another test had moved them)
+== round 1
+ 5.0 MS/s, told 2403 MHz: follows the reference at that frequency 0.66; best at 2410 MHz, 0.84
+ 5.0 MS/s, told 2406 MHz: follows the reference at that frequency 0.91; best at 2418 MHz, 0.94
+ 5.0 MS/s, told 2412 MHz: follows the reference at that frequency 0.91; best at 2412 MHz, 0.91
+ 5.0 MS/s, told 2478 MHz: follows the reference at that frequency 0.10; best at 2464 MHz, 0.62
+ 5.0 MS/s, told 2480 MHz: follows the reference at that frequency 0.18; best at 2480 MHz, 0.18
+20.0 MS/s, told 2403 MHz: follows the reference at that frequency 0.95; best at 2420 MHz, 0.97
+20.0 MS/s, told 2406 MHz: follows the reference at that frequency 0.75; best at 2412 MHz, 0.81
+20.0 MS/s, told 2412 MHz: follows the reference at that frequency 0.86; best at 2410 MHz, 0.86
+20.0 MS/s, told 2478 MHz: follows the reference at that frequency 0.38; best at 2488 MHz, 0.43
+20.0 MS/s, told 2480 MHz: follows the reference at that frequency 0.29; best at 2480 MHz, 0.29
+== round 2
+ 5.0 MS/s, told 2403 MHz: follows the reference at that frequency 0.47; best at 2414 MHz, 0.65
+ 5.0 MS/s, told 2406 MHz: follows the reference at that frequency 0.82; best at 2408 MHz, 0.84
+ 5.0 MS/s, told 2412 MHz: follows the reference at that frequency 0.70; best at 2412 MHz, 0.70
+ 5.0 MS/s, told 2478 MHz: follows the reference at that frequency 0.03; best at 2464 MHz, 0.70
+ 5.0 MS/s, told 2480 MHz: follows the reference at that frequency 0.08; best at 2472 MHz, 0.11
+20.0 MS/s, told 2403 MHz: follows the reference at that frequency 0.54; best at 2412 MHz, 0.79
+20.0 MS/s, told 2406 MHz: follows the reference at that frequency 0.75; best at 2414 MHz, 0.82
+20.0 MS/s, told 2412 MHz: follows the reference at that frequency 0.82; best at 2410 MHz, 0.82
+20.0 MS/s, told 2478 MHz: follows the reference at that frequency 0.34; best at 2472 MHz, 0.39
+20.0 MS/s, told 2480 MHz: follows the reference at that frequency 0.39; best at 2480 MHz, 0.39
+== 40 MS/s, round 1
+40.0 MS/s, told 2401 MHz: follows the reference at that frequency 0.59; best at 2420 MHz, 0.89
+40.0 MS/s, told 2403 MHz: follows the reference at that frequency 0.60; best at 2418 MHz, 0.83
+40.0 MS/s, told 2478 MHz: follows the reference at that frequency 0.72; best at 2478 MHz, 0.72
+40.0 MS/s, told 2480 MHz: follows the reference at that frequency 0.31; best at 2480 MHz, 0.31
+== round 2
+40.0 MS/s, told 2401 MHz: follows the reference at that frequency 0.61; best at 2418 MHz, 0.82
+40.0 MS/s, told 2403 MHz: follows the reference at that frequency 0.62; best at 2418 MHz, 0.78
+40.0 MS/s, told 2478 MHz: follows the reference at that frequency 0.66; best at 2488 MHz, 0.67
+40.0 MS/s, told 2480 MHz: follows the reference at that frequency 0.38; best at 2480 MHz, 0.38

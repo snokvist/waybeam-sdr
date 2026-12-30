@@ -10,6 +10,17 @@ _Tested 2026-12-30: CyberEther 2.1.0 (AppImage, x86-64), one RTL8812BU on USB 3,
   (CyberEther at USB 2: seen, no log kept).
 - **At 40 MS/s raise Buffer Multiplier to 32:** 52 ms of room instead of 6.5. It helps over short pauses only: on a PC that stays busy samples
   were lost with 32 too (below), and the two were not compared under the same load.
+- **SDR Sweep on USB 2 (8812CU): start CyberEther with `WSDR_GAPPED=1`, and set Settling Time to 0.001 ms.** At 5 MS/s the 8812CU doesn't reach every
+  frequency of 2.4 GHz (2475 to 2481 MHz, for one: it shows another one there). With the option CyberEther sweeps at 20 MS/s, 2400 to 2490 MHz in 2.2 s instead of
+  8.7 s; with Capture Rate at 40 MS/s in 0.9 s. The samples come in pieces of 8192, and CyberEther gives up when a hop needs more in one piece:
+
+  | Settling Time | 20 MS/s (its own choice) | 40 MS/s |
+  |---|---|---|
+  | default | 10 kHz with Dwell 1 or 2, 20 kHz with 4, 5 kHz with 1: work; 10 kHz with 4: stops | Dwell 1: 20 kHz works, 10 kHz stops |
+  | 0.001 ms | 10 kHz with Dwell 4: works | 10 kHz with Dwell 1: works |
+
+  Finer or longer than that may still stop. (`cu-gapped-limits.txt`, `cu-gapped-cyberether.txt`; what it shows at 2478 MHz: `cu-where.txt`.) At 20 MS/s the lowest 2 MHz, 2400 to 2402, are still wrong
+  (calculated); whether 40 MS/s has them right the measurement could not tell. Not for the SDR block: it would show gaps. An 8812BU at USB 2 and an 8812EU: not tried.
 - **Buffer Loss after a rate change is CyberEther's own:** its chain stops for a moment while our samples keep coming, and the figure counts from
   the start of the stream, so the burst stays in it and only fades (8.4 % at 20 MS/s and 10.7 % at
   40, 4 s after the change; the 10.7 % includes the burst at 20 MS/s before it; `after-live.txt`). Nothing more was lost in the seconds after that; in an earlier run on a

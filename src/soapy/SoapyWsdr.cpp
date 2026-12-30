@@ -36,7 +36,11 @@
 //                device string, opening it switches it to USB 3 first (usbmode.h; 0.7 s more, once per plug-in). Off by default.
 //                Its bus number changes with that: pick it by serial=, not bus=. A program that opens the same adapter twice
 //                to share it (SoapySDR allows that) can't in the open that switches
-//   8812CU       USB 2 only here: 2.5 / 5 MS/s, 20 MHz path.
+//   8812CU       USB 2 only here: 2.5 / 5 MS/s, 20 MHz path. On 2.4 GHz some frequencies are out of its reach at these rates
+//                (it tunes to channel centres: 2478 MHz is 6 from the nearest). With WSDR_GAPPED=1 in the environment, or gapped=1
+//                in the device string, the rates up to 40 MS/s that USB 2 is too slow for are offered too (on an 8812EU, and an
+//                8812BU at USB 2, as well: not tried): pieces of 8192 samples, about 2 ms apart, each with its time. For sweeps
+//                and spectra; no use to a receiver. A program that needs longer pieces gets none: docs/cyberether.md. Off by default.
 //   MT7922       40 MS/s (the default) and, made from it on the host, 20, 10, 5, 2.5 MS/s on both channels (one alone: half the load), or
 //                80 MS/s on one (a stream of both is refused there), 2390-2500,
 //                5150-6440 MHz (the MT7921 to 5945); gain element "RF", 0..41.3 dB (mt_chip.h)
@@ -260,7 +264,7 @@ private:
 };
 
 SoapySDR::KwargsList find_wsdr(const SoapySDR::Kwargs &args);
-bool asks_usb3(const SoapySDR::Kwargs &args);
+bool asks(const SoapySDR::Kwargs &args, const char *key, const char *env);
 SoapySDR::Kwargs to_usb3(const SoapySDR::Kwargs &k);
 
 class SoapyWsdr : public SoapySDR::Device {
@@ -269,6 +273,7 @@ public:
     RxSettings initial; // (2.5 MS/s; the MediaTek cards 40)
     if (args.count("freq"))
       initial.freq = std::stod(args.at("freq"));
+    _gapped = initial.allow_gapped = asks(args, "gapped", "WSDR_GAPPED");
     uint16_t pid = kPid8812bu;
     SoapySDR::Kwargs at = args; // which adapter
     const bool named = args.count("serial") && !args.at("serial").empty();
@@ -282,7 +287,7 @@ public:
             at[key] = found.front().at(key);
     }
     bool switched = false;
-    if (asks_usb3(args)) {
+    if (asks(args, "usb3", "WSDR_USB3")) {
       const auto found = find_wsdr(at);
       if (!found.empty() && found.front().at("pid") == "0xb812" && found.front().at("usb") == "2") {
         const SoapySDR::Kwargs k = to_usb3(found.front());
@@ -321,6 +326,8 @@ public:
       _tx_rate = std::min(5e6, _caps.tx_rate_exact ? _caps.tx_rate_best : _caps.tx_rate_max);
     SoapySDR::logf(SOAPY_SDR_INFO, "wsdr: %s on %s, sample rates up to %.1f MS/s", _caps.chip.c_str(), link(),
                    Receiver::rate_of(_caps.min_rate_sel) / 1e6);
+    if (fastest() < _caps.min_rate_sel)
+      SoapySDR::logf(SOAPY_SDR_INFO, "wsdr: gapped: up to %.0f MS/s too, in pieces of 8192 samples with time missing between them", Receiver::rate_of(fastest()) / 1e6);
   }
 
   ~SoapyWsdr() override { stop_worker(); }
@@ -708,7 +715,7 @@ public:
       return;
     }
     int rs = _caps.max_rate_sel;
-    for (int r = rs; r >= _caps.min_rate_sel; r--)
+    for (int r = rs; r >= fastest(); r--)
       if (std::abs(rate - Receiver::rate_of(r)) < std::abs(rate - Receiver::rate_of(rs)))
         rs = r;
     if (std::abs(rate - Receiver::rate_of(rs)) > 1)
@@ -731,7 +738,7 @@ public:
       return v;
     }
     std::vector<double> v;
-    for (int r = _caps.max_rate_sel; r >= _caps.min_rate_sel; r--)
+    for (int r = _caps.max_rate_sel; r >= fastest(); r--)
       v.push_back(Receiver::rate_of(r));
     return v;
   }
@@ -739,7 +746,7 @@ public:
     if (dir != SOAPY_SDR_RX)
       return _caps.tx ? SoapySDR::RangeList{SoapySDR::Range(Receiver::kTxMinRate, _caps.tx_rate_max)} : SoapySDR::RangeList{};
     SoapySDR::RangeList v;
-    for (int r = _caps.max_rate_sel; r >= _caps.min_rate_sel; r--)
+    for (int r = _caps.max_rate_sel; r >= fastest(); r--)
       v.emplace_back(Receiver::rate_of(r), Receiver::rate_of(r));
     return v;
   }
@@ -783,6 +790,8 @@ public:
 
 private:
   bool mt() const { return mt_pid(_caps.pid); }
+  // The fastest rate on offer: with gapped=1 a Realtek adapter's gapped ones too, up to 40 MS/s
+  int fastest() const { return _gapped && !mt() ? std::max(1, std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel)) : _caps.min_rate_sel; }
   // A MediaTek card has one channel at 80 MS/s: the other would be zeros
   void check_both(const int rate_sel) const {
     if (mt() && rate_sel < 1)
@@ -929,6 +938,7 @@ private:
   RxSettings _warned;    // update(): the settings last warned about
   BankRing _ring;
   std::unique_ptr<BankDsp> _dsp; // readStream's (made by activateStream)
+  bool _gapped = false;          // gapped=1: the rates the link is too slow for, too
   bool _ovf_next = false;        // readStream: an overflow to report on the next call
   bool _gap_told = false;        // readStream: the overflow for the bank at the front (BankMeta::gap, or a fault) was reported
 };
@@ -1020,9 +1030,10 @@ SoapySDR::KwargsList find_wsdr(const SoapySDR::Kwargs &args) {
   return out;
 }
 
-bool asks_usb3(const SoapySDR::Kwargs &args) {
-  const char *e = std::getenv("WSDR_USB3");
-  const std::string v = args.count("usb3") ? args.at("usb3") : e ? e : "";
+// key=1 in the device string, or without it env=1 in the environment
+bool asks(const SoapySDR::Kwargs &args, const char *key, const char *env) {
+  const char *e = std::getenv(env);
+  const std::string v = args.count(key) ? args.at(key) : e ? e : "";
   return v == "1" || v == "true" || v == "yes" || v == "on";
 }
 
