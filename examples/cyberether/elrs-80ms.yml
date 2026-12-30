@@ -1,0 +1,118 @@
+---
+version: 2
+title: ExpressLRS at 80 MS/s
+summary: The whole 2.4 GHz band from an MT7922. Spectrum, a map of the hops, and each ExpressLRS radio's rate, level and sticks.
+graph:
+  - name: about
+    module: note
+    device: cpu
+    runtime: native
+    provider: generic
+    config:
+      content: |
+        # Looking for ExpressLRS
+        An MT7922 hears **all of 2.4 GHz at once**. ExpressLRS jumps between 80 channels there, up to 125 times a second.
+
+        **The hop map** (middle, below) has those channels from left to right. **Strong colours are ExpressLRS packets**, read with the right checksum; each radio has its own. Blue is anything else: Wi-Fi is wide, Bluetooth is small dots.
+
+        **Try this:** switch on a radio, move its sticks, change its packet rate.
+
+        Read: 50, 100, 150, 250, 333 and 500 Hz. The F and D rates are only noticed.
+    meta:
+      node: {x: 20, y: 20, width: 380, height: 390}
+  - name: sdr
+    module: sdr
+    device: cpu
+    runtime: native
+    provider: generic
+    config:
+      deviceString: 'driver=soapy,serial=MT7922'
+      frequency: 2440000000
+      frequencyStep: 1000000
+      sampleRate: 80000000
+      automaticGain: false
+      manualGain: 30
+      numberOfBatches: 8
+      bufferMultiplier: 32
+      numberOfTimeSamples: 8192
+    meta:
+      node: {x: 20, y: 425, width: 380}
+  - name: spectrum
+    module: spectrum_analyzer
+    device: cpu
+    runtime: native
+    provider: generic
+    config:
+      mode: lineplot_waterfall
+      rangeMin: -110
+      rangeMax: -20
+      waterfallHeight: 1024
+      splitRatio: 0.4
+    input:
+      buffer: '${graph.sdr.output.signal}'
+    meta:
+      node: {x: 430, y: 20, width: 760}
+      surface_default: {attachedHeight: 380, detached: false}
+      config: {collapsed: true}
+  - name: elrs
+    module: python
+    device: cpu
+    runtime: python
+    provider: generic
+    config:
+      source: file
+      file: elrs_view.py
+      inputCount: 1
+      outputCount: 2
+      outputTensorSpecs:
+        - {shape: '[1, 80]', axes: '[B, S]', dtype: F32, device: cpu}
+        - {shape: '[720]', axes: '', dtype: CF32, device: cpu}
+      throttled: false
+    input:
+      input0: '${graph.sdr.output.signal}'
+    meta:
+      node: {x: 1220, y: 880, width: 300}
+      config: {collapsed: true}
+  - name: hops
+    module: waterfall
+    device: cpu
+    runtime: native
+    provider: generic
+    config: {height: 1024, averaging: 1, colormap: turbo, xLabel: Frequency (MHz), yLabel: Time (0.8 s)}
+    input:
+      signal: '${graph.elrs.output.output0}'
+    meta:
+      node: {x: 430, y: 500, width: 760}
+      surface_default: {attachedHeight: 400, detached: false}
+      config: {collapsed: true}
+  - name: radios
+    module: note
+    device: cpu
+    runtime: native
+    provider: generic
+    config:
+      content: |
+        ## ${env.elrs.line}
+        ```stats
+        Radios | ${env.elrs.on} | green
+        Channels in view | ${env.elrs.channels} of 80
+        Left out | ${env.elrs.left_out:.1f} %
+        ```
+
+        | Radio | Rate | Heard | Level | Sticks 1-4 | Armed | Receiver answers |
+        | --- | ---: | ---: | ---: | --- | --- | --- |
+        | ${env.elrs.links[*].id} | ${env.elrs.links[*].rate} | ${env.elrs.links[*].heard} | ${env.elrs.links[*].db} | ${env.elrs.links[*].sticks} | ${env.elrs.links[*].arm} | ${env.elrs.links[*].answers} |
+    meta:
+      node: {x: 1220, y: 20, width: 560, height: 400}
+  - name: sticks
+    module: constellation
+    device: cpu
+    runtime: native
+    provider: generic
+    config: {xLabel: 'Yaw          (sticks, Mode 2)          Roll', yLabel: Throttle / Pitch}
+    input:
+      signal: '${graph.elrs.output.output1}'
+    meta:
+      node: {x: 1220, y: 440, width: 560}
+      surface_default: {attachedHeight: 340, detached: false}
+      config: {collapsed: true}

@@ -1,0 +1,66 @@
+# CyberEther demos
+
+Two flowgraphs for [CyberEther](https://cyberether.org) 2.1.0 with this repo's SoapySDR driver. Both only receive.
+
+| | Needs | Shows |
+|---|---|---|
+| `run.sh wifi` | RTL8812BU on USB 3 | 40 MHz of 5 GHz at 40 MS/s: spectrum, waterfall, a 3D view, and **two Wi-Fi channels decoded at once** (36 and 40): network names, airtime, the packets' symbols |
+| `run.sh elrs` | MT7922 (PCIe) | the whole of 2.4 GHz at 80 MS/s: spectrum, a **map of the hops** on ExpressLRS's 80 channels, and each **ExpressLRS radio** heard: packet rate, level, sticks, armed or not |
+
+## Start
+
+```sh
+sudo apt install libsoapysdr-dev libfftw3-dev          # fftw3 for the ExpressLRS demo only
+git submodule update --init external/devourer
+cmake -S . -B build-soapy -DWSDR_SOAPY=ON && cmake --build build-soapy -j --target wsdrSupport elrs_view
+export CYBERETHER=$PWD/CyberEther-linux-x64.AppImage   # where to get it: docs/cyberether.md
+examples/cyberether/run.sh wifi
+```
+
+Without fftw3 there is no target `elrs_view`; the Wi-Fi demo needs only `wsdrSupport`.
+
+The MT7922 has to leave Wi-Fi first; Wi-Fi and Bluetooth are off until it is given back:
+
+```sh
+nmcli device disconnect wlp2s0                         # your card's name
+sudo mediatek/tools/vfio.sh up                         # says which /dev/vfio/N it is
+sudo chown $USER /dev/vfio/N
+examples/cyberether/run.sh elrs                        # (sudo inside: more locked memory, for this process only)
+sudo mediatek/tools/vfio.sh down && nmcli device connect wlp2s0
+```
+
+Or with the kernel module: `mediatek/tools/sdr-up.sh` and `sdr-down.sh` (not tried with this demo).
+
+## ExpressLRS
+
+- **Read:** the LoRa rates, 50, 100, 150, 250, 333 and 500 Hz. The F and D rates are not LoRa: such a radio is only noticed.
+- **The hop map** shows about 0.8 s, 0.35 s late. A packet with the right checksum has a strong colour, one for each radio (three colours in turn);
+  everything else is blue. "Heard" is the share of the packets due in the last 2 s that were read.
+- **Radio** is the number its checksums start from. It comes from the binding phrase, so leave it out of what you publish.
+- Each packet's sticks are sent in the clear: this shows the sticks of any radio in reach.
+- The scanner has a thread of its own. If the PC is too slow samples are left out ("Left out"), and the display goes on.
+
+## Wi-Fi
+
+Decoding is slower than the signal, so it takes 39 ms at a time and skips what comes meanwhile: the table is a sample, and weak networks take longer to
+turn up. Only the old formats are decoded (beacons use them); traffic shows as airtime.
+
+## What was tried (2026-12-30, Ryzen 5 7640HS)
+
+| | Result |
+|---|---|
+| Wi-Fi, 8812BU, 30 s, before the files moved here | 100 % of 40 MS/s shown, nothing lost, 2.3 cores; 4 networks |
+| Wi-Fi, these files, on a recording of 0.6 s | 3 networks decoded |
+| ExpressLRS, MT7922 through `vfio-pci` | 99.7 to 100 % of 80 MS/s shown, 2.2 to 2.5 cores |
+| A real radio at 500 Hz, nearby | 94 % of its packets read, 47 dB over the noise (`evidence/cyberether/demo-elrs-live.txt`) |
+| No radio on, 20 s at two gains, the library without CyberEther | none reported |
+| Made packets, 250 and 50 Hz at once, with Wi-Fi-like bursts (`elrs_view_test`) | both found, sticks right, 342 of 358 packets at their place in the map (`demo-elrs-offline.txt`) |
+
+Not tried: other rates over the air, ExpressLRS 4, an F or D rate, a receiver that answers, two real radios, an MT7921.
+
+## Whose code
+
+- `elrs/`: the decoder of [fpvNOW](https://github.com/snokvist/fpvNOW) (`third_party/wsdr-studio/` there, commit `8a939a1`), first made for
+  [wsdr-studio](https://github.com/snokvist/wsdr-studio); GPL-2.0-only. An unchanged copy: fixes belong there first.
+- `wifi_decoder.py`: from CyberEther's example "Wi-Fi SSID Receiver", MIT ([LICENSE-CyberEther](LICENSE-CyberEther)).
+- The rest: GPL-2.0-only, as this repo.

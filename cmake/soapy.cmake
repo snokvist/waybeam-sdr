@@ -31,3 +31,19 @@ endif()
 target_compile_options(wsdrSupport PRIVATE -Wall -Wextra -Wno-cpp -fno-math-errno)
 # Keep devourer/wsdrcore symbols private to the module (other Soapy modules share the process).
 target_link_options(wsdrSupport PRIVATE -Wl,--exclude-libs,ALL)
+
+# The CyberEther demo that looks for ExpressLRS (examples/cyberether): its decoder as a library for CyberEther's Python block
+find_package(PkgConfig)
+if(PkgConfig_FOUND)
+  pkg_check_modules(FFTW3F IMPORTED_TARGET fftw3f)
+endif()
+if(FFTW3F_FOUND)
+  set(_demo ${CMAKE_CURRENT_SOURCE_DIR}/examples/cyberether)
+  add_library(elrs_view SHARED ${_demo}/elrs_view.cpp ${_demo}/elrs/elrs.cpp)
+  target_link_libraries(elrs_view PRIVATE PkgConfig::FFTW3F Threads::Threads)
+  target_compile_options(elrs_view PRIVATE -O3 -fcx-limited-range -Wall -Wextra)
+  add_executable(elrs_view_test ${_demo}/elrs_view_test.cpp) # offline: made packets through the library
+  target_link_libraries(elrs_view_test elrs_view)
+else()
+  message(STATUS "fftw3f not found (apt: libfftw3-dev): no elrs_view, the library of examples/cyberether's ExpressLRS demo")
+endif()
