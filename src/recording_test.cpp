@@ -366,6 +366,18 @@ void test_capture_clock() {
     worst = std::max(worst, std::abs(skip.stamp(arrival(t0 + k * bank, lat), end_us, guard, gap) - (t0 + k * bank + lat)));
   }
   check("CaptureClock: dropped banks are stepped over", worst < 1e-6, std::to_string(worst));
+  { // gapped, 2 ms apart, the host 10 ms late once: five banks in a burst, none on top of the one before, none joined to it
+    CaptureClock g(bank, true);
+    double prev = 0; bool apart = true;
+    for (int k = 0; k < 40; k++) {
+      const double due = 5 + k * 2e-3 + bank, t = g.stamp(k >= 10 && k < 15 ? 5 + 15 * 2e-3 + bank + k * 1e-6 : due, 0, 0);
+      apart &= k == 0 || t > prev + bank + 0.5e-6;
+      if (k == 39)
+        check("CaptureClock: gapped stamps are back in place after a stall", std::abs(t - (due - bank)) < 1e-9, std::to_string(t));
+      prev = t;
+    }
+    check("CaptureClock: gapped banks read in a burst stay apart", apart);
+  }
   CaptureClock gapped(bank, true);
   check("CaptureClock: gapped banks keep their own stamp",
         std::abs(gapped.stamp(arrival(t0, 3e-3), end_us, guard) - (t0 + 3e-3)) < 1e-6 &&

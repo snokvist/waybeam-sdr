@@ -175,7 +175,8 @@ inline bool clock_stepped(double ahead) { return std::abs(utc_ahead() - ahead) >
 // stamp so far (allowed to rise 100 ppm a bank, for the chip's crystal running slow against the host's
 // clock). A stamp never goes back: while the anchor settles (a run's first banks may be read late, so
 // it drops), each is at least half a bank after the one before, so the stamps catch up within a few
-// banks. A gapped run's banks are separate captures: each keeps its raw stamp.
+// banks. A gapped run's banks are separate captures: each keeps its raw stamp, but never
+// starts before the one before it has ended (read late, a backlog comes in a burst), nor right at its end, which would make one capture of two.
 class CaptureClock {
 public:
   CaptureClock(double bank_s, bool gapped) : _bank_s(bank_s), _gapped(gapped) {}
@@ -184,7 +185,7 @@ public:
   double stamp(double arrival, double end_us, double guard_us, uint64_t skipped = 0) {
     const double raw = arrival - ((end_us >= 0 && end_us <= 1e6 ? end_us : 0) + std::max(guard_us, 0.0)) * 1e-6 - _bank_s;
     if (_gapped)
-      return raw;
+      return _prev = _k++ > 0 ? std::max(raw, _prev + _bank_s + 5e-6) : raw;
     if (_k > 0)
       _k += skipped;
     const double off = raw - static_cast<double>(_k) * _bank_s;
