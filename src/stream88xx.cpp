@@ -313,7 +313,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
 
     rd.start();
     st.depth = static_cast<unsigned>(rd.depth());
-    rd.drain(_c.drain_ms);
+    rd.drain(rxdma_cycle ? std::max(_c.drain_ms, 10u) : _c.drain_ms);
     mark(&Marks::posted);
     cpu.start();
     // Now and then (~1 start in 30, issue #2) the CPU stalls at its first MAC-register access (the LA
@@ -657,6 +657,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
       cpu.halt();
   } catch (...) {
   }
+  st.rested = rests;
   mark(&Marks::halted);
   rd.stop();
   mark(&Marks::cancelled);

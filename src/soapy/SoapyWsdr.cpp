@@ -10,7 +10,10 @@
 //   adapter: pid=0xb812 (8812BU, the default when several are plugged in), pid=0xc812 (8812CU), pid=0xa81a (8812EU)
 //            or pid=0x0616 (MT7922), pid=0x7961 (MT7921): listed while the kernel module in mediatek/ has it in SDR mode
 //            (/dev/mt7921_sdr), or while it is bound to vfio-pci (no module; needs the rights to /dev/vfio);
-//            bus=N [port=P] picks one of several (as SoapySDRUtil --find lists them)
+//            bus=N [port=P] or serial=S picks one of several (as SoapySDRUtil --find lists them). serial is the model, "8812BU", for the only
+//            one of its kind (their USB serial numbers are all 123456), and with several the model and the USB socket,
+//            "8812BU-0000:65:00.3-1": either stays the same from USB 2 to USB 3 (where the system pairs the ports). The longer one is
+//            always taken; a client that compares it with the list itself (CyberEther) has to pick again when a second one is plugged in
 // The client opens the adapter itself, so it needs USB access: install tools/70-wsdr.rules (udev) or
 // run the client as root. Keep the rtw88 guard ON so the kernel driver does not claim the adapter.
 //
@@ -24,9 +27,15 @@
 //                FINDINGS §4, notes/wide-tap.md); the 8812BU at 20 MS/s tunes a 40 MHz channel under
 //                it (20 MHz at the ends of 5 GHz), as wsdr::Receiver does. With the chip AGC on
 //                (setGainMode true) that channel keeps the BW40 DFIR, because BW20 with CCA on freezes the
-//                capture: +-20 MHz folds into the 20 MS/s, and the bandwidth reported is 40 MHz. The
+//                capture: +-20 MHz folds into the 20 MS/s, and the bandwidth reported is 40 MHz. For the same reason
+//                setBandwidth does not get the 20 MHz path while the AGC is on, at any rate (CyberEther sets the rate as
+//                bandwidth); only the ends of 5 GHz have nothing else at 20 MS/s (channels 16, 17, 232, 233). The
 //                8812BU below 20 MS/s tunes a 10 / 5 MHz channel (RxSettings::narrow): bandwidth
 //                min(rate, 8.8 / 4.8 MHz), the flat part of those filters (notes/usb2-bandwidth-ideas.md)
+//                It comes up at USB 2 after every plug-in: with WSDR_USB3=1 in the environment, or usb3=1 in the
+//                device string, opening it switches it to USB 3 first (usbmode.h; 0.7 s more, once per plug-in). Off by default.
+//                Its bus number changes with that: pick it by serial=, not bus=. A program that opens the same adapter twice
+//                to share it (SoapySDR allows that) can't in the open that switches
 //   8812CU       USB 2 only here: 2.5 / 5 MS/s, 20 MHz path.
 //   MT7922       40 MS/s (the default) and, made from it on the host, 20, 10, 5, 2.5 MS/s on both channels (one alone: half the load), or
 //                80 MS/s on one (a stream of both reads zeros on channel 1 there), 2390-2500,
@@ -57,8 +66,9 @@
 //                processor cycles (measured: 16/3, 8/3 and 4/3 MS/s): tx_convert=1 brings most rates up to exactly 16/3 with sdr_tx_fast, else 3.2 (8 dB noisier than 8/3). Its leftover carrier is strong: put the offset between two crystals
 //                into setFrequency (+-100 kHz, both cards), not into the samples
 //   time         readStream gives the capture time of its first sample (SOAPY_SDR_HAS_TIME): the system clock, ns since the Unix epoch, as
-//                getHardwareTime. Estimated from the arrival of the banks (receiver.h, CaptureClock): late by the fastest delivery, steady
-//                within a run. A call ends where samples are missing. No timed commands
+//                getHardwareTime. Estimated from the arrival of the banks (receiver.h, CaptureClock): late by the fastest delivery. Within
+//                a run it counts the samples, to less than half a sample in 16384 (run_clock.h), so a client can tell missing samples by it.
+//                A call ends where samples are missing. No timed commands
 //   channels     two RX channels on both chips: 0 = path A, 1 = path B, from the same LA word
 //                (dma_type 4). On the 8812BU B leads A by ~146 ns, not compensated; on the 8812CU by nothing. On the 8812BU coherent at 40 MS/s; its lower rates
 //                select samples without a filter, so there the two channels are separate receivers
@@ -92,6 +102,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -100,10 +111,12 @@
 #include "mt_card.h"
 #include "mt_chip.h"
 #include "receiver.h"
+#include "run_clock.h"
 #include "session.h"
 #include "stream88xx.h"
 #include "stream_cu.h"
 #include "txshape.h"
+#include "usbmode.h"
 
 using namespace wsdr;
 
@@ -133,7 +146,7 @@ public:
     {
       std::lock_guard<std::mutex> l(_m);
       if (_count == _meta.size()) {
-        _lost++;
+        _lost += 1 + m.gap; // (and those the stream had dropped before it)
         return;
       }
       i = _head;
@@ -224,15 +237,15 @@ public:
       _nco[k].process(_x[k].data(), kN);
     }
     pos = 0;
-    _t = m.t_utc;
+    _clock.take(m);
   }
   static constexpr size_t kN = Stream8822b::kBankSamples;
   // m follows a restart the client didn't cause (a fault: samples are missing before it)
   bool after_fault(const BankMeta &m) const { return _gen && m.gen != _gen && m.cfg == _cfg; }
   size_t left() const { return kN - pos; }
-  double time() const { return _t + static_cast<double>(pos) / _fs; } // of the next sample handed out (BankMeta::t_utc's clock)
+  long long time_ns() const { return _clock.at(pos); } // of the next sample handed out (BankMeta::t_utc's clock, made steady)
   // m doesn't follow on in time from the bank before: a new run (retune, gain, rate: samples are missing), or the system clock was set
-  bool breaks(const BankMeta &m) const { return m.gen != _gen || std::abs(m.t_utc - _t - static_cast<double>(kN) / _fs) > 1e-3; }
+  bool breaks(const BankMeta &m) const { return _clock.breaks(m); }
   const cf *at(size_t k) const { return _x[k].data() + pos; }
   size_t pos = kN; // samples of the current bank already handed out
 
@@ -242,10 +255,13 @@ private:
   std::vector<DcBlock> _dc;
   std::vector<Nco> _nco;
   uint32_t _gen = 0, _cfg = 0;
-  double _shift = 0, _fs = 0, _gain = -1, _t = 0;
+  double _shift = 0, _fs = 0, _gain = -1;
+  RunClock _clock{kN};
 };
 
 SoapySDR::KwargsList find_wsdr(const SoapySDR::Kwargs &args);
+bool asks_usb3(const SoapySDR::Kwargs &args);
+SoapySDR::Kwargs to_usb3(const SoapySDR::Kwargs &k);
 
 class SoapyWsdr : public SoapySDR::Device {
 public:
@@ -254,25 +270,50 @@ public:
     if (args.count("freq"))
       initial.freq = std::stod(args.at("freq"));
     uint16_t pid = kPid8812bu;
-    if (args.count("pid")) {
-      pid = static_cast<uint16_t>(std::stoul(args.at("pid"), nullptr, 0));
-    } else {
+    SoapySDR::Kwargs at = args; // which adapter
+    const bool named = args.count("serial") && !args.at("serial").empty();
+    if (named || !args.count("pid")) {
       const auto found = find_wsdr(args); // 8812BU entries first
+      if (named && found.empty()) // (SoapySDR asks for the device even when find has none: not another one then)
+        throw std::runtime_error("wsdr: no adapter with serial=" + args.at("serial") + " here (SoapySDRUtil --find=driver=wsdr lists them)");
       if (!found.empty())
-        pid = static_cast<uint16_t>(std::stoul(found.front().at("pid"), nullptr, 0));
+        for (const char *key : {"pid", "bus", "port"})
+          if (found.front().count(key) && (named || std::string(key) == "pid"))
+            at[key] = found.front().at(key);
     }
+    bool switched = false;
+    if (asks_usb3(args)) {
+      const auto found = find_wsdr(at);
+      if (!found.empty() && found.front().at("pid") == "0xb812" && found.front().at("usb") == "2") {
+        const SoapySDR::Kwargs k = to_usb3(found.front());
+        switched = k.at("usb") == "3";
+        for (const char *key : {"pid", "bus", "port"})
+          at[key] = k.at(key);
+      }
+    }
+    if (at.count("pid"))
+      pid = static_cast<uint16_t>(std::stoul(at.at("pid"), nullptr, 0));
     if (mt_pid(pid))
       initial.rate_sel = 1; // 40 MS/s: every frequency is within reach of the 5 MHz raster, and it needs no work here
     int bus = -1;
-    if (args.count("bus")) { // pick one of several identical adapters (as find_wsdr lists them)
-      const std::string &b = args.at("bus");
+    if (at.count("bus")) { // pick one of several identical adapters (as find_wsdr lists them)
+      const std::string &b = at.at("bus");
       char *end = nullptr;
       const long v = std::strtol(b.c_str(), &end, 10);
       if (b.empty() || *end || v < 0)
         throw std::runtime_error("wsdr: bad bus=" + b);
       bus = static_cast<int>(v);
     }
-    _rx.open(pid, initial, bus, args.count("port") ? args.at("port") : std::string()); // throws; SoapySDR reports it
+    for (int tries = 0;; tries++) {
+      try {
+        _rx.open(pid, initial, bus, at.count("port") ? at.at("port") : std::string()); // throws; SoapySDR reports it
+        break;
+      } catch (const OpenError &e) {
+        if (!switched || e.kind != OpenError::Permission || tries >= 20) // (just come back: udev may not have set its rights yet)
+          throw;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
+    }
     _caps = _rx.caps();
     if (_caps.pid == kPidMt7921)
       _tx_hz = Receiver::kTxHzMt7921;
@@ -477,7 +518,7 @@ public:
     return SOAPY_SDR_STREAM_ERROR;
   }
   // Hands out what the current bank has left, then whole banks already waiting (no more waiting). timeNs: when the first sample was
-  // captured, the system clock in ns since the Unix epoch (BankMeta::t_utc; getHardwareTime is the same clock).
+  // captured, the system clock in ns since the Unix epoch (RunClock; getHardwareTime is the same clock).
   int readStream(SoapySDR::Stream *stream, void *const *buffs, const size_t numElems, int &flags, long long &timeNs,
                  const long timeoutUs) override {
     flags = 0;
@@ -511,7 +552,7 @@ public:
       }
       const size_t n = std::min(numElems - out, d.left());
       if (!out) {
-        timeNs = std::llround(d.time() * 1e9);
+        timeNs = d.time_ns();
         flags |= SOAPY_SDR_HAS_TIME;
       }
       for (size_t k = 0; k < st->channels.size(); k++) {
@@ -702,9 +743,9 @@ public:
       return;
     // > 25 MHz: the 40 MHz channel at 40 MS/s; > 10 MHz below 20 MS/s: the 20 MHz channel, folded down
     update([&](RxSettings &s) {
-      s.wide = bw <= 0 || bw > 25e6;
+      _wide = bw <= 0 || bw > 25e6;
       if (s.rate_sel > 2) // (the width the client picks for this rate)
-        s.narrow = bw <= 0 || bw <= 10e6;
+        _narrow = bw <= 0 || bw <= 10e6;
     });
   }
   double getBandwidth(const int dir, const size_t) const override { return dir == SOAPY_SDR_RX ? bandwidth_of(_rx.settings()) : _tx_rate.load(); }
@@ -723,9 +764,9 @@ public:
     if (dir != SOAPY_SDR_RX)
       return _caps.tx ? std::vector<double>{_tx_rate} : std::vector<double>{};
     const RxSettings s = _rx.settings();
-    if (s.rate_sel == 1 && !mt())
+    if (s.rate_sel == 1 && !mt() && !agc_bu(s))
       return {kAnalogBw, 40e6};
-    if (s.rate_sel > 2 && !_caps.cu) { // the narrow width's band, or the 20 MHz channel's
+    if (s.rate_sel > 2 && !_caps.cu && !agc_bu(s)) { // the narrow width's band, or the 20 MHz channel's
       RxSettings n = s, w = s;
       n.narrow = true;
       w.narrow = false;
@@ -737,6 +778,7 @@ public:
 
 private:
   bool mt() const { return mt_pid(_caps.pid); }
+  bool agc_bu(const RxSettings &s) const { return s.agc && _caps.pid == kPid8812bu; }
   bool is_tx(SoapySDR::Stream *s) const { return _tx && s == reinterpret_cast<SoapySDR::Stream *>(_tx.get()); }
   // The transmitter on. With _txm held, as for all the rest here.
   bool tx_on(const bool shaped) {
@@ -826,13 +868,17 @@ private:
     std::lock_guard<std::mutex> l(_updm);
     RxSettings s = _rx.settings();
     f(s);
+    // The 8812BU's AGC freezes the capture on a 20 MHz channel, which has the BW20 DFIR (RxSettings::wide)
+    s.wide = _wide || agc_bu(s);
+    s.narrow = _narrow || agc_bu(s);
     // A frequency the client drags keeps the hardware centre up to fs/8 away (5 MHz at 40 MS/s) instead of
     // ending the run at every 5 MHz step; the Receiver moves to the nearest centre once the drag stops.
     s.max_shift_hz = Receiver::rate_of(s.rate_sel) / 8;
     _rx.set(s);
     const RxSettings n = _rx.settings(); // (as the hardware takes it)
     const double fs = Receiver::rate_of(n.rate_sel), shift = n.freq - Receiver::centre_for(n, _caps.cu, mt());
-    if (std::abs(shift) > 0.05 * fs && (n.freq != _warned.freq || n.rate_sel != _warned.rate_sel || n.wide != _warned.wide))
+    if (std::abs(shift) > 0.05 * fs && (n.freq != _warned.freq || n.rate_sel != _warned.rate_sel ||
+                                        Receiver::centre_for(n, _caps.cu, mt()) != Receiver::centre_for(_warned, _caps.cu, mt())))
       SoapySDR::logf(SOAPY_SDR_WARNING, "wsdr: %.3f MHz is %.0f kHz from the nearest centre; the band edge on that "
                      "side is aliased%s", n.freq / 1e6, shift / 1e3,
                      Receiver::in_reach(n, _caps.cu, mt()) ? "" : " (outside the capture)");
@@ -869,6 +915,7 @@ private:
   std::vector<float> _tx_f;
   std::atomic<bool> _active{false}, _reported{false};
   std::mutex _updm;      // update()
+  bool _wide = true, _narrow = true; // under _updm: the channel setBandwidth asked for
   RxSettings _warned;    // update(): the settings last warned about
   BankRing _ring;
   std::unique_ptr<BankDsp> _dsp; // readStream's (made by activateStream)
@@ -876,9 +923,21 @@ private:
   bool _gap_told = false;        // readStream: the overflow for the bank at the front (BankMeta::gap, or a fault) was reported
 };
 
+// args: does k fit bus, port and serial? model, socket: the shorter and the longer serial, "" if k has none.
+bool fits(const SoapySDR::Kwargs &args, const SoapySDR::Kwargs &k, const std::string &model = {}, const std::string &socket = {}) {
+  bool here = true;
+  for (const char *key : {"bus", "port"})
+    here &= !args.count(key) || (k.count(key) && args.at(key) == k.at(key));
+  const std::string s = args.count("serial") ? args.at("serial") : "";
+  if (s.empty())
+    return here;
+  // A client may give all of an earlier find result: the bus changes from USB 2 to USB 3, so the serial decides, unless there are several of the model by now
+  return s == k.at("serial") || s == socket || (s == model && here && args.count("bus") && args.count("port"));
+}
+
 // Enumerate without opening: only USB descriptors, bus and port numbers (and the MediaTek card's device node).
 SoapySDR::KwargsList find_usb(const SoapySDR::Kwargs &args) {
-  SoapySDR::KwargsList out;
+  SoapySDR::KwargsList out, all; // all: every adapter plugged in, for the serials
   libusb_context *ctx = nullptr;
   if (libusb_init(&ctx) != 0)
     return out;
@@ -893,8 +952,6 @@ SoapySDR::KwargsList find_usb(const SoapySDR::Kwargs &args) {
       continue;
     char pid[8];
     std::snprintf(pid, sizeof pid, "0x%04x", rpid);
-    if (args.count("pid") && std::stoul(args.at("pid"), nullptr, 0) != rpid)
-      continue;
     uint8_t ports[8];
     const int np = libusb_get_port_numbers(list[i], ports, sizeof ports);
     std::string port;
@@ -902,10 +959,6 @@ SoapySDR::KwargsList find_usb(const SoapySDR::Kwargs &args) {
       port += (k ? "." : "") + std::to_string(ports[k]);
     const std::string bus = std::to_string(libusb_get_bus_number(list[i]));
     const bool ss = libusb_get_device_speed(list[i]) >= LIBUSB_SPEED_SUPER;
-    if (args.count("bus") && args.at("bus") != bus)
-      continue;
-    if (args.count("port") && args.at("port") != port)
-      continue;
     SoapySDR::Kwargs k;
     k["driver"] = "wsdr";
     k["label"] = std::string(rpid == kPid8812cu ? "RTL8812CU (RTL8822C)" : rpid == kPid8812eu ? "RTL8812EU (RTL8822E)" : "RTL8812BU (RTL8822B)") +
@@ -915,11 +968,21 @@ SoapySDR::KwargsList find_usb(const SoapySDR::Kwargs &args) {
     k["bus"] = bus;
     k["port"] = port;
     k["usb"] = ss ? "3" : "2";
-    out.push_back(k);
+    all.push_back(k);
   }
   if (list)
     libusb_free_device_list(list, 1);
   libusb_exit(ctx);
+  const auto socket_of = [](const SoapySDR::Kwargs &k) { return usb_socket(std::stoi(k.at("bus")), k.at("port")); };
+  for (SoapySDR::Kwargs k : all) {
+    const std::string model = k["pid"] == "0xb812" ? "8812BU" : k["pid"] == "0xc812" ? "8812CU" : "8812EU";
+    std::string socket = model + "-" + socket_of(k);
+    if (std::count_if(all.begin(), all.end(), [&](const auto &o) { return socket_of(o) == socket_of(k); }) > 1) // (ports the system pairs wrongly)
+      socket += "-bus" + k["bus"] + "-" + k["port"];
+    k["serial"] = std::count_if(all.begin(), all.end(), [&](const auto &o) { return o.at("pid") == k["pid"]; }) == 1 ? model : socket;
+    if (fits(args, k, model, socket) && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == std::stoul(k["pid"], nullptr, 0)))
+      out.push_back(k);
+  }
   // 8812BU first (the default adapter), then 8812CU, then 8812EU: by rank, not by the pid string
   const auto rank = [](const SoapySDR::Kwargs &k) { return k.at("pid") == "0xb812" ? 0 : k.at("pid") == "0xc812" ? 1 : 2; };
   std::stable_sort(out.begin(), out.end(), [&](const auto &a, const auto &b) { return rank(a) < rank(b); });
@@ -928,18 +991,69 @@ SoapySDR::KwargsList find_usb(const SoapySDR::Kwargs &args) {
 SoapySDR::KwargsList find_wsdr(const SoapySDR::Kwargs &args) {
   SoapySDR::KwargsList out = find_usb(args);
   // last: with an adapter plugged in, the MediaTek card is used only when asked for
+  const auto add = [&](const uint16_t pid, const std::string &where) {
+    const SoapySDR::Kwargs k{{"driver", "wsdr"}, {"label", mt_chip(pid).name + where}, {"pid", mt_chip(pid).pid}, {"serial", mt_chip(pid).name}};
+    if (fits(args, k))
+      out.push_back(k);
+  };
   const uint16_t card = mt_card_pid();
-  if (card && !args.count("bus") && !args.count("port") && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == card))
-    out.push_back({{"driver", "wsdr"}, {"label", std::string(mt_chip(card).name) + " :: PCIe, SDR mode"}, {"pid", mt_chip(card).pid}});
+  if (card && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == card))
+    add(card, " :: PCIe, SDR mode");
   if (!card && !args.count("bus") && !args.count("port")) // in the order Receiver::open takes them in: without the module, then USB
     for (const uint16_t pid : {kPidMt7922, kPidMt7921})
       if (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == pid) {
         if (const std::string bdf = mt_vfio_card(pid); !bdf.empty())
-          out.push_back({{"driver", "wsdr"}, {"label", std::string(mt_chip(pid).name) + " :: PCIe " + bdf + ", vfio-pci"}, {"pid", mt_chip(pid).pid}});
+          add(pid, " :: PCIe " + bdf + ", vfio-pci");
         else if (pid == kPidMt7921 && mt_usb_present())
-          out.push_back({{"driver", "wsdr"}, {"label", "MT7921 :: USB"}, {"pid", mt_chip(kPidMt7921).pid}});
+          add(pid, " :: USB");
       }
   return out;
+}
+
+bool asks_usb3(const SoapySDR::Kwargs &args) {
+  const char *e = std::getenv("WSDR_USB3");
+  const std::string v = args.count("usb3") ? args.at("usb3") : e ? e : "";
+  return v == "1" || v == "true" || v == "yes" || v == "on";
+}
+
+// Switches k (a find result, an 8812BU at USB 2) to USB 3 and waits until it is back: its find result then. k if it stays at USB 2.
+SoapySDR::Kwargs to_usb3(const SoapySDR::Kwargs &k) {
+  const auto list = [] { return find_usb({{"pid", "0xb812"}}); };
+  const auto same = [](const auto &a, const auto &b) { return a.at("bus") == b.at("bus") && a.at("port") == b.at("port"); };
+  const auto socket = [](const auto &a) { return usb_socket(std::stoi(a.at("bus")), a.at("port")); };
+  const std::string where = socket(k);
+  const auto before = list();
+  std::string why;
+  const Usb3Switch r = request_usb3(kPid8812bu, std::stoi(k.at("bus")), k.at("port"), &why);
+  if (r != Usb3Switch::Requested) {
+    SoapySDR::logf(SOAPY_SDR_WARNING, "wsdr: stays at USB 2: %s", r == Usb3Switch::AlreadyTried
+                       ? "a switch to USB 3 was tried since it was plugged in (a port or cable without USB 3?)" : why.empty() ? usb3_switch_name(r) : why.c_str());
+    return k;
+  }
+  bool here = true;
+  // 100 ms steps: back, since it went away or, from then on, came back at USB 2; strange, with nothing but adapters that are new at USB 3 in what
+  // looks like another socket (it, where the system does not pair the ports; or another one that another program is switching just now)
+  for (int i = 0, back = 0, strange = 0; i < 60 && back < 10; i++) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    here = false;
+    SoapySDR::KwargsList other;
+    for (const auto &n : list()) {
+      here |= same(n, k);
+      if (n.at("usb") != "3" || std::any_of(before.begin(), before.end(), [&](const auto &b) { return same(b, n); }))
+        continue;
+      if (socket(n) == where)
+        return n;
+      other.push_back(n);
+    }
+    strange = !here && !other.empty() ? strange + 1 : 0;
+    if (strange > 15)
+      for (const auto &n : other)
+        if (other.size() == 1 || n.at("port") == k.at("port"))
+          return n;
+    back = !here ? 1 : back ? back + 1 : 0;
+  }
+  SoapySDR::log(SOAPY_SDR_WARNING, here ? "wsdr: came back at USB 2 (a port or cable without USB 3?)" : "wsdr: did not come back from the switch to USB 3: plug it in again");
+  return k;
 }
 
 SoapySDR::Device *make_wsdr(const SoapySDR::Kwargs &args) { return new SoapyWsdr(args); }

@@ -1,0 +1,11 @@
+== before fix 4 (seed 11)
+rounds 1500, without samples 0, overflows 0, errors 0; first sample ms p50 98.2 p95 181.5 max 187.4; stop ms p50 11.0 max 25.4
+      1 receiver: the stream thread runs at normal priority (no CAP_SYS_NICE, rtprio or nice limit); on a host whose CPUs are all busy, banks may be dropped
+== fix 4, first build (seed 11)
+rounds 1500, without samples 0, overflows 0, errors 0; first sample ms p50 39.1 p95 123.1 max 128.4; stop ms p50 11.0 max 20.4
+      1 stream: no first packet in N ms (RX-DMA stall), starting again; magic N seq N state N t_arm N now N rN N rNcN Ncb
+      1 receiver: the stream thread runs at normal priority (no CAP_SYS_NICE, rtprio or nice limit); on a host whose CPUs are all busy, banks may be dropped
+      1 receiver: RX-DMA stall; from the next start the chip frees it itself (an RX DMA pulse after N us)
+== fix 4 after its review (seed 12)
+rounds 1500, without samples 0, overflows 0, errors 0; first sample ms p50 39.2 p95 122.3 max 124.6; stop ms p50 11.0 max 22.3
+      1 receiver: the stream thread runs at normal priority (no CAP_SYS_NICE, rtprio or nice limit); on a host whose CPUs are all busy, banks may be dropped

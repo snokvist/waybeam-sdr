@@ -294,7 +294,9 @@ public:
   TxResult tx_stop(); // sends what is left first. A receive stream right after it begins 0.3 s later (the module waits)
   static constexpr double kTxHz = 5805e6, kTxHzMt7921 = 5745e6, kTxMinRate = 50e3; // (the defaults of the two cards)
 
-  void start(BankSink sink); // worker thread; no-op if running (after Lost/Error: a new worker)
+  // Worker thread; no-op if running (after Lost/Error: a new worker). It starts with the settings as they are: set() them before, or the
+  // first run is soon ended by the restart for them.
+  void start(BankSink sink);
   void stop();               // joins the worker
   // Takes effect between stream runs. A change that leaves the hardware as it is (e.g. a frequency
   // inside the same 5 MHz synthesizer step) is recorded without restarting the stream. So is a change
@@ -445,6 +447,7 @@ private:
   bool _mt_usb = false; // the card is on USB, where 40 MS/s of one chain is worth having: half of what the link can just carry
   bool mt_one_chain(const RxSettings &x) const { return x.one_chain && x.rate_sel >= (_mt_usb ? 1 : 2); }
   std::atomic<unsigned> _gain_retries{0}; // StreamCfg::gain_retries (RxStatus::gain_retries)
+  bool _warm = false; // (worker; kept from one worker to the next) the last run came to rest: the next start drains for 2 ms (StreamCfg::drain_ms)
   std::thread _worker;
 };
 

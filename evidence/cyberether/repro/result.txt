@@ -1,0 +1,2 @@
+JITTER_NS 0 | shown 100.0 % | {'receivedSamples': 64428272, 'radioLostSamples': 0, 'radioGaps': 0, 'bufferLostSamples': 0}
+JITTER_NS 500 | shown 0.0 % | {'receivedSamples': None, 'radioLostSamples': 0, 'radioGaps': 0, 'bufferLostSamples': 0}

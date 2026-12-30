@@ -1,0 +1,7 @@
+0.1 (('Bus 002 Device 003',), 'created', 'None')
+265.1 ((), 'errored', "[MODULE_SDR] Reception stopped on 'sdr-sdr': STREAM_ERROR (-2)")
+269.4 (('Bus 001 Device 007',), 'errored', "[MODULE_SDR] Reception stopped on 'sdr-sdr': STREAM_ERROR (-2)")
+back on ['Bus 001 Device 007'] state errored
+{"ev":"usbmode","to":3,"result":"requested","detail":""}
+5 s after USB 3, untouched: errored
+adapter picked again: {'state': 'created', 'fs': 40000000.0, 'secs': 5.1, 'received_MSps': 39.999, 'radio_lost': 70883, 'radio_gaps': 0, 'buffer_lost': 0, 'displayed_pct': 100.0, 'cpu_pct_core': 140, 'gpu_pct': 18}

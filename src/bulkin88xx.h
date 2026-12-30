@@ -112,12 +112,17 @@ public:
     _fifo.pop_front();
     submit(i);
   }
+  // for ms, and then until nothing is left that has arrived (the thread may have slept through a short ms)
   void drain(unsigned ms) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     Done d;
-    while (std::chrono::steady_clock::now() < end)
-      if (next(d, 1))
+    for (;;) {
+      const bool got = next(d, 1), over = std::chrono::steady_clock::now() >= end;
+      if (got)
         release();
+      if (over && (!got || std::chrono::steady_clock::now() >= end + std::chrono::milliseconds(100)))
+        return;
+    }
   }
   void stop() {
     for (auto &s : _slots)

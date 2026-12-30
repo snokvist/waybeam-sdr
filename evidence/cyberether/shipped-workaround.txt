@@ -1,0 +1,4 @@
+{"config": {"channels": 1, "numberOfBatches": 1, "bufferMultiplier": 64}, "state": "created", "fs": 40000000.0, "secs": 15.1, "received_MSps": 40.0, "radio_lost": 209529, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 119, "gpu_pct": 13}
+{"config": {"channels": 2}, "state": "created", "fs": 40000000.0, "secs": 15.2, "received_MSps": 79.999, "radio_lost": 204072, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 200.0, "cpu_pct_core": 66, "gpu_pct": 0}
+{"config": {"channels": 1, "automaticGain": true, "sampleRate": 20000000}, "state": "created", "fs": 20000000.0, "secs": 15.1, "received_MSps": 20.0, "radio_lost": 64390, "radio_gaps": 0, "buffer_lost": 0, "displayed_pct": 100.0, "cpu_pct_core": 66, "gpu_pct": 12}
+ 14:51:25 up 13:26,  1 user,  load average: 1.64, 1.53, 2.25

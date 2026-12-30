@@ -1,0 +1,10 @@
+== switched to USB 2 by hand
+{"ev":"usbmode","to":2,"result":"requested","detail":""}
+WSDR_USB3=0 driver=wsdr,serial=8812BU          open 4.7 s, USB 2, fastest 2.5 MS/s, read 2.3 MS
+WSDR_USB3=1 driver=wsdr,serial=8812BU          open 2.2 s, USB 3, fastest 40.0 MS/s, read 38.2 MS
+WSDR_USB3=1 driver=wsdr,serial=8812BU          open 1.5 s, USB 3, fastest 40.0 MS/s, read 38.2 MS
+WSDR_USB3=1 driver=wsdr,serial=8812BU,bus=1,port=1 open 1.5 s, USB 3, fastest 40.0 MS/s, read 38.2 MS
+WSDR_USB3=1 driver=wsdr,serial=nope            after 0.0 s: wsdr: no adapter with serial=nope here (SoapySDRUtil --find=driver=wsdr lists them)
+== again
+{"ev":"usbmode","to":2,"result":"requested","detail":""}
+WSDR_USB3=1 driver=wsdr                        open 2.2 s, USB 3, fastest 40.0 MS/s, read 38.2 MS

@@ -1,0 +1,25 @@
+# ce_measure.py, CyberEther 2.1.0, 8812BU on USB 3, 5180 MHz, 30 dB fixed gain, one channel, CF32, 8192 samples a batch (2026-12-30)
+# "received": what CyberEther got from our driver. "shown": what reached the display. load: other work on the host.
+
+## shipped driver (4d8996a), CyberEther's defaults (batches 8, multiplier 4), 5 s each
+2.5 MS/s  received (no frame in the window: counters stood still)  shown 0.0 %   cpu 19 %  gpu 3 %
+5 MS/s    received 4.924   radio_lost 25332187   gaps 0  overwritten 0  shown 0.3 %   cpu 24 %  gpu 6 %
+10 MS/s   received 10.519  radio_lost 53510617   gaps 0  overwritten 0  shown 0.5 %   cpu 23 %  gpu 7 %
+20 MS/s   received 19.636  radio_lost 96203057   gaps 0  overwritten 0  shown 4.8 %   cpu 39 %  gpu 7 %
+40 MS/s   received 39.874  radio_lost 163392935  gaps 0  overwritten 0  shown 19.9 %  cpu 77 %  gpu 14 %
+
+## shipped driver, batches 1, multiplier 4, 4 s each
+2.5 MS/s  received 2.499   radio_lost 982    shown 100.1 %  cpu 20 %   gpu 14 %
+20 MS/s   received 20.001  radio_lost 17730  shown 100.0 %  cpu 66 %   gpu 17 %
+40 MS/s   received 40.001  radio_lost 56987  shown 100.0 %  cpu 117 %  gpu 17 %
+(a later 10 s at 40 MS/s: 122880 samples overwritten in 3 bursts; with multiplier 64: 0)
+
+## diagnostic copy without timestamps (hasHardwareTime false, no SOAPY_SDR_HAS_TIME), batches 8, multiplier 32, 5 s each
+2.5 MS/s  received 2.509   radio_lost 0  gaps 0  overwritten 0  shown 100.4 %  cpu 25 %  gpu 4 %
+5 MS/s    received 5.001   radio_lost 0  gaps 0  overwritten 0  shown 100.0 %  cpu 41 %  gpu 9 %
+10 MS/s   received 10.01   radio_lost 0  gaps 0  overwritten 0  shown 100.0 %  cpu 57 %  gpu 14 %
+20 MS/s   received 19.998  radio_lost 0  gaps 0  overwritten 0  shown 99.9 %   cpu 90 %  gpu 16 %
+40 MS/s   received 39.756  radio_lost 377792  gaps 19  overwritten 15646720  shown 90.8 %  cpu 154 %  gpu 17 %  (another session was loading the host)
+40 MS/s, 2 channels CF32   received 79.991 (both)  lost 0  gaps 0  overwritten 0  cpu 72 %  gpu 2 %  (no display block: Spectrum Analyzer refuses channels)
+40 MS/s, 2 channels CI16   received 80.002 (both)  lost 0  gaps 0  overwritten 0  cpu 77 %  gpu 2 %
+10 minutes at 40 MS/s: soak-notime.txt

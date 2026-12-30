@@ -19,6 +19,7 @@
 #include "recording.h"
 #include "stream88xx.h"
 #include "stream_cu.h"
+#include "usbmode.h"
 
 using namespace wsdr;
 namespace fs = std::filesystem;
@@ -372,6 +373,27 @@ void test_capture_clock() {
   check("utc_ahead: from the steady clock to UTC", std::abs(steady_now() + utc_ahead() - utc_now()) < 5e-3);
 }
 
+// usb_socket: one name for a socket at both speeds, on a sysfs as this PC has it (buses 1 and 2 on one controller)
+void test_usb_socket(const fs::path &dir) {
+  const fs::path sys = dir / "sys", pci = sys / "devices/pci0000:00/0000:65:00.3";
+  fs::create_directories(sys / "bus/usb/devices");
+  for (const char *b : {"1", "2"}) {
+    const std::string hub = std::string("usb") + b;
+    for (const char *p : {"1", "2", "3"})
+      fs::create_directories(pci / hub / (std::string(b) + "-0:1.0") / (hub + "-port" + p));
+    fs::create_directory_symlink(pci / hub, sys / "bus/usb/devices" / hub);
+    std::ofstream(pci / hub / "speed") << (*b == '1' ? "480\n" : "10000\n");
+  }
+  // socket: USB 2 port 1 = USB 3 port 2; port 3 of each is a socket of its own
+  fs::create_directory_symlink(pci / "usb2/2-0:1.0/usb2-port2", pci / "usb1/1-0:1.0/usb1-port1/peer");
+  fs::create_directory_symlink(pci / "usb1/1-0:1.0/usb1-port1", pci / "usb2/2-0:1.0/usb2-port2/peer");
+  const auto n = [&](int bus, const char *port) { return usb_socket(bus, port, sys.string()); };
+  check("usb_socket: the same at USB 2 and USB 3", n(1, "1") == "0000:65:00.3-1" && n(2, "2") == n(1, "1"), n(1, "1") + " " + n(2, "2"));
+  check("usb_socket: behind a hub", n(1, "1.4.2") == "0000:65:00.3-1.4.2" && n(2, "2.4.2") == n(1, "1.4.2"), n(2, "2.4.2"));
+  check("usb_socket: unpaired ports stay apart", n(1, "3") == "0000:65:00.3-usb2-3" && n(2, "3") == "0000:65:00.3-usb3-3", n(1, "3") + " " + n(2, "3"));
+  check("usb_socket: no sysfs", usb_socket(4, "1.2", (dir / "none").string()) == "bus4-1.2");
+}
+
 } // namespace
 
 int main() {
@@ -389,6 +411,7 @@ int main() {
   test_mt();
   test_grid();
   test_capture_clock();
+  test_usb_socket(dir);
   std::error_code ec;
   fs::remove_all(dir, ec);
   return fails ? 1 : 0;

@@ -39,4 +39,9 @@ Usb3Switch request_usb2(uint16_t pid, int bus, const std::string &port, std::str
 // disconnects on Requested: close the connection and wait for the new (SuperSpeed) device.
 Usb3Switch request_usb3_fd(int sys_fd, std::string *detail = nullptr, bool force = false);
 
+// The physical socket behind bus and port, the same at USB 2 and USB 3 (Linux gives a socket two bus numbers): the USB controller's name and
+// the port, e.g. "0000:65:00.3-1.2"; "0000:65:00.3-usb2-3" where the system pairs no port with it. It is as good as that pairing (firmware tables): two sockets
+// can get one name. From sysfs (sys: where it is, for the test); without it "bus1-1.2".
+std::string usb_socket(int bus, const std::string &port, const std::string &sys = "/sys");
+
 } // namespace wsdr

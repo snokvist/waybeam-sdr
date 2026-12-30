@@ -1,0 +1,4 @@
+== wsdr_rxtest --rate 1 --sweep 5190e6:5790e6:40e6 --dwell-ms 50 --seconds 10
+{"ev":"rxtest","banks":2123,"msps":1.74,"gens":126,"restarts":0,"drops":0,"gap_banks":0,"gap_events":0,"seq_bad":0,"stale":0,"stale_seen":0,"stalls":0,"rxdma_stalls":0,"rxdma_pulses":0,"gain_retries":0,"sink_mean_us":1.35,"sink_max_us":27.0,"stamp_err_max_us":102.5,"stamp_age_max_us":266.1,"t_utc_first":1798644099.441545,"state":"closed","gave_up":"none","error":"","last_fault":""}
+== wsdr_rxtest --rate 1 --sweep 5190e6:5790e6:40e6 --grid-ms 120 --seconds 10
+{"ev":"rxtest","banks":34603,"msps":28.34,"gens":74,"restarts":0,"drops":0,"gap_banks":0,"gap_events":0,"seq_bad":0,"stale":0,"stale_seen":0,"stalls":0,"rxdma_stalls":0,"rxdma_pulses":0,"gain_retries":0,"sink_mean_us":1.22,"sink_max_us":145.5,"stamp_err_max_us":26.5,"stamp_age_max_us":2045.4,"t_utc_first":1798644112.037614,"state":"closed","gave_up":"none","error":"","last_fault":""}

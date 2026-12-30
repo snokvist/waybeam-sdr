@@ -49,10 +49,10 @@ struct StreamCfg {
   const std::atomic<int> *live_igi = nullptr;
   std::atomic<unsigned> *gain_retries = nullptr; // counts live-gain transfers the chip refused (each sent again)
   // 8822B: bulk-IN is drained this long after the transfers are posted, before the CPU starts. 30 ms
-  // after a bring-up or a re-open; the Receiver uses 10 after a fault (kFaultDrainMs, measured); a sweep
-  // step after a clean one needs 2 (MEASURED, branch
-  // fast-retune-probe, PR #37: 1000 steps at 40 MS/s with FastRetune and no gap, 0 faults, no stray or
-  // stale banks). Stream8822c keeps 30.
+  // after a bring-up or a re-open; the Receiver uses 10 after a fault (kFaultDrainMs, measured) and 2 after a run
+  // whose program came to rest (StreamStats::rested; MEASURED for sweep steps, branch fast-retune-probe, PR #37: 1000 steps
+  // at 40 MS/s with FastRetune and no gap, 0 faults, no stray or stale banks; for stops and settings changes:
+  // docs/cyberether.md). A start tried again drains for 10 at least. Stream8822c keeps 30.
   unsigned drain_ms = 30;
   // Drop a bank the host collected too late, instead of ending the run (which costs a restart, ~100 ms
   // without samples). Such a bank went out after the ADC was back in it ("deadline"), or the ADC overwrote a
@@ -116,6 +116,7 @@ struct StreamStats {
   unsigned mended = 0;     // packets that came with their start twice after such a pulse, put back together
   double late_max_us = 0, ship_max_us = 0, end_max_us = 0;
   double wall_s = 0;
+  bool rested = false;     // the on-chip program said that it is at rest: it had finished its bank, whose last packets may still have been on their way
   std::string error;       // empty unless the stream stopped on a fault
 };
 

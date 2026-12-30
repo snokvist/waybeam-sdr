@@ -290,6 +290,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int bus, const std:
   _caps.gain_max = gain_max(cu);
   _hw_channel = centre;
   _hw_width = o.bw;
+  _warm = false;
   _gen = g_gen_max.load(); // (the first run is numbered above every earlier one)
   _s = std::move(s);
   // USB 2: the fastest rate whose bank period holds the time a bank takes to ship on this link, as a short
@@ -337,6 +338,10 @@ void Receiver::start(BankSink sink) {
     std::lock_guard<std::mutex> l(_m);
     _st.running = true;
     _st.gave_up = RxGaveUp::None; // (a worker that ended itself left its reason)
+  }
+  if (!_mt) { // (settings made before the start: no burst of them to wait for)
+    std::lock_guard<std::mutex> l(_m);
+    _last_change = {};
   }
   _active = true;
   _restart = false;
@@ -506,9 +511,6 @@ void Receiver::worker() {
   } done{this};
   uint64_t seq = 0;
   int consecutive_faults = 0;
-  // the last run ended a sweep step cleanly: the next step may drain for 2 ms (StreamCfg::drain_ms);
-  // after a start, a re-open, a fault or a settings change it drains the full 30
-  bool warm = false;
   bool after_fault = false; // the last run ended on a fault and was not followed by a re-open or a failed retune
   uint32_t fault_cfg = 0;    // the settings generation of the run that faulted
   unsigned short_depth = 0; // the last shortfall of posted transfers reported
@@ -552,7 +554,7 @@ void Receiver::worker() {
       }
       if (!open_anew("a run that ended on a silent chip"))
         break;
-      after_fault = warm = false;
+      after_fault = _warm = false;
     }
     RxSettings cur;
     uint32_t gen, cfg;
@@ -616,7 +618,7 @@ void Receiver::worker() {
         break;
       }
       set_state(RxState::Error, std::string("retune to channel ") + std::to_string(ch) + " failed: " + e.what());
-      after_fault = false;
+      after_fault = _warm = false;
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
       continue;
     }
@@ -633,7 +635,7 @@ void Receiver::worker() {
         continue; // stopped or changed while waiting: take the slot again from the top
     }
     StreamCfg c = stream_cfg(cur, width, _caps);
-    if (step >= 0 && warm) // a sweep step's restart after a clean one (8822B; StreamCfg::drain_ms)
+    if (_warm) // the last run came to rest (8822B; StreamCfg::drain_ms)
       c.drain_ms = 2;
     else if (after_fault && cfg == fault_cfg)
       c.drain_ms = kFaultDrainMs;
@@ -756,7 +758,10 @@ void Receiver::worker() {
     } catch (const std::exception &e) {
       ss.error = e.what();
     }
-    warm = step_done && ss.error.empty() && !_restart;
+    _warm = ss.error.empty() && ss.rested;
+#ifdef WSDR_JS_BULKIN // (transfers come back later through the browser, not measured there: from one sweep step to the next only, as before)
+    _warm = _warm && step_done && !_restart;
+#endif
     if (ss.depth && ss.depth < static_cast<unsigned>(c.depth) && ss.depth != short_depth) {
       short_depth = ss.depth;
       std::fprintf(stderr, "receiver: usbfs memory ran short, %u of %d bulk-IN transfers posted (usbcore.usbfs_memory_mb)\n",
