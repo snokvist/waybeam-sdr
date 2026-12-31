@@ -19,6 +19,13 @@ radxa-pkg/aic8800 dd2afa18bc with the patch. Default clock governors.
   (`mmap`): 5.3 % before, 3.5 % now; 4.1 % with `rec` to /dev/null, which unpacks to 8 bits (NEON). 20 s with the four processes
   copying memory: 0 lost. A stream right after another, 10 of 10 (1.6 s each): 0 lost, and none began with the last one's packets,
   which had happened: a packet carries its stream's number now.
+- **Watchdog: none runs, read from the firmware** (not yet confirmed by reading the chip's registers; AVATAR-SBC-VRX had to feed
+  two on the USB build). There is one timer, at 0x40104000 (or 0x40103000 if the word at 0x1822d0 is set), started at 0x134a98 with
+  16 s from the settings at 0x16fb48. The main loop (0x1368a0) then stops it for good unless byte 3 of those settings is set
+  (0x134b24 clears bit 1 of its control word; the same call pauses it before every sleep), and feeds it only if that byte is
+  set. The file has 0 there, and the loop sets it only for interface type 2 (byte 0x16fb94; the file has 1, SDIO). Its interrupt
+  (0x134c38) would end in the fault handler, so a firmware in which it ran unfed could not work as Wi-Fi either. Streams of 20 s
+  have run.
 - **Switch:** Wi-Fi and back 10 times of 10, some 10 s a round. udev loads the installed driver as the chip appears: a blacklist in
   /run, and `udevadm control --reload`, or it is not seen in time.
 - **What is heard:** a 9 MHz wide digital signal at 5300 MHz, and one at 5760 MHz seen from three centres at its right place, with no
