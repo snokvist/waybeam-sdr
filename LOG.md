@@ -682,3 +682,17 @@ loss is reported and the stream restarts once.
 ## 2026-12-29 — devourer pin cab2a07
 - Four upstream commits after 8bb9704: #678, #680, #681, #683. Only #680 is about a chip here: after a 5 or 10 MHz channel the 8812BU's transmit calibration failed at the next band change. The others are for the RTL8733B.
 - One 8812BU at USB 3, receive only, 5180 MHz at 5 MS/s, then 2442: with 8bb9704 "TXK retry A/B=3/3" in 2 of 2 changes, with cab2a07 0/0 in 2 of 2. 40 MS/s, 5845 to 2442 MHz: no bank lost, no restart. What a receiver gains was not measured.
+
+## 2026-12-31 — devourer pin 1733d80
+- Twelve upstream commits after cab2a07. For the chips here:
+  - 8812BU: a start is about 0.3 s shorter (#698). At 40 and 80 MHz it hears narrower frames too (#692), for packets only; with the chip's AGC the gain may move at other moments for it.
+  - 8812CU, 8812EU: a start loads the module's own crystal code from the EFUSE (#697). Before, the crystal stayed where the last program had left it, so an absolute frequency can differ
+    from before, by an amount not measured, and after a replug probably not at all. One more RX DC calibration at the end of a start, 8812CU only (#693).
+  - A crystal tracker (#695, #696, #700), off here. A host project may bring its own libusb (#699). The rest is for other chips or about beacons, which we do not send.
+- Built on Linux, the seven offline tests pass, as with cab2a07.
+- One 8812BU at USB 3, receive only, fixed gain, 8 s a run, cab2a07 and 1733d80 in turns: 40 MS/s, 5845 to 2442 MHz (2 runs each); 5 MS/s, 5180 to 2442; a sweep of 28 steps from 5190 MHz. No restart, no bank dropped,
+  TXK retry 0/0 every time with both. Time without samples: 149 and 154 ms against 151 and 151 at the band change, 131 against 131 at 5 MS/s, median 47.9 against 48.1 ms in the sweep.
+- The same 8812BU with the chip's AGC, 5190 MHz at 40 MS/s, 10 s, 2 runs each: no restart, no bank dropped, none stale with either.
+- One 8812CU at USB 2, receive only, fixed gain, 5 MS/s, 5660 to 5180 MHz, 8 s, 2 runs each: no restart, no bank dropped; 218 and 220 ms without samples at the change against 219 and 218. It loads its code 0x27 at every start.
+- One 8812EU at USB 2, the same at 6 s, 1 run each: no restart, no bank dropped; 235 ms without samples at the change with both. It loads its code 0x2b.
+- Not run: the MediaTek chips. No signal of known frequency was received, so what the crystal code changes was not measured.
