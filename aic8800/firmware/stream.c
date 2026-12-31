@@ -40,6 +40,7 @@ enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_FRACTION, P_COUNT, P_PR
 #define SLOT (BLOCKS * 512)
 #define PARTS (BLOCKS / 46 * 90) // of 256 samples in a packet; a half of the ring has 64
 #define NS (8 * 46 / BLOCKS) // packets that can wait: two pieces of the pool, 0x17000 bytes each
+#define RUN 8 // parts packed between two looks at the host (service(), word()): a look costs more than its code shows
 #define slot(i) ((u32 *)(((i) & NS / 2 ? 0x1c4000 : 0x1a8000) + ((i) & (NS / 2 - 1)) * SLOT))
 static struct { u32 fill, iss, done, t, maxs, maxq; } g;
 
@@ -113,10 +114,12 @@ static u32 word(u32 *acc) {
   return v == 7 ? 4 : 0;
 }
 
-static void service(void) {
+// Offers the host the next packet when it has taken the last. The SDIO part's status, for who wants more of it: a read is slow
+static u32 service(void) {
+  const u32 st = R(SD + 0x1c);
   if (g.iss != g.done) {
-    if (!(R(SD + 0x1c) & 0x800))
-      return;
+    if (!(st & 0x800))
+      return st;
     (void)R(SD + 0x194);
     R(SD + 0x18) = 0x800;
     g.done++;
@@ -125,7 +128,7 @@ static void service(void) {
       g.maxs = d;
   }
   if (g.fill == g.iss)
-    return;
+    return st;
   slot(g.iss)[H_WHOLE] = g.fill;
   DESC[0] = (u32)slot(g.iss);
   DESC[1] = 0;
@@ -139,17 +142,18 @@ static void service(void) {
   R(SD + 0x168) = (u32)DESC;
   R(SD + 0x16c)++;
   R(SD + 0x14c) = 0x40;
+  return st;
 }
 
-// 256 samples -> 256 bytes: the 12-bit values clipped to +-512, in steps of 64, offset binary 0..15.
-// A word from the top nibble down: I0 I2 I1 I3 Q0 Q2 Q1 Q3
-__attribute__((naked, noipa)) static void pack(const u32 *p, u32 *o) {
+// Samples from p to end (64 at a time) -> as many bytes: the 12-bit values clipped to +-512, in steps of 64, offset binary 0..15.
+// A word from the top nibble down: I0 I2 I1 I3 Q0 Q2 Q1 Q3. 34 cycles for 8 samples, of which 9 load and 3 store: pack_test.py
+__attribute__((naked, noipa)) static void pack(const u32 *p, u32 *o, const u32 *end) {
   __asm__ volatile(
       ".macro pr a b\n lsr \\b,\\b,#8\n sel \\a,\\a,\\b\n uqadd8 \\a,\\a,r10\n uqsub8 \\a,\\a,r11\n.endm\n"
-      ".macro qd o a b c d\n pr \\a \\b\n pr \\c \\d\n and \\a,r12,\\a,lsl #2\n and \\c,lr,\\c,lsr #2\n orr \\o,\\a,\\c\n.endm\n"
-      "push {r4-r11,lr}\n mov r10,#0xa0000\n msr APSR_g,r10\n mov r10,#0x60606060\n mov r11,#0xc0c0c0c0\n mov r12,#0xf0f0f0f0\n mov lr,#0x0f0f0f0f\n .balign 8\n"
-      "1:\n.rept 16\n ldmia r0!,{r2-r9}\n qd r2 r2 r3 r4 r5\n qd r3 r6 r7 r8 r9\n stmia r1!,{r2,r3}\n.endr\n"
-      " tst r0,#0x200\n bne 1b\n pop {r4-r11,pc}\n");
+      ".macro qd o a b c d\n pr \\a \\b\n pr \\c \\d\n eor \\a,\\a,\\c,lsr #4\n and \\a,r12,\\a,lsl #2\n eor \\o,\\a,\\c,lsr #2\n.endm\n"
+      "push {r4-r11,lr}\n mov lr,r2\n mov r10,#0xa0000\n msr APSR_g,r10\n mov r10,#0x60606060\n mov r11,#0xc0c0c0c0\n mov r12,#0xf0f0f0f0\n .balign 8\n"
+      "1:\n.rept 8\n ldmia r0!,{r2-r9}\n qd r2 r2 r3 r4 r5\n qd r3 r6 r7 r8 r9\n stmia r1!,{r2,r3}\n.endr\n"
+      " cmp r0,lr\n bne 1b\n pop {r4-r11,pc}\n");
 }
 
 // How fast does the recorder run? It records for P_CYCLES << k cycles and says how far it got in the ring: RES[8 + k] the cycles, RES[16 + k]
@@ -186,7 +190,8 @@ static void __attribute__((noinline)) probe(void) {
 }
 
 static void run(void) {
-  u32 m, i, j, n = 0, k, t, fr = 0, late = 0, drop = 0, row = 0, part = 0, skip = 0, chunk = 0, mx = 0, why = 0, s0, s1, w0, t1;
+  u32 m, i, j, n = 0, k, t, fr = 0, late = 0, drop = 0, part = 0, skip = 0, chunk = 0, mx = 0, why = 0, s0, s1, w0, t1;
+  u32 base, run, hop = 0, sum = 0, halves = 0, taken = 0, heard;
   u32 *o = 0;
   u32 cycles = PAR[P_CYCLES], fraction = PAR[P_FRACTION], mhz = PAR[P_MHZ], tuned = 0, refused = 0, acc = 0;
   const u32 rate = PAR[P_RATE], count = PAR[P_COUNT], id = ID;
@@ -214,18 +219,28 @@ static void run(void) {
   t = US;
   while (US - t < 2000)
     ;
-  t1 = US;
+  heard = t1 = US;
 again: // the recorder from the ring's start, a packet from its start
   CTL = 0x301 | rate;
   t = CY;
   fr = part = 0;
+  base = chunk;
   for (k = 1;; k++) {
     t += cycles;
     fr += fraction;
     if (fr < fraction)
       t++;
-    if ((int)(CY - t) > 0)
+    if ((int)(CY - t) > 0) { // the recorder came to the half that it had not been given back yet: what it holds now is not known
       late++;
+      goto lost;
+    }
+    i = US; // the host gone: it has taken no packet for 0.2 s, whether there were any or not
+    if (g.done != taken)
+      taken = g.done, heard = i;
+    else if (i - heard > 200000) {
+      why = 1;
+      goto out;
+    }
     while ((int)(CY - t) < 720) {
       service();
       if (word(&acc))
@@ -233,7 +248,10 @@ again: // the recorder from the ring's start, a packet from its start
     }
     CTL = (k & 1 ? 0x201 : 0x101) | rate; // the recorder has the one half, this the other
     const u32 *p = (const u32 *)(k & 1 ? 0x100000 : 0x110000);
-    for (i = 0; i < 64; i++, p += 256, chunk++) {
+    for (i = 0; i < 64; i += run, p += 256 * run, chunk += run) {
+      run = PARTS - part < 64 - i ? PARTS - part : 64 - i; // parts in one go: to the packet's end or the half's, RUN at most
+      if (run > RUN)
+        run = RUN;
       if (!part) {
         const u32 q = g.fill - g.done;
         if (q > g.maxq)
@@ -241,12 +259,7 @@ again: // the recorder from the ring's start, a packet from its start
         skip = q >= NS;
         if (skip) {
           drop++;
-          if (++row > 200 * 90 / PARTS) {
-            why = 1;
-            goto out;
-          }
         } else {
-          row = 0;
           o = slot(g.fill);
           o[H_SDIO] = 0x1f0000 + SLOT - 4;
           o[H_CHUNK] = chunk;
@@ -258,14 +271,14 @@ again: // the recorder from the ring's start, a packet from its start
         }
       }
       if (!skip) {
-        if (count)
-          for (j = 0; j < 64; j++)
+        pack(p, o, p + 256 * run);
+        if (count) // a number at the start of every 256 samples, the rest as packed: so its time is a real stream's
+          for (j = 0; j < 64 * run; j += 64)
             o[j] = chunk * 64 + j;
-        else
-          pack(p, o);
-        o += 64;
+        o += 64 * run;
       }
-      if (++part == PARTS) {
+      part += run;
+      if (part == PARTS) {
         part = 0;
         if (!skip) {
           slot(g.fill)[H_NUMBER] = g.fill;
@@ -274,8 +287,7 @@ again: // the recorder from the ring's start, a packet from its start
             goto out;
         }
       }
-      service();
-      if (R(SD + 0x1c) & SD_MESSAGE) {
+      if (service() & SD_MESSAGE) {
         why = 2;
         goto out;
       }
@@ -283,35 +295,42 @@ again: // the recorder from the ring's start, a packet from its start
         goto told;
     }
     CTL = 0x301 | rate;
-    const u32 d = CY - t;
+    const u32 d = CY - t; // from the half's end until it is given back: under `cycles`, or the next round is late
     if (d > mx)
       mx = d;
+    sum += d >> 8, halves++;
     continue;
   told:
-    // Another frequency. The recorder stands still meanwhile: its clock is the carrier's. The packet that was begun is not sent; the
-    // next one is the first of the new frequency and says so, and its sample number is on by about the time this took
+    hop = 1;
+  lost:
+    // The recorder from its start again, for another frequency or because it was not kept up with. The packet that was begun is
+    // not sent, and the next one's sample number is where the recorder would be by the clock: a gap of the time this took
+    chunk = base + 64 * k + (int)(CY - t) / (int)(cycles / 64);
     CTL = 0x309 | rate;
     t = CY;
     while ((R(0x40342228) >> 31) && CY - t < 48000)
       ;
     CTL = 0;
-    if ((RES[12] = tune(acc, TUNE_WAIT)) == 3) {
-      why = 3; // the MAC is not as it was: no stream on that
-      goto out;
+    if (hop) { // the recorder stands still meanwhile: its clock is the carrier's. The next packet is the first of the new frequency and says so
+      hop = 0;
+      if ((RES[12] = tune(acc, TUNE_WAIT)) == 3) {
+        why = 3; // the MAC is not as it was: no stream on that
+        goto out;
+      }
+      if (RES[12])
+        refused++;
+      else {
+        mhz = acc, tuned++;
+        halfring(mhz, rate, &cycles, &fraction);
+        w0 = R(0x40330800); // the firmware writes the width there with every channel
+        if (PAR[P_WIDTH] != 0xffffffff)
+          R(0x40330800) = PAR[P_WIDTH];
+      }
+      acc = 0;
+      i = US;
+      while (US - i < 10) // (measured with this: the first sample after is on the new frequency at full level)
+        ;
     }
-    if (RES[12])
-      refused++;
-    else {
-      mhz = acc, tuned++;
-      halfring(mhz, rate, &cycles, &fraction);
-      w0 = R(0x40330800); // the firmware writes the width there with every channel
-      if (PAR[P_WIDTH] != 0xffffffff)
-        R(0x40330800) = PAR[P_WIDTH];
-    }
-    acc = 0;
-    i = US;
-    while (US - i < 10) // (measured with this: the first sample after is on the new frequency at full level)
-      ;
     chunk += (CY - t) / (cycles / 64);
     goto again;
   }
@@ -343,6 +362,8 @@ out:
   RES[9] = why;
   RES[10] = n;
   RES[11] = tuned | refused << 16;
+  RES[16] = sum;
+  RES[17] = halves;
   RES[0] = 0x600d;
   __asm__ volatile("msr primask, %0" ::"r"(m));
 }

@@ -22,7 +22,7 @@ struct Aic8800Config {
   bool half = false;   // twice the samples
   uint32_t source = 0x00f00010; // where in the receiver the samples are taken. 0x00f10010 is over full scale here (FINDINGS)
   uint32_t width = 0xffffffff;  // its bandwidth word; all ones: as the driver tuned it
-  bool count = false;  // a test: numbers in place of samples (aic8800_count_ok)
+  bool count = false;  // a test: a number in place of the first four of every 256 samples (aic8800_count_ok)
 };
 
 class Aic8800Rx {
@@ -33,8 +33,10 @@ public:
     uint32_t packets = 0, sent = 0, dropped = 0; // dropped: with no buffer free
     uint32_t end = 0;                            // 2: as stop() asked. 1: the host took no packet for 0.2 s (some 200 dropped then).
                                                  // 3: the chip's MAC did not come back from a hop: aic8800/tools/sdr-up.sh again
-    uint32_t late = 0;                           // halves of the ring taken too late: what was in them is not to be trusted
-    double worst_us = 0;                         // from a half's end until it was packed
+    uint32_t late = 0;                           // times the chip did not keep up with its recorder: each a new start of it, and
+                                                 // a gap in the blocks' sample numbers
+    double half_us = 0, worst_us = 0;            // from a half's end until it was packed, on average and at worst: it has to be
+                                                 // under the half's own time, 16384 samples
     uint32_t queue = 0;                          // the most packets that waited, of 8
     double worst_send_us = 0, seconds = 0;
     uint32_t tuned = 0, refused = 0;             // of hop_now(): done, and not (tune_error says why of the last)
@@ -42,7 +44,8 @@ public:
     double idle_us = 0, tuned_us = 0, tune_us = 0; // the last one: until the MAC rested, until tuned, until it was back
   };
   struct Block {
-    uint64_t sample = 0; // its first one's number: more than kPacket after the last block's where packets were lost, or after a hop
+    uint64_t sample = 0; // its first one's number: more than kPacket after the last block's where packets were lost, where the
+                         // chip did not keep up (Stats::late), or after a hop
     uint32_t packet = 0;
     uint32_t mhz = 0;    // where its samples were taken: all of them, a hop begins a block
     uint32_t tuned = 0;  // hops done before it

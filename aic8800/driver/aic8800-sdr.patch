@@ -190,7 +190,7 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 --- a/aic8800_fdrv/aicwf_sdio.c
 +++ b/aic8800_fdrv/aicwf_sdio.c
-@@ -2776,6 +2776,110 @@
+@@ -2776,6 +2776,108 @@
  
  #define SDIO_OTHER_INTERRUPT (0x1ul << 7)
  
@@ -211,8 +211,6 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 +module_param(aiciq_fast, ulong, 0644);
 +module_param(aiciq_polls, ulong, 0644);
 +module_param(aiciq_enter, ulong, 0644);
-+static bool aiciq_direct = true;
-+module_param(aiciq_direct, bool, 0644);
 +
 +static void aiciq_other(struct aic_sdio_dev *sdiodev, const u8 *p)
 +{
@@ -301,7 +299,7 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
  void aicwf_sdio_hal_irqhandler(struct sdio_func *func)
  {
  	struct aicwf_bus *bus_if = dev_get_drvdata(&func->dev);
-@@ -2796,6 +2900,7 @@
+@@ -2796,6 +2898,7 @@
  	}
  
  	//AICWFDBG(LOGDEBUG, "fdrv %s enter \r\n", __func__);
@@ -309,11 +307,11 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
      rwnx_wakeup_lock(sdiodev->rwnx_hw->ws_irqrx);
  
  
-@@ -2855,6 +2960,8 @@
+@@ -2855,6 +2958,8 @@
              sdio_err("ret=%d, intstatus=%x\r\n",ret, intstatus);
              return;
          } while (1);
-+        if (intstatus == AICIQ_BLOCKS && aiciq_direct && aiciq_slot())
++        if (intstatus == AICIQ_BLOCKS && aiciq_slot())
 +            intstatus = aiciq_direct_rx(sdiodev, intstatus);
          if (intstatus & SDIO_OTHER_INTERRUPT) {
              u8 int_pending;
@@ -321,7 +319,7 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 --- a/aic8800_fdrv/aicwf_txrxif.c
 +++ b/aic8800_fdrv/aicwf_txrxif.c
-@@ -281,6 +281,216 @@
+@@ -281,6 +281,204 @@
  #endif
  #endif
  
@@ -492,14 +490,16 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +	}
 +}
 +
-+/* Direct receive, called in the SDIO interrupt work: where the next packet goes; NULL = no stream, use the normal way */
++/*
++ * Direct receive, called in the SDIO interrupt work: where the next packet goes; NULL = nobody reads, use the normal way.
++ * From a stream's first packet on: only this writes the ring. (With the first ones through the receive thread, two that
++ * waited there at the double rate were copied in while the next one was received into the same slot.)
++ */
 +u8 *aiciq_slot(void)
 +{
-+	if (!aiciq_reg || !time_before(jiffies, READ_ONCE(aiciq_last) + HZ / 10 + 1))
++	if (!aiciq_reg || !smp_load_acquire(&aiciq_open_flag))
 +		return NULL;
-+	if (!smp_load_acquire(&aiciq_open_flag) || aiciq_full(aiciq_w))
-+		return aiciq_buf[AICIQ_N];
-+	return aiciq_buf[aiciq_w % AICIQ_N];
++	return aiciq_buf[aiciq_full(aiciq_w) ? AICIQ_N : aiciq_w % AICIQ_N];
 +}
 +
 +void aiciq_slot_done(const u8 *p)
@@ -515,47 +515,33 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +	wake_up_interruptible(&aiciq_wq);
 +}
 +
-+/* the first packets of a stream come the normal way, through the driver's receive thread */
-+static void aiciq_rx(const u8 *p, u32 n)
++/* a stream's packet that came the normal way, through the driver's receive thread: nobody had the device open */
++static void aiciq_rx(void)
 +{
-+	unsigned int w = aiciq_w;
-+
-+	if (!aiciq_reg || n < AICIQ_PKT)
-+		return;
-+	if (smp_load_acquire(&aiciq_open_flag)) {
-+		if (aiciq_full(w)) {
-+			aiciq_lost++;
-+		} else {
-+			memcpy(aiciq_buf[w % AICIQ_N], p, AICIQ_PKT);
-+			WRITE_ONCE(aiciq_began, true);
-+			smp_store_release(&aiciq_w, w + 1);
-+			wake_up_interruptible(&aiciq_wq);
-+		}
-+	}
-+	smp_store_release(&aiciq_last, jiffies);	/* last: opens the direct way, which writes the same buffers */
++	WRITE_ONCE(aiciq_last, jiffies);
 +}
 +
  int aicwf_process_rxframes(struct aicwf_rx_priv *rx_priv)
  {
  #ifdef AICWF_SDIO_SUPPORT
-@@ -313,6 +523,11 @@
+@@ -313,6 +511,11 @@
  			data = buffer->read;
  			pkt_len = (*data | (*(data + 1) << 8));
  
 +			if (data[2] == 0x1f && data[3] == 0) {
-+				aiciq_rx(data, buffer->end - data);
++				aiciq_rx();
 +				break;
 +			}
 +
  			if ((data[2] & SDIO_TYPE_CFG) != SDIO_TYPE_CFG) { // type : data
  				aggr_len = pkt_len + RX_HWHRD_LEN;
  
-@@ -386,6 +601,10 @@
+@@ -386,6 +589,10 @@
  			data = skb->data;
  			pkt_len = (*skb->data | (*(skb->data + 1) << 8));
  
 +			if (data[2] == 0x1f && data[3] == 0) {
-+				aiciq_rx(data, skb->len);
++				aiciq_rx();
 +				break;
 +			}
  			if ((skb->data[2] & SDIO_TYPE_CFG) != SDIO_TYPE_CFG) { // type : data

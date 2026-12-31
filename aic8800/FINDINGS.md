@@ -56,7 +56,8 @@ radxa-pkg/aic8800 dd2afa18bc with the patch. Default clock governors.
   still, control 1. **0x40104000 does count down**, 32768 a second from about 1220 s at power-on, control 2, which nothing in the
   firmware touches; the reset switches of both (0x4050014c, set by the firmware only if byte 6 of the settings is 1) read 0, and
   its interrupt is not enabled. So it runs out 20 minutes after every power-on in normal Wi-Fi use too, and it counts on during a
-  stream (seen over the 90 s). Not tried: a stream over that moment.
+  stream (seen over the 90 s). A stream of 21 minutes over that moment, past the 1220 s: 1288290 packets of real samples at
+  5843 MHz, 0 lost, late 0.
 - **Switch:** Wi-Fi and back 10 times of 10, some 10 s a round. udev loads the installed driver as the chip appears: a blacklist in
   /run, and `udevadm control --reload`, or it is not seen in time.
 - **What is heard:** a 9 MHz wide digital signal at 5300 MHz, and one at 5760 MHz seen from three centres at its right place, with no
@@ -135,12 +136,43 @@ running stream. A packet's header says its MHz and how many tunes came before it
   what came at `0x402401a4` and `0x402401ac`); but taking one away from the firmware needs its receive queue handed back by hand
   (`0x40240148`, a free list at `0x40240150`), which I could not make sure of by reading. So a message stays "the stream ends".
 
-Found on the way, not new and not mended: with real samples `--half` is not whole. `wsdr_aic8800 --half rec 5843 2 FILE` gives 45.68
-of 46.74 MS/s with "lost 0 samples in 0 gaps", the chip counts itself late in nearly every half (5766 times in 2 s) and up to 47 ms
-behind, where its ring holds 0.7 ms: so what it packs then has been written over (not looked for in the samples), and the sample
-numbers do not say so. The first build
-(014adb4) does the same at 5825 (late 4503 times in 1.7 s). Count streams (`--half test`) are whole (late 0, 153 us a half): they
-do not pack, and `pack()` needs 356 to 368 us for a half, which lasts 351 us at that rate.
+## The double rate, and a chip that is late (2026-12-31, late evening)
+
+With real samples `--half` had never been whole, in any build: `wsdr_aic8800 --half rec 5843 2 FILE` gave 45.68 of 46.74 MS/s with
+"lost 0 samples in 0 gaps" while the chip counted itself late in nearly every half (5766 times in 2 s) and up to 47 ms behind,
+where its ring holds 0.7 ms. Count streams (`--half test`) looked whole: they did not pack, and `pack()` with the looks at the
+host around it needed 356 to 368 us for a half, which lasts 351 us at that rate.
+
+- **Late shows now, at either rate.** The recorder gets its half of the ring back when the other one is packed. If that is after
+  the recorder came to it, what the ring holds is not known: the program starts the recorder anew, as for a hop, drops the packet
+  it had begun and puts the next one's sample number where the recorder would be by the clock. So `Block::sample` has a gap, the
+  tool's "lost ... in ... gaps" and its exit status say it, and `Stats::late` counts them. Seen with a build that was late in
+  every half: no packet at all, late 282 times in 0.2 s.
+- **Such a stream could not be stopped** (the command timed out, 21:15): with no packet ever sent the driver sent no stop, and the
+  chip's "nobody reads" counted dropped packets, of which there were none. Now the chip ends when the host has taken no packet for
+  0.2 s, whether there were any: that stream ends by itself, the tool is back in 2.4 s.
+- **`test` packs too**: a count stream is a real one with a number in place of the first four of every 256 samples, so its time
+  on the chip is a real stream's (336 us a half against 333) and what it proves holds for samples. (All words numbered took half
+  as long again.)
+- **`pack()`**, the same bytes (`firmware/pack_test.py`: its machine code in an emulator against the plain meaning, every value of
+  a sample's top byte; and old against new on 51200 random samples): the loop unrolled 8 times in place of 16, with the end in a
+  register and one mask in place of two; the looks at the host (`service()`, `word()`) every 8 parts in place of every one, and
+  the status read once. A half is packed in **333 us on average, 340 at worst, where it was 356 to 368**; the program is 3412
+  bytes, where it was 4036 of 4096.
+- **Where the time goes** (cycles of 0x4032011c): `pack()` alone on a half with the recorder stopped: 77873 = 324.5 us = 38.0 for 8
+  samples, against 34.5 by count (9 for the load of 8 words, 22 to merge, clip and pack them, 3 for the store of 2 words, the
+  loop). With the recorder running: 326.5 us at the normal rate, 327.4 at the double one, so it does not wait for the recorder.
+  All the rest of a half is 8 us: a read of the SDIO part's status costs about 5 cycles more than one of RAM, the clocks
+  about 12, `service()` 39, `word()` 21. The same 64 words into other RAM, 256 times: again some 4 cycles more for 8 samples
+  than counted.
+- **The double rate with real samples** (`--half rec 5843 30 /dev/null`, 46.74 MS/s): idle 60853 packets, **0 lost, late 0, a
+  half packed in 334 us, 340 at worst, of 351: 3 % of margin.** `--half test`: 3 x 10 s whole, and 20 s with four processes
+  counting. With four processes copying memory, 20 s: late 0, but 249 of 934 million samples lost, 10807 packets that the host
+  did not take in time (the memory traffic above). The normal rate with the same copiers: whole.
+- **The start at the double rate lost a packet, by the driver** (found by `test`: one gap, one packet wrong, in every run): the
+  first packets of a stream went through the driver's receive thread, and two that waited there were copied into the ring while
+  the interrupt work received the next one into the same slot. Now only the interrupt work writes the ring, from the first
+  packet on. 10 starts of 10 whole at each rate.
 
 Not tried: another part of the band than 5605 to 5950 MHz by the program (2.4 GHz and the two lower 5 GHz parts only through `iw`
 and its listed channels), a crossing between parts (what hung the chip), a channel with Wi-Fi traffic (how long the MAC then
