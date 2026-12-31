@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Offline check of pack() in stream.c: its machine code, run in an emulator (Python's unicorn: pip install unicorn), against the
 # plain meaning of the format, for every value of a sample's top byte, random words and several lengths. Also counts its loop
-# as cycles of a Cortex-M4 (1 an instruction, 1 + n for a load or store of n words, 3 for the branch back).
+# as cycles of a Cortex-M4 (1 an instruction, 1 + n for a load or store of n words, 3 for the branch back): a count, not the
+# time on the chip, which the tool prints after every stream ("a half packed in ... us").
 #   pack_test.py [stream.elf]      (without: builds stream.c with build.sh, which then also writes src/aic8800_fw.h anew)
 import os, random, struct, subprocess, sys, tempfile
 
@@ -70,5 +71,5 @@ for words in (every, [random.getrandbits(32) for _ in range(64)], [random.getran
     if run(words) != plain(words):
         bad += 1
         print(f"FAIL: {len(words)} samples")
-print(f"pack: {'ok' if not bad else str(bad) + ' wrong'}; {cycles():.1f} cycles for 8 samples, {cycles() * 2048 / 240:.0f} us for a half of the ring at 240 MHz")
+print(f"pack: {'ok' if not bad else str(bad) + ' wrong'}; {cycles():.1f} cycles for 8 samples by count (the chip takes some 6 more: FINDINGS.md)")
 sys.exit(1 if bad else 0)
