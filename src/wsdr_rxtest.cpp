@@ -18,6 +18,7 @@
 //   (PREFIX.banks: seq, gen, t_utc per bank; README "Recording format"), holes and restarts included. Two
 //   adapters at once: one process each (--bus/--port), then tools/pair_check.py on the two prefixes.
 //   --chain 0|1: the MT7922's or MT7921's chain at 80 and 160 MS/s (RxSettings::chain), as path A.
+//   --link-awake: the USB 3 link's sleep refused for good (Receiver::keep_link_awake).
 //   --gapped allows rates the link cannot stream (RxSettings::allow_gapped), e.g. --rate 0 (80 MS/s).
 //   --sink-stall MS:EVERY_MS: the sink sleeps MS every EVERY_MS (it runs on the libusb event thread, so the
 //   host stops collecting: banks go out late, as on a host that pauses now and then). The summary counts the
@@ -56,6 +57,7 @@ int main(int argc, char **argv) {
   int dwell_ms = 280, grid_ms = 0;
   double grid_t0 = 0, gap_ms = 0;
   double hop_db = -1;
+  bool link_awake = false;
   int hop_ms = 0;
   double stall_ms = 0, stall_every_ms = 0;
   int bus = -1;
@@ -100,6 +102,7 @@ int main(int argc, char **argv) {
     else if (k == "--agc") set.agc = true;
     else if (k == "--chain") set.chain = std::atoi(v), i++;
     else if (k == "--gapped") set.allow_gapped = true;
+    else if (k == "--link-awake") link_awake = true;
     else if (k == "--wide20") set.narrow = false;
     else if (k == "--dump") dump = v, i++;
     else if (k == "--rec") rec_prefix = v, i++;
@@ -131,12 +134,13 @@ int main(int argc, char **argv) {
     return 2;
   }
   if (!pid) {
-    std::fprintf(stderr, "usage: wsdr_rxtest --pid 0xb812|0xc812|0xa81a|0x0616|0x7961 [--freq HZ] [--rate -1..5] [--seconds N] [--gapped]\n"
+    std::fprintf(stderr, "usage: wsdr_rxtest --pid 0xb812|0xc812|0xa81a|0x0616|0x7961 [--freq HZ] [--rate -1..5] [--seconds N] [--gapped] [--link-awake]\n"
                          "                   [--depth URBS] [--retune HZ | --sweep FIRST:LAST:STEP [--dwell-ms MS | --grid-ms MS]]\n");
     return 2;
   }
   Receiver rx(std::make_shared<Logger>());
   try {
+    rx.keep_link_awake(link_awake);
     rx.open(pid, set, bus, port);
     set.rate_sel = rx.settings().rate_sel; // (as the adapter takes it)
   } catch (const OpenError &e) {
@@ -422,11 +426,12 @@ int main(int argc, char **argv) {
     std::printf("{\"ev\":\"holes\",\"n\":%zu,\"min_ms\":%.2f,\"med_ms\":%.2f,\"p95_ms\":%.2f,\"max_ms\":%.2f}\n", holes.size(),
                 pc(holes, 0) * 1e3, pc(holes, .5) * 1e3, pc(holes, .95) * 1e3, pc(holes, 1) * 1e3);
   }
-  std::printf("{\"ev\":\"rxtest\",\"banks\":%llu,\"msps\":%.2f,\"gens\":%llu,\"restarts\":%llu,\"drops\":%llu,\"gap_banks\":%llu,"
+  std::printf("{\"ev\":\"rxtest\",\"banks\":%llu,\"msps\":%.2f,\"gens\":%llu,\"restarts\":%llu,\"port_resets\":%llu,\"drops\":%llu,\"gap_banks\":%llu,"
               "\"gap_events\":%llu,\"seq_bad\":%llu,\"stale\":%llu,\"stale_seen\":%llu,\"stalls\":%llu,\"rxdma_stalls\":%u,\"rxdma_pulses\":%llu,\"gain_retries\":%u,\"sink_mean_us\":%.2f,"
               "\"sink_max_us\":%.1f,\"stamp_err_max_us\":%.1f,\"stamp_age_max_us\":%.1f,\"t_utc_first\":%.6f,\"state\":\"%s\",\"gave_up\":\"%s\",\"error\":\"%s\",\"last_fault\":\"%s\"}\n",
               static_cast<unsigned long long>(banks.load()), banks * kBank / el / 1e6,
               static_cast<unsigned long long>(gens.load()), static_cast<unsigned long long>(st.restarts),
+              static_cast<unsigned long long>(st.port_resets),
               static_cast<unsigned long long>(st.drops), static_cast<unsigned long long>(gap_banks),
               static_cast<unsigned long long>(gap_events), static_cast<unsigned long long>(seq_bad),
               static_cast<unsigned long long>(st.stale), static_cast<unsigned long long>(stale_seen),

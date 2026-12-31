@@ -1,0 +1,20 @@
+2026-12-31, RTL8812BU at 2-1 (USB 3), 40 MS/s, receive only, one run a case (run.sh)
+
+plain   8 s: 39.81 MS/s, 0 restarts, 0 port resets, 0 drops, 0 stale; 0xFF08 after the session 0x19
+awake   8 s, --link-awake: the same; 0xFF08 after the session 0x01
+resets 14 s, four USBDEVFS_RESETs, 1.5 s from the end of one to the start of the next: 38.07 MS/s, 4 restarts, 4 port resets, 0 drops, 0 stale; 0xFF08 0x01 before each and after the last
+burst  10 s, six resets, 70 ms from the end of one to the start of the next: 36.00 MS/s, 6 restarts, 6 port resets, 2 drops, 0 stale; 0xFF08 0x01 after
+sweep  14 s, 5180 to 5320 MHz by 20, grid of 100 ms, twenty resets, 0.37 s from the end of one to the start of the next: 21.06 MS/s, 14 restarts, 14 port resets, 0 drops, 0 stale; 0xFF08 0x01 after
+sweep0 the same without resets: 26.71 MS/s, 0 restarts, 0 port resets, 0 drops, 0 stale
+self   12 s, the bits set by hand every 5 ms for 7 s, two resets in it: 38.80 MS/s, 2 restarts, 1 port reset, 1 drop, 0 stale, one line "port resets are not told apart"
+
+Before the last change, the same sweep once each way: 16 restarts, 16 port resets, 2 drops with twenty resets; none of the three without.
+Discarded: a first sweep under twenty resets with --dwell-ms 40 in place of the grid. The test program's set() every 40 ms
+most likely came before the starts were done (22 banks in 14 s, 0 restarts): next to no stream for a reset to end.
+
+What asking after every tune costs. A retune by set(): --sweep 5180e6:5320e6:20e6 --dwell-ms 200 --seconds 10, the hole between steps, 49 a run,
+main (dc0f1a6) and this branch in turn:
+  main 47.71 ms median (75.12 p95), this 48.16 (74.46), main 50.40 (74.25), this 48.57 (74.85)
+A sweep on the grid (FastRetune): --sweep 5180e6:5320e6:20e6 --grid-ms 100 --t0 (10 s ago) --seconds 10, the dead time of a step, 100 steps a run:
+  this 24.47 ms median (25.47 p95), main 24.09 (25.87), this 24.50 (26.29), main 24.61 (25.67)
+(Without --t0 the grid starts 1 to 2 s after the program, by the clock: the number of steps then says nothing.)

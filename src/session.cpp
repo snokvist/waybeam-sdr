@@ -58,8 +58,8 @@ Session::~Session() {
   // The link may sleep again once the session is over. open() has the 8822B refuse U1 and U2 (below), and
   // nothing sets the bits back until the port is reset, which an open by fd never does: an adapter left plugged
   // into a host that asks for link sleep (a phone) kept its idle link in U0 and drew from the host's battery.
-  // Best effort: the adapter may be gone.
-  if (_reg) {
+  // Best effort: the adapter may be gone. (Not with OpenOpts::link_awake: some hosts lose an idle adapter that way.)
+  if (_reg && !_link_awake) {
     try {
       allow_link_sleep(true);
     } catch (...) {
@@ -71,9 +71,31 @@ Session::~Session() {
 
 // 0xFF08 bit 3 lets the host's U1 requests in, bit 4 U2; both set after a USB reset. SuperSpeed 8822B only:
 // the register is not checked on the other chips.
+static constexpr uint16_t kLinkSleepReg = 0xFF08;
+static constexpr uint8_t kLinkSleepBits = 0x18;
+
 void Session::allow_link_sleep(bool allow) {
   if (_ss && _chip == "RTL8822B")
-    _reg->m8(0xFF08, 0x18, allow ? 0x18 : 0);
+    _reg->m8(kLinkSleepReg, kLinkSleepBits, allow ? kLinkSleepBits : 0);
+}
+
+bool Session::port_reset() { return _resets_told && (_reg->r8(kLinkSleepReg) & kLinkSleepBits); }
+
+bool Session::refuse_link_sleep() {
+  const bool reset = port_reset();
+  if (_resets_told && !reset)
+    return false; // (the bits are clear)
+  allow_link_sleep(false);
+  if (reset)
+    _bw = _offset = -1; // (a register write of the last tune may be lost with it)
+  return reset;
+}
+
+void Session::ignore_port_resets() {
+  if (!_resets_told)
+    return;
+  _resets_told = false;
+  std::fprintf(stderr, "session: the chip lets the link sleep again by itself on this host: port resets are not told apart\n");
 }
 
 void Session::open(const OpenOpts &o) {
@@ -143,6 +165,15 @@ void Session::open(const OpenOpts &o) {
   _s.adopt_handle(h);
   _s.adopt_lock(lock);
   _ss = superspeed_link(h);
+  _link_awake = o.link_awake;
+  // By the USB id: the chip's name is not known yet. Best effort: a chip that does not answer fails the bring-up too.
+  if (_link_awake && _ss && realtek_pid(o.vid, o.pid) == kPid8812bu) {
+    try {
+      Reg(h, _ss).m8(kLinkSleepReg, kLinkSleepBits, 0);
+    } catch (const UsbError &e) {
+      std::fprintf(stderr, "session: the link's sleep not refused before the bring-up: %s\n", e.what());
+    }
+  }
 
   devourer::DeviceConfig cfg;
   cfg.tuning.thermal_track = o.thermal_track;
@@ -179,6 +210,9 @@ void Session::open(const OpenOpts &o) {
   // With the bits clear the chip refuses and the link stays in U0. (A USB reset sets them again, so this goes
   // after the bring-up at every open; the destructor sets them back. FINDINGS "USB 3 link sleep".)
   allow_link_sleep(false);
+  _resets_told = _ss && _chip == "RTL8822B";
+  if (port_reset())
+    ignore_port_resets();
 }
 
 void Session::tune(int channel, int bw, int offset) {
