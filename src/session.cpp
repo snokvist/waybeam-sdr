@@ -83,6 +83,8 @@ bool Session::port_reset() { return _resets_told && (_reg->r8(kLinkSleepReg) & k
 
 bool Session::refuse_link_sleep() {
   const bool reset = port_reset();
+  if (_resets_told && !reset)
+    return false; // (the bits are clear)
   allow_link_sleep(false);
   if (reset)
     _bw = _offset = -1; // (a register write of the last tune may be lost with it)

@@ -952,21 +952,29 @@ One unit, desktop, USB 3 and USB 2 alike (`wsdr_probe shipbench`, 200 reps each)
   rest of the session. MEASURED on two 8812BUs here (40 MS/s, USBDEVFS_RESET under the stream, 4 times each, one
   opened by path and one by fd): 0xFF08 read 0x19 after every restart before the change, 0x01 with it; the hole is
   0.12-0.16 s either way. This xHC never asks for sleep, so there was nothing stale to gain here; fpvDROID saw
-  ~600 stale banks in runs of five resets on an LG G7+ with the bits left set, 0-1 with them cleared. Not covered: a
-  reset during a retune that fails nothing (no fault, so nothing is refused again until the next one).
+  ~600 stale banks in runs of five resets on an LG G7+ with the bits left set, 0-1 with them cleared. A
+  reset during a retune that fails nothing was not covered then (below).
 - **A port reset told from a bad stream** (2026-12-31, after fpvDROID's patch; `evidence/port-reset/`). The two bits
   that a reset sets are read before they are cleared (`Session::port_reset`, `refuse_link_sleep`): the Receiver
   counts such faults (`RxStatus::port_resets`) and tunes again in full, since a register write may be lost with the
-  reset. MEASURED on an 8812BU here at 40 MS/s: four USBDEVFS_RESETs under the stream, 4 restarts, 4 port resets, the
-  bits clear after each, 0 stale banks. Where the bits come back without a reset (fpvDROID: a Galaxy S24 Ultra with an
-  Archer T4U v3, 27 ms after they were cleared) they tell nothing, and `ignore_port_resets` ends the count for the
-  session: with the bits set by hand every 5 ms, two resets gave 2 restarts, 1 port reset and one line in the log.
-- **The sleep refused for good, if the caller asks** (`OpenOpts::link_awake`, `Receiver::keep_link_awake`; off by
-  default). From before the bring-up on, and after the session. For a computer whose idle adapter falls off the bus:
-  fpvDROID saw that behind two hubs of a Windows 11 PC, 90 to 120 times a minute, 1 opening of 31 through and 40 of
-  44 with the sleep refused. Here only the bits were looked at, 0xFF08 after a session: 0x19 by default, 0x01 with
-  it. This PC's port never asks for sleep, so the gain is fpvDROID's measurement, not ours. A phone pays for it from its battery
-  (above).
+  reset. It asks after every tune too, so a reset during one that fails in nothing no longer leaves the sleep on:
+  that tune is made again, and not counted. MEASURED on an 8812BU here at 40 MS/s, USBDEVFS_RESET under the stream:
+  four 1.5 s apart, 4 restarts, 4 port resets, holes 0.16 s; six with 70 ms from the end of one to the next, 6 and
+  6; twenty in a sweep on the grid (100 ms steps), 16 and 16, the other four outside a run. The bits were clear after
+  each series, 0 stale banks, no re-open.
+- **Where the bits come back without a reset** (fpvDROID: a Galaxy S24 Ultra with an Archer T4U v3, 27 ms after they
+  were cleared) they tell nothing. Set again after a tune and after the one made for it, they are taken for this
+  host's way: `ignore_port_resets` ends the count until the next open. With the bits set by hand every 5 ms, two
+  resets gave 2 restarts, 1 port reset and one line in the log. Two real resets in two tunes in a row look the same,
+  and then cost the count, not the refusal.
+- **The sleep refused after the session too, if the caller asks** (`OpenOpts::link_awake`, `Receiver::keep_link_awake`;
+  off by default). From before the bring-up on, until a port reset or a replug. For a computer whose idle adapter falls
+  off the bus: fpvDROID saw that behind two hubs of a Windows 11 PC, 90 to 120 times a minute, 1 opening of 31
+  through, and with the sleep refused 40 of 44, the other 4 unexplained. Here only the bits were looked at, 0xFF08 after
+  a session: 0x19 by default, 0x01 with it. This PC's port never asks for sleep, so the gain is fpvDROID's
+  measurement, not ours. A phone pays for it from its battery (above).
+- **Not run on hardware:** a granted fd, a re-open after resets in a row (against a made-up Session only), a host that
+  sets the bits by itself, the bits between the early refusal and the end of the bring-up.
 - **Not the RX-DMA stall.** With U1 flapping (before the change) there was no stall in 120 s at 20 MS/s or at
   5 MS/s on a port that does not stall. Not run: the 8822C and the 8812EU (the register is not checked there, so
   they are left alone).

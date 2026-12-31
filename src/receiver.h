@@ -238,8 +238,9 @@ struct RxStatus {
   bool gapped = false;   // the current run is gapped (BankMeta::gapped)
   double ship_max_us = 0; // the current run's slowest bank to ship (BankInfo::ship_us)
   unsigned start_retries = 0; // stream starts repeated because the first packet never came (issue #2)
-  uint64_t port_resets = 0; // faults that came with a reset of the USB port (Session::port_reset; 8812BU on USB 3): the
-                         // host's or the link's doing, not the rate's. Counted with the restart, and tuned again after
+  uint64_t port_resets = 0; // faults (of a run, or of a tune) that came with a reset of the USB port (Session::port_reset;
+                         // 8812BU on USB 3): the host's or the link's doing, not the rate's. Tuned again after each.
+                         // A run's is counted with its restart. Not here: a reset during a tune that failed in nothing
   uint64_t reopens = 0;  // in-place re-opens after restarts kept failing
   // grid sweep steps whose first bank came after their slot had ended (restart slower than the slot's
   // listening time): dropped, the next slot taken; a count that keeps rising means a period too short
@@ -271,7 +272,7 @@ public:
   // The fastest rate the next opens may stream continuously (e.g. 2.5e6 for a host known to carry no more),
   // over what the link measures: faster ones are gapped. 0 (the default): what the link measures.
   void limit_continuous(double fs) { _limit_fs = fs; }
-  // The next opens refuse the USB 3 link's sleep for good (OpenOpts::link_awake), not for the session only.
+  // The next opens refuse the USB 3 link's sleep after the session too (OpenOpts::link_awake).
   void keep_link_awake(bool on) { _link_awake = on; }
   bool is_open() const { return _open; }
   RxCaps caps() const { return _caps; }

@@ -70,8 +70,8 @@ struct OpenOpts {
   int offset = 1;     // devourer ChannelOffset at 40/80 MHz (where the centre sits from the primary; 1: above)
   bool reset = true;  // libusb_reset_device before claim (devourer default)
   bool thermal_track = true; // devourer's ~2 s RF thermal tick; off for timing-critical probes
-  bool link_awake = false; // 8822B on USB 3: the link's sleep refused from before the bring-up on, and after the session too
-                      // (Session::allow_link_sleep). For a computer whose port or hub loses the idle adapter; a phone
+  bool link_awake = false; // 8822B on USB 3: the link's sleep refused from before the bring-up on, and after the session too,
+                      // until a reset of the port or a replug (Session::allow_link_sleep). For a computer whose port or hub loses the idle adapter; a phone
                       // pays for it from its battery for as long as the adapter is plugged in.
   int sys_fd = -1;    // >= 0: an already-open usbfs fd (Android UsbDeviceConnection.getFileDescriptor()),
                       // wrapped with libusb_wrap_sys_device instead of scanning the bus (bus/port unused; the
@@ -121,10 +121,10 @@ public:
   // refuse_link_sleep(). False where nothing is known: other chips, USB 2, after ignore_port_resets(). One register
   // read; only between stream runs; throws UsbError.
   bool port_reset();
-  // After a fault: refuse the sleep again. Returns port_reset() as it was; the next hop() is then a full tune.
+  // After a fault or a tune: refuse the sleep again. Returns port_reset() as it was; if true the next hop() is a full tune.
   bool refuse_link_sleep();
   // The bits come back here without a reset (fpvDROID saw it on a Galaxy S24 Ultra with an Archer T4U v3, 27 ms after they
-  // were cleared): port_reset() is false from now on in this session. The sleep is refused as before.
+  // were cleared): port_reset() is false from now on, until the next open(). refuse_link_sleep() clears them as before.
   void ignore_port_resets();
 
 private:
