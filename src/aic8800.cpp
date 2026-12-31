@@ -235,12 +235,13 @@ Aic8800Rx::Stats Aic8800Rx::stop() {
   _call.join();
   if (get(kRes) != 0x600d)
     throw std::runtime_error("the chip did not end its stream in order: aic8800/tools/sdr-up.sh again");
-  uint32_t r[16];
-  for (uint32_t i = 0; i < 16; i++)
+  uint32_t r[18];
+  for (uint32_t i = 0; i < 18; i++)
     r[i] = get(kRes + 4 * i);
   put(kHook, kOrig);
   put(kFilter, _filter);
   s.packets = r[1], s.sent = r[2], s.dropped = r[3], s.late = r[4], s.queue = r[6];
+  s.half_us = r[17] ? 256.0 * r[16] / r[17] / (kClock / 1e6) : 0;
   s.worst_us = r[5] / (kClock / 1e6), s.worst_send_us = r[7] / (kClock / 1e6), s.seconds = r[8] / 1e6, s.end = r[9];
   s.tuned = r[11] & 0xffff, s.refused = r[11] >> 16, s.tune_error = r[12], s.idle_us = r[13], s.tuned_us = r[14], s.tune_us = r[15];
   return s;
@@ -272,7 +273,7 @@ Aic8800Rx::Rate Aic8800Rx::measure(const Aic8800Config &c, double fs) {
 }
 
 bool aic8800_count_ok(const uint8_t *raw, uint64_t sample) {
-  for (size_t i = 0; i < Aic8800Rx::kPacket / 4; i++) {
+  for (size_t i = 0; i < Aic8800Rx::kPacket / 4; i += 64) { // (the first word of every 256 samples is its number, the others are samples)
     uint32_t v;
     std::memcpy(&v, raw + 4 * i, 4);
     if (v != static_cast<uint32_t>(sample / 4 + i))

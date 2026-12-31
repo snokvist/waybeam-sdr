@@ -26,7 +26,7 @@ int main(int argc, char **argv) {
       a.push_back(s);
   }
   if (a.size() < 2 || (a[0] == "rec" && a.size() < 4)) {
-    std::fprintf(stderr, "wsdr_aic8800 test MHZ [SECONDS]      is the stream whole? numbers in place of samples\n"
+    std::fprintf(stderr, "wsdr_aic8800 test MHZ [SECONDS]      is the stream whole? a number at the start of every 256 samples\n"
                          "wsdr_aic8800 rec MHZ SECONDS FILE [MHZ2]  I/Q, signed 8 bits; MHZ2: a hop to it at half time (says where)\n"
                          "wsdr_aic8800 rate MHZ                measures the sample rate\n"
                          "wsdr_aic8800 hop MHZ MHZ2 [SECONDS]  one stream, by turns on the two, 0.2 s each\n"
@@ -127,9 +127,9 @@ int main(int argc, char **argv) {
                 dt > 0 ? static_cast<double>((got - 1) * rx.kPacket + lost) / dt / 1e6 : 0, rx.rate() / 1e6, static_cast<unsigned long long>(lost), static_cast<unsigned long long>(gaps));
     if (test)
       std::printf(", %llu packets wrong", static_cast<unsigned long long>(wrong));
-    std::printf("\nchip: %u packets in %.2f s, dropped %u, late %u, a half packed in %.0f us at worst, %u of 8 waited, sent in %.0f us at worst; %s\n",
-                s.packets, s.seconds, s.dropped, s.late, s.worst_us, s.queue, s.worst_send_us,
-                s.end == 2 ? "ended when told" : s.end == 3 ? "ENDED: THE MAC DID NOT COME BACK FROM A HOP" : "ENDED BECAUSE NOBODY READ (some 200 dropped for that)");
+    std::printf("\nchip: %u packets in %.2f s, dropped %u, late %u, a half packed in %.0f us (%.0f at worst; it lasts %.0f), %u of 8 waited, sent in %.0f us at worst; %s\n",
+                s.packets, s.seconds, s.dropped, s.late, s.half_us, s.worst_us, 16384e6 / rx.rate(), s.queue, s.worst_send_us,
+                s.end == 2 ? "ended when told" : s.end == 3 ? "ENDED: THE MAC DID NOT COME BACK FROM A HOP" : "ENDED BECAUSE NOBODY READ FOR 0.2 s");
     return got && !lost && !wrong ? 0 : 1;
   } catch (const std::exception &e) {
     std::fprintf(stderr, "wsdr_aic8800: %s\n", e.what());
