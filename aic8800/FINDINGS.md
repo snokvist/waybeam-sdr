@@ -160,18 +160,30 @@ host around it needed 356 to 368 us for a half, which lasts 351 us at that rate.
 - **`pack()`**, the same bytes (`firmware/pack_test.py`: its machine code in an emulator against the plain meaning, every value of
   a sample's top byte; and old against new on 51200 random samples): the loop unrolled 8 times in place of 16, with the end in a
   register and one mask in place of two; the looks at the host (`service()`, `word()`) every 8 parts in place of every one, and
-  the status read once. A half is packed in **333 us on average, 340 at worst, where it was 356 to 368**; the program is 3412
-  bytes, where it was 4036 of 4096.
+  the status read once. A half was packed in 333 us on average, 340 at worst, where it was 356 to 368. Then the two words of 8
+  samples stored each by a single `str` as soon as it is made, in place of one `stmia` of both: **324 us on average, 328 at
+  worst** (330 in a `test`). The program is 3396 bytes, where it was 4036 of 4096.
 - **Where the time goes** (cycles of 0x4032011c): `pack()` alone on a half with the recorder stopped: 77873 = 324.5 us = 38.0 for 8
   samples, against 34.5 by count (9 for the load of 8 words, 22 to merge, clip and pack them, 3 for the store of 2 words, the
   loop). With the recorder running: 326.5 us at the normal rate, 327.4 at the double one, so it does not wait for the recorder.
   All the rest of a half is 8 us: a read of the SDIO part's status costs about 5 cycles more than one of RAM, the clocks
   about 12, `service()` 39, `word()` 21. The same 64 words into other RAM, 256 times: again some 4 cycles more for 8 samples
   than counted.
-- **The double rate with real samples** (`--half rec 5843 30 /dev/null`, 46.74 MS/s): idle 60853 packets, **0 lost, late 0, a
-  half packed in 334 us, 340 at worst, of 351: 3 % of margin.** `--half test`: 3 x 10 s whole, and 20 s with four processes
-  counting. With four processes copying memory, 20 s: late 0, but 249 of 934 million samples lost, 10807 packets that the host
-  did not take in time (the memory traffic above). The normal rate with the same copiers: whole.
+- **Three ways to pack, and what that counter counts** (each twice, the same to the tick; a half, recorder stopped): as above
+  77874 ticks, 324.5 us; with the samples in r0 to r7 and 16-bit shifts, 48 bytes less: 78901, 328.8 us, slower; that with
+  the two single stores: **75827, 315.9 us**, 2.6 % less, and in a stream 3.5 % less at worst, which is what decides at the
+  double rate: taken. A loop with 16 more instructions takes 0.938 ticks more for each, 16-bit `adds` and 32-bit `uqadd8`
+  alike: the CPU's clock is 16/15 of that counter's (256 MHz if the counter's is 240, which the sample rates say). So in the
+  CPU's own cycles the loop takes 39.5 for 8 samples against 33.8 by count: the 6 too many are not the clock's, and not found.
+- **250 us a half is out of reach with these bytes**: to clip exactly takes 22 instructions for 8 samples, plus the transfers
+  (a search by hand through the saturating and packing instructions of this CPU, not a proof), which is 288 us by count and
+  316 on the chip. Less would mean other bytes: not tried, the normal rate is the standard and has half its time to spare.
+- **The double rate with real samples** (`--half rec 5843 30 /dev/null`, 46.74 MS/s), with the one store: idle 60853 packets,
+  0 lost, late 0, a half packed in 334 us, 340 at worst, of 351; `--half test`: 3 x 10 s whole, and 20 s with four processes
+  counting. With the two stores, 10 s each of `rec` and `test`: **0 lost, late 0, 325 us, 328 and 330 at worst, of 351: 6 % of
+  margin.** With four processes copying memory: late 0, but a quarter lost (249 of 934 million samples in 20 s, 10807 packets
+  that the host did not take in time: the memory traffic above; 122 of 467 million in 10 s with the two stores). The normal
+  rate with the same copiers: whole. Hops in a stream as before (`hop 5843 5700 3`: 14 of 14, 6.5 ms each, nothing lost elsewhere).
 - **The start at the double rate lost a packet, by the driver** (found by `test`: one gap, one packet wrong, in every run): the
   first packets of a stream went through the driver's receive thread, and two that waited there were copied into the ring while
   the interrupt work received the next one into the same slot. Now only the interrupt work writes the ring, from the first

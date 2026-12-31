@@ -146,14 +146,16 @@ static u32 service(void) {
 }
 
 // Samples from p to end (64 at a time) -> as many bytes: the 12-bit values clipped to +-512, in steps of 64, offset binary 0..15.
-// A word from the top nibble down: I0 I2 I1 I3 Q0 Q2 Q1 Q3. 34 cycles for 8 samples, of which 9 load and 3 store: pack_test.py
+// A word from the top nibble down: I0 I2 I1 I3 Q0 Q2 Q1 Q3. 8 samples: one load of 8 words, 22 instructions to merge, clip and
+// pack them, two single stores: with one store of both words it was 3 % slower on the chip. pack_test.py checks the bytes.
 __attribute__((naked, noipa)) static void pack(const u32 *p, u32 *o, const u32 *end) {
   __asm__ volatile(
-      ".macro pr a b\n lsr \\b,\\b,#8\n sel \\a,\\a,\\b\n uqadd8 \\a,\\a,r10\n uqsub8 \\a,\\a,r11\n.endm\n"
+      ".macro pr a b\n lsrs \\b,\\b,#8\n sel \\a,\\a,\\b\n uqadd8 \\a,\\a,r10\n uqsub8 \\a,\\a,r11\n.endm\n"
       ".macro qd o a b c d\n pr \\a \\b\n pr \\c \\d\n eor \\a,\\a,\\c,lsr #4\n and \\a,r12,\\a,lsl #2\n eor \\o,\\a,\\c,lsr #2\n.endm\n"
-      "push {r4-r11,lr}\n mov lr,r2\n mov r10,#0xa0000\n msr APSR_g,r10\n mov r10,#0x60606060\n mov r11,#0xc0c0c0c0\n mov r12,#0xf0f0f0f0\n .balign 8\n"
-      "1:\n.rept 8\n ldmia r0!,{r2-r9}\n qd r2 r2 r3 r4 r5\n qd r3 r6 r7 r8 r9\n stmia r1!,{r2,r3}\n.endr\n"
-      " cmp r0,lr\n bne 1b\n pop {r4-r11,pc}\n");
+      "push {r2,r4-r11,lr}\n mov r8,r0\n mov r9,r1\n mov r10,#0xa0000\n msr APSR_g,r10\n mov r10,#0x60606060\n mov r11,#0xc0c0c0c0\n"
+      " mov r12,#0xf0f0f0f0\n .balign 4\n"
+      "1:\n .set k,0\n.rept 8\n ldmia r8!,{r0-r7}\n .if k\n str lr,[r9,#8*k-4]\n .endif\n qd r0 r0 r1 r2 r3\n str r0,[r9,#8*k]\n qd lr r4 r5 r6 r7\n .set k,k+1\n.endr\n"
+      " str lr,[r9,#60]\n add r9,r9,#64\n ldr r0,[sp]\n cmp r8,r0\n bne 1b\n pop {r2,r4-r11,pc}\n");
 }
 
 // How fast does the recorder run? It records for P_CYCLES << k cycles and says how far it got in the ring: RES[8 + k] the cycles, RES[16 + k]
