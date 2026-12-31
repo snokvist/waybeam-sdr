@@ -66,4 +66,32 @@ Measured, by a call of `0x12321c` from a program on the chip, MAC active, after 
 - **MM_SET_CHANNEL_REQ sent to the firmware from the chip program (2437 to 5843 MHz, straight after `sdr-up.sh`): the board vanished from
   the network** 0.2 ms after the call's answer and did not come back by itself (6 minutes). Why is not known.
 
-Not tried: a retune inside a running stream, a word from the host to the program while it streams, the gain.
+What the firmware's own change of channel does, read from its code after the two failures (`iw ... set freq` on a monitor
+interface: ME_CONFIG_MONITOR_REQ at `0x155980` sends the MM task message 0x3b, handled at `0x149758` under the wrapper `0x14497c`):
+
+- The wrapper takes such a message only with the MAC idle: active, it notes the MAC's state, asks for idle (`0x14d874`), and the message
+  waits for the "idle" interrupt (bit 2 at `0x4032806c`, acknowledged at `0x40328070`). After the handler it writes the old state back.
+  My direct calls left this out. The message of the second failure went through it.
+- The handler empties the receive queue, calls `phy_set_channel`, sets the transmit power. Nothing else.
+- Inside `phy_set_channel`, by the frequency: at 5 GHz three parts, to 5334, to 5604 and above; on entering another one `0x123870` loads
+  three other receive gain tables, and for that switches the tables' memory over (`0x40344094`). 5180 from 5945 did this with the
+  receiver running, the four that worked stayed in one part. Likely the cause of the first failure: AVATAR-SBC-VRX reports the same
+  of a gain table written while the recorder runs. Not shown.
+- The second failure is not explained by the firmware's code: by the reading above the message was handled as any other. Its change went
+  from 2.4 to 5 GHz, with clocks switched over (`0x40509000`), and the host was writing to the chip at that moment, which after `iw` it
+  does not do for some ms. Whether the chip disturbed the bus and the host's controller then hung, or which driver build was loaded,
+  is not known.
+- The firmware's "interrupts off" (`0x14fce8` and 140 like it) counts its depth at `0x1822d8` and turns them ON at depth 0, also where
+  they were off before: a program that has them off must raise that count around any call into the firmware.
+
+Written from that, built, UNTESTED (no board at the time): `tune()` in `stream.c` makes the MAC idle by the same register, calls
+`phy_set_channel`, puts the state back; only within the part of the band the firmware is in (`iw` goes to a listed channel of that
+part first), so no tables change. `Aic8800Rx` uses it for every frequency that is not a listed channel, and `hop_now()` in a running
+stream: the host writes the SDIO function's register 2 ("interrupt to device"), whose bits the firmware reads at `0x40240120` (its
+handler at `0x134054`, status bit 13); five bytes of three bits and one that says "tune". Whether that register keeps bits 0, 2, 3
+and 4 between the write and the read is not known: the driver writes 0x11, 0x02 and 0x08 there. A packet's header says its MHz.
+A message would be the wider way (a word of chip memory each), and messages do arrive while the program runs (status bit 0x400, the
+buffer's place at `0x40240188`); but taking one away from the firmware needs its receive queue handed back by hand (`0x40240148`,
+`0x40240160`, a free list at `0x40240150`), which I could not make sure of by reading. So a message stays "the stream ends".
+
+Not tried: any of this; the gain.

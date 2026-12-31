@@ -8,6 +8,11 @@
 // comes when the host sends a message (any: it stays for the firmware to take after), or has taken no packet for about 200 ms.
 //
 // A packet, 23552 bytes (BLOCKS): 16 words of header (H_...), 23040 samples of 4+4 bits, the rest unused.
+//
+// UNTESTED, written with no board (2026-12-31): tune(), and word(), the host's words while it streams. Those are not messages (a
+// message ends the stream): the host writes them to the SDIO function's register 2, whose bits show at SD + 0x120 here until taken.
+// Of the bits only 0, 2, 3 and 4 are used, since the driver writes bit 1 itself: 0x10 | three bits is a digit of a number, the most
+// significant first; 4 after them: tune to that many MHz.
 typedef unsigned int u32;
 typedef volatile u32 v32;
 #define R(a) (*(v32 *)(a))
@@ -23,9 +28,10 @@ typedef volatile u32 v32;
 #define ORIG 0x152519 // the command's own handler
 // A packet's header: SDIO's own word; the packet's number; its first sample / 256 (also over packets that were dropped, so a gap has
 // its length); ID; how many packets were whole when the host was offered this one (more than NUMBER + 1: it is behind); a packet's
-// time in cycles
-enum { H_SDIO, H_NUMBER, H_CHUNK, H_ID, H_WHOLE, H_CYCLES, H_WORDS = 16 };
-enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_FRACTION, P_COUNT, P_PROBE }; // PAR; RATE 0x60: 1/4, 0x40: 1/2 of the source's; CYCLES.FRACTION: a half of the ring
+// time in cycles; the MHz its samples were taken at (0: the host did not say); how often the stream was tuned so far
+enum { H_SDIO, H_NUMBER, H_CHUNK, H_ID, H_WHOLE, H_CYCLES, H_MHZ, H_TUNED, H_WORDS = 16 };
+// PAR; RATE 0x60: 1/4, 0x40: 1/2 of the source's; CYCLES.FRACTION: a half of the ring; PROBE 2: tune to MHZ and no more
+enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_FRACTION, P_COUNT, P_PROBE, P_MHZ };
 #define CTL R(0x40342004)
 #define SD 0x40240000
 #define SD_MESSAGE 0x100 // in SD + 0x1c: the host has sent one (seen by sending one; the firmware takes it on this bit, at 0x13415c)
@@ -35,6 +41,71 @@ enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_FRACTION, P_COUNT, P_PR
 #define NS (8 * 46 / BLOCKS) // packets that can wait: two pieces of the pool, 0x17000 bytes each
 #define slot(i) ((u32 *)(((i) & NS / 2 ? 0x1c4000 : 0x1a8000) + ((i) & (NS / 2 - 1)) * SLOT))
 static struct { u32 fill, iss, done, t, maxs, maxq; } g;
+
+// The firmware's own
+#define STATE R(0x40320038) // the MAC: where it is in bits 0..3, where it is to go in 4..7; 0 idle, 3 active
+#define NEST R(0x1822d8)    // how deep its "interrupts off" is nested: at 0 its "on again" turns them on, also when they were off before
+#define ENV ((const unsigned char *)0x182690) // the channel the PHY is on: band, width, three frequencies of 16 bits, transmit power, flags
+#define phy_set_channel ((void (*)(const void *, u32))0x12321d)
+struct chan { unsigned char band, type; unsigned short prim, centre1, centre2; signed char power; unsigned char flags; };
+
+// The receive gain tables are others in each of these, and the firmware swaps them: until that is tried, a frequency is taken only
+// in the one where the firmware itself has put the receiver (iw ... set freq)
+__attribute__((optimize("Os"))) static u32 region(u32 mhz) { return mhz < 4000 ? 0 : mhz <= 5334 ? 1 : mhz <= 5604 ? 2 : 3; }
+
+// Any whole MHz, not only a Wi-Fi channel's. As the firmware changes a channel (its 0x149758, under the MM task's 0x14497c): with the
+// MAC idle. Call it with interrupts off. 0: done; 1: not a frequency for this, 2: the MAC does not come to rest, 3: nor back.
+// RES[13..15]: microseconds until idle, tuned, active again
+__attribute__((optimize("Os"), noinline)) static u32 tune(u32 mhz) {
+  const struct chan c = {mhz > 4000, 0, (unsigned short)mhz, (unsigned short)mhz, 0, (signed char)ENV[8], 0};
+  const u32 st = STATE & 15, t = US;
+  u32 e = 0;
+  if (mhz < 2400 || mhz > 5950 || (mhz > 2500 && mhz < 5000) || region(mhz) != region(ENV[2] | ENV[3] << 8))
+    return 1;
+  STATE = 0; // what its hal_machw_idle_req() (0x14d874) writes; the timer that one sets is not needed
+  while ((STATE & 15) && US - t < 50000)
+    ;
+  RES[13] = US - t;
+  if (STATE & 15)
+    e = 2;
+  else {
+    NEST++;
+    phy_set_channel(&c, 0);
+    NEST--;
+    RES[14] = US - t;
+  }
+  STATE = st << 4;
+  while ((STATE & 15) != st && US - t < 100000)
+    ;
+  R(0x40328070) = 4; // the MAC's "idle" interrupt: the firmware did not ask for it
+  RES[15] = US - t;
+  return e ? e : (STATE & 15) != st ? 3 : 0;
+}
+
+// A half of the ring in cycles of CY, whole and fraction: the sample clock is made from the carrier, / 250 at 5 GHz, / 235 at 2.4 GHz
+__attribute__((optimize("Os"), noinline)) static void halfring(u32 mhz, u32 rate, u32 *whole, u32 *fraction) {
+  const u32 n = 16384 * (rate == 0x40 ? 120 : 240) * (mhz > 4000 ? 250 : 235);
+  u32 r = n % mhz, f = 0, i;
+  for (i = 0; i < 32; i++) {
+    r <<= 1, f <<= 1;
+    if (r >= mhz)
+      r -= mhz, f |= 1;
+  }
+  *whole = n / mhz, *fraction = f;
+}
+
+// What the host wrote to register 2, if anything. 4: tune to *acc MHz. The driver's own bit is left for the firmware
+static u32 word(u32 *acc) {
+  const u32 b = R(SD + 0x120) & 0x1d;
+  if (!b)
+    return 0;
+  R(SD + 0x120) = b; // taken
+  if (!R(SD + 0x120))
+    R(SD + 0x18) = 0x2000; // and the interrupt it made, as the firmware's handler would
+  if (b & 0x10)
+    *acc = (*acc << 3 | (b >> 1 & 6) | (b & 1)) & 0x7fff; // five digits
+  return b == 4 ? 4 : 0;
+}
 
 static void service(void) {
   if (g.iss != g.done) {
@@ -111,7 +182,8 @@ static void __attribute__((noinline)) probe(void) {
 static void run(void) {
   u32 m, i, j, n = 0, k, t, fr = 0, late = 0, drop = 0, row = 0, part = 0, skip = 0, chunk = 0, mx = 0, why = 0, s0, s1, w0, t1;
   u32 *o = 0;
-  const u32 rate = PAR[P_RATE], cycles = PAR[P_CYCLES], fraction = PAR[P_FRACTION], count = PAR[P_COUNT], id = ID;
+  u32 cycles = PAR[P_CYCLES], fraction = PAR[P_FRACTION], mhz = PAR[P_MHZ], tuned = 0, refused = 0, acc = 0;
+  const u32 rate = PAR[P_RATE], count = PAR[P_COUNT], id = ID;
   __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(m));
   for (i = 0; i < 32; i++)
     RES[i] = 0;
@@ -136,9 +208,11 @@ static void run(void) {
   t = US;
   while (US - t < 2000)
     ;
+  t1 = US;
+again: // the recorder from the ring's start, a packet from its start
   CTL = 0x301 | rate;
   t = CY;
-  t1 = US;
+  fr = part = 0;
   for (k = 1;; k++) {
     t += cycles;
     fr += fraction;
@@ -146,8 +220,11 @@ static void run(void) {
       t++;
     if ((int)(CY - t) > 0)
       late++;
-    while ((int)(CY - t) < 720)
+    while ((int)(CY - t) < 720) {
       service();
+      if (word(&acc))
+        goto told;
+    }
     CTL = (k & 1 ? 0x201 : 0x101) | rate; // the recorder has the one half, this the other
     const u32 *p = (const u32 *)(k & 1 ? 0x100000 : 0x110000);
     for (i = 0; i < 64; i++, p += 256, chunk++) {
@@ -169,6 +246,8 @@ static void run(void) {
           o[H_CHUNK] = chunk;
           o[H_ID] = id;
           o[H_CYCLES] = cycles * PARTS / 64;
+          o[H_MHZ] = mhz;
+          o[H_TUNED] = tuned;
           o += H_WORDS;
         }
       }
@@ -194,11 +273,37 @@ static void run(void) {
         why = 2;
         goto out;
       }
+      if (word(&acc))
+        goto told;
     }
     CTL = 0x301 | rate;
     const u32 d = CY - t;
     if (d > mx)
       mx = d;
+    continue;
+  told:
+    // Another frequency. The recorder stands still meanwhile: its clock is the carrier's. The packet that was begun is not sent; the
+    // next one is the first of the new frequency and says so, and its sample number is on by about the time this took
+    CTL = 0x309 | rate;
+    t = CY;
+    while ((R(0x40342228) >> 31) && CY - t < 48000)
+      ;
+    CTL = 0;
+    if ((RES[12] = tune(acc)))
+      refused++;
+    else {
+      mhz = acc, tuned++;
+      halfring(mhz, rate, &cycles, &fraction);
+      w0 = R(0x40330800); // the firmware writes the width there with every channel
+      if (PAR[P_WIDTH] != 0xffffffff)
+        R(0x40330800) = PAR[P_WIDTH];
+    }
+    acc = 0;
+    i = US;
+    while (US - i < 1000) // for the synthesizer: what it needs is not measured yet
+      ;
+    chunk += (CY - t) / (cycles / 64);
+    goto again;
   }
 out:
   t1 = US - t1;
@@ -227,13 +332,20 @@ out:
   RES[8] = t1;
   RES[9] = why;
   RES[10] = n;
+  RES[11] = tuned | refused << 16;
   RES[0] = 0x600d;
   __asm__ volatile("msr primask, %0" ::"r"(m));
 }
 
 __attribute__((section(".entry"), used)) int entry(int id, u32 *p, int d, int s) {
   if (p[0] == MAGIC) {
-    if (PAR[P_PROBE])
+    if (PAR[P_PROBE] == 2) {
+      u32 m;
+      __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(m));
+      RES[12] = tune(PAR[P_MHZ]);
+      RES[0] = 0x600d;
+      __asm__ volatile("msr primask, %0" ::"r"(m));
+    } else if (PAR[P_PROBE])
       probe();
     else
       run();

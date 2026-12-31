@@ -1,14 +1,17 @@
 diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 --- a/aic8800_fdrv/aic_sdr.c
 +++ b/aic8800_fdrv/aic_sdr.c
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,184 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * /dev/aicsdr: the chip's memory for waybeam-sdr's receiver (aic8800/). The file position is the address, whole words only.
 + * AICSDR_CALL sends the "read memory" command for an address and gives its answer; the receiver's program sits on that
 + * command and answers when its stream has ended, so the call lasts as long as the stream (aiciq_alive() in rwnx_cmds.c).
++ * AICSDR_TELL gives a running stream's program up to eight bytes, which mean what aic8800/firmware/stream.c says.
 + */
++#include <linux/delay.h>
 +#include <linux/miscdevice.h>
++#include <linux/mmc/sdio_func.h>
 +#include <linux/uaccess.h>
 +#include "rwnx_defs.h"
 +#include "rwnx_msg_tx.h"
@@ -16,6 +19,8 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +#include "aicwf_sdio.h"
 +
 +#define AICSDR_CALL _IOWR('a', 1, u32)
++#define AICSDR_TELL _IOW('a', 2, u64)	/* the bytes, the lowest first; a 0 ends them */
++#define AICSDR_TELL_BITS 0x1d1d1d1d1d1d1d1dULL	/* of a byte: bit 1 is the driver's own */
 +#define AICSDR_BLOCK 256	/* bytes a message; the command takes up to 1024 */
 +#define AICSDR_SPARE 0x17407c	/* the last word of the results of aic8800/firmware/stream.c: unused */
 +
@@ -94,11 +99,42 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +	return done ? done : r;
 +}
 +
++bool aiciq_alive(void);
++
++/*
++ * Bytes for the chip's program while it streams: not messages, which end a stream, but writes to the SDIO function's
++ * "interrupt to device" register, each of which the program takes within some 20 us. Its last one may be a new frequency:
++ * the bus is held for the 2 ms after it, in which the chip's clocks change. Not under aicsdr_lock, which the stream's call has.
++ * Outside a stream the firmware would take them for its own (wake, sleep): only while packets come.
++ */
++static int aicsdr_tell(u64 v)
++{
++	struct aic_sdio_dev *d = g_rwnx_plat ? g_rwnx_plat->sdiodev : NULL;
++	int r = 0;
++
++	if (!v || (v & ~AICSDR_TELL_BITS))
++		return -EINVAL;
++	if (!aicsdr_hw() || !READ_ONCE(aicsdr_calling) || !aiciq_alive())
++		return -ENODEV;
++	sdio_claim_host(d->func);
++	for (; (v & 0xff) && !r; v >>= 8) {
++		sdio_writeb(d->func, v & 0xff, d->sdio_reg.wakeup_reg, &r);
++		usleep_range(100, 150);
++	}
++	if (!r)
++		usleep_range(2000, 2500);
++	sdio_release_host(d->func);
++	return r;
++}
++
 +static long aicsdr_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 +{
++	u64 t;
 +	u32 v;
 +	int r;
 +
++	if (cmd == AICSDR_TELL)
++		return copy_from_user(&t, (void __user *)arg, sizeof(t)) ? -EFAULT : aicsdr_tell(t);
 +	if (cmd != AICSDR_CALL)
 +		return -ENOTTY;
 +	if (get_user(v, (u32 __user *)arg))
