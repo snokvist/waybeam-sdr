@@ -90,8 +90,8 @@ part first), so no tables change. `Aic8800Rx` uses it for every frequency that i
 stream: the host writes the SDIO function's register 2 ("interrupt to device"), whose bits the firmware reads at `0x40240120` (its
 handler at `0x134054`, status bit 13); five bytes of three bits and one that says "tune". Whether that register keeps bits 0, 2, 3
 and 4 between the write and the read is not known: the driver writes 0x11, 0x02 and 0x08 there. A packet's header says its MHz.
-A message would be the wider way (a word of chip memory each), and messages do arrive while the program runs (status bit 0x400, the
-buffer's place at `0x40240188`); but taking one away from the firmware needs its receive queue handed back by hand (`0x40240148`,
-`0x40240160`, a free list at `0x40240150`), which I could not make sure of by reading. So a message stays "the stream ends".
+A message would be the wider way (a word of chip memory each), and messages do arrive while the program runs (status bit 0x100,
+what came at `0x402401a4` and `0x402401ac`); but taking one away from the firmware needs its receive queue handed back by hand
+(`0x40240148`, a free list at `0x40240150`), which I could not make sure of by reading. So a message stays "the stream ends".
 
 Not tried: any of this; the gain.
