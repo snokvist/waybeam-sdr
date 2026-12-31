@@ -81,7 +81,7 @@ interface: ME_CONFIG_MONITOR_REQ at `0x155980` sends the MM task message 0x3b, h
   from 2.4 to 5 GHz, with clocks switched over (`0x40509000`), and the host was writing to the chip at that moment, which after `iw` it
   does not do for some ms. Whether the chip disturbed the bus and the host's controller then hung, or which driver build was loaded,
   is not known.
-- The firmware's "interrupts off" (`0x14fce8` and 140 like it) counts its depth at `0x1822d8` and turns them ON at depth 0, also where
+- The firmware's "interrupts off" (`0x14fce8`; the same lines in over a hundred places) counts its depth at `0x1822d8` and turns them ON at depth 0, also where
   they were off before: a program that has them off must raise that count around any call into the firmware.
 
 Written from that, built, UNTESTED (no board at the time): `tune()` in `stream.c` makes the MAC idle by the same register, calls
