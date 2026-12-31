@@ -10,10 +10,10 @@
 //
 // A packet, 23552 bytes (BLOCKS): 16 words of header (H_...), 23040 samples of 4+4 bits, the rest unused.
 //
-// UNTESTED, written with no board (2026-12-31): tune(), and word(), the host's words while it streams. Those are not messages (a
-// message ends the stream): the host writes them to the SDIO function's register 2, whose bits show at SD + 0x120 here until taken.
-// Of the bits only 0, 2, 3 and 4 are used, since the driver writes bit 1 itself: 0x10 | three bits is a digit of a number, the most
-// significant first; 4 after them: tune to that many MHz.
+// The host's words while it streams (word()) are not messages (a message ends the stream): the host writes them to the SDIO
+// function's register 2, whose bits show at SD + 0x120 here until taken. Only bits 0, 2 and 3 are used: bit 1 is the driver's own, and
+// bits 4 and up do not arrive (measured). The three make 1..7: 1..6 is a digit of base 6 plus one, the most significant of five
+// first; 7 after them: tune to that many MHz.
 typedef unsigned int u32;
 typedef volatile u32 v32;
 #define R(a) (*(v32 *)(a))
@@ -58,8 +58,8 @@ __attribute__((optimize("Os"))) static u32 region(u32 mhz) { return mhz < 4000 ?
 // MAC idle. Call it with interrupts off. 0: done; 1: not a frequency for this; 2: the MAC did not come to rest within `wait`
 // microseconds, nothing is changed; 3: it did not come back within `wait`. RES[13..15]: microseconds until idle, tuned, active again.
 // Nothing may go over SDIO while the chip's clocks change: see TUNE_WAIT
-#define TUNE_WAIT 1000  // in a stream: with the 200 us for the recorder and some 150 us of phy_set_channel (measured) that is 2.4 ms at
-                        // most after the host's last byte, and the driver keeps the bus to itself for 4 ms from then (aicsdr_tell())
+#define TUNE_WAIT 1000  // in a stream: with the 200 us for the recorder and some 150 us of phy_set_channel (measured) that is 1.4 ms at
+                        // most after the host's last byte, and the driver keeps the bus to itself for 2 ms from then (aicsdr_tell())
 #define TUNE_ALONE 10000 // the host waits for the answer; the driver's sleep thread writes to the chip 30 ms after the last traffic
 __attribute__((optimize("Os"), noinline)) static u32 tune(u32 mhz, u32 wait) {
   const struct chan c = {mhz > 4000, 0, (unsigned short)mhz, (unsigned short)mhz, 0, (signed char)ENV[8], 0};
@@ -102,15 +102,15 @@ __attribute__((optimize("Os"), noinline)) static void halfring(u32 mhz, u32 rate
 
 // What the host wrote to register 2, if anything. 4: tune to *acc MHz. The driver's own bit is left for the firmware
 static u32 word(u32 *acc) {
-  const u32 b = R(SD + 0x120) & 0x1d;
+  const u32 b = R(SD + 0x120) & 13, v = (b & 1) | (b >> 1 & 6);
   if (!b)
     return 0;
   R(SD + 0x120) = b; // taken
   if (!R(SD + 0x120))
     R(SD + 0x18) = 0x2000; // and the interrupt it made, as the firmware's handler would
-  if (b & 0x10)
-    *acc = (*acc << 3 | (b >> 1 & 6) | (b & 1)) & 0x7fff; // five digits
-  return b == 4 ? 4 : 0;
+  if (v < 7)
+    *acc = (*acc * 6 + v - 1) % 7776; // five digits
+  return v == 7 ? 4 : 0;
 }
 
 static void service(void) {
@@ -310,7 +310,7 @@ again: // the recorder from the ring's start, a packet from its start
     }
     acc = 0;
     i = US;
-    while (US - i < 1000) // for the synthesizer: what it needs is not measured yet
+    while (US - i < 10) // (measured with this: the first sample after is on the new frequency at full level)
       ;
     chunk += (CY - t) / (cycles / 64);
     goto again;

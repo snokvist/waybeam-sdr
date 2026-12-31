@@ -20,7 +20,7 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +
 +#define AICSDR_CALL _IOWR('a', 1, u32)
 +#define AICSDR_TELL _IOW('a', 2, u64)	/* the bytes, the lowest first; a 0 ends them */
-+#define AICSDR_TELL_BITS 0x1d1d1d1d1d1d1d1dULL	/* of a byte: bit 1 is the driver's own */
++#define AICSDR_TELL_BITS 0x0d0d0d0d0d0d0d0dULL	/* of a byte: bit 1 is the driver's own, bit 4 and up do not arrive */
 +#define AICSDR_BLOCK 256	/* bytes a message; the command takes up to 1024 */
 +#define AICSDR_SPARE 0x17407c	/* the last word of the results of aic8800/firmware/stream.c: unused */
 +
@@ -104,8 +104,8 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +/*
 + * Bytes for the chip's program while it streams: not messages, which end a stream, but writes to the SDIO function's
 + * "interrupt to device" register, each of which the program takes within some 20 us. Its last one may be a new frequency:
-+ * the bus is held for 4 ms after it, since nothing may go over it while the chip's clocks change, and the program has done that
-+ * 2.4 ms after the byte at the latest (TUNE_WAIT in stream.c). Not under aicsdr_lock, which the stream's call has.
++ * the bus is held for 2 ms after it, since nothing may go over it while the chip's clocks change, and the program has done that
++ * 1.4 ms after the byte at the latest (TUNE_WAIT in stream.c). Not under aicsdr_lock, which the stream's call has.
 + * Outside a stream the firmware would take them for its own (wake, sleep): only while packets come.
 + */
 +static int aicsdr_tell(u64 v)
@@ -123,7 +123,7 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +		usleep_range(100, 150);
 +	}
 +	if (!r)
-+		usleep_range(4000, 4500);
++		usleep_range(2000, 2200);
 +	sdio_release_host(d->func);
 +	return r;
 +}

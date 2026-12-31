@@ -27,9 +27,9 @@ int main(int argc, char **argv) {
   }
   if (a.size() < 2 || (a[0] == "rec" && a.size() < 4)) {
     std::fprintf(stderr, "wsdr_aic8800 test MHZ [SECONDS]      is the stream whole? numbers in place of samples\n"
-                         "wsdr_aic8800 rec MHZ SECONDS FILE    I/Q, signed 8 bits\n"
+                         "wsdr_aic8800 rec MHZ SECONDS FILE [MHZ2]  I/Q, signed 8 bits; MHZ2: a hop to it at half time (says where)\n"
                          "wsdr_aic8800 rate MHZ                measures the sample rate\n"
-                         "wsdr_aic8800 hop MHZ MHZ2 [SECONDS]  one stream, by turns on the two, 0.2 s each (UNTESTED)\n"
+                         "wsdr_aic8800 hop MHZ MHZ2 [SECONDS]  one stream, by turns on the two, 0.2 s each\n"
                          "  --half: twice the samples   --source HEX   --width HEX (aic8800/README.md)\n");
     return 2;
   }
@@ -94,7 +94,7 @@ int main(int argc, char **argv) {
     std::vector<int8_t> iq(2 * rx.kPacket);
     wsdr::Aic8800Rx::Block b;
     uint64_t next = 0, lost = 0, wrong = 0, got = 0, gaps = 0;
-    int idle = 0;
+    int idle = 0, hopped = 0;
     const auto t0 = std::chrono::steady_clock::now();
     auto first = t0, last = t0;
     while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < sec && idle < 10) {
@@ -106,6 +106,11 @@ int main(int argc, char **argv) {
       idle = 0, last = std::chrono::steady_clock::now();
       if (!got++)
         first = last;
+      if (!test && a.size() > 4 && !hopped && std::chrono::duration<double>(last - t0).count() >= sec / 2)
+        hopped = 1, std::printf("hop asked at block %llu: %s\n", static_cast<unsigned long long>(got - 1), rx.hop_now(std::atof(a[4].c_str())) ? "told" : "NOT TOLD");
+      if (hopped == 1 && b.mhz == std::lround(std::atof(a[4].c_str())))
+        hopped = 2, std::printf("first block at %u MHz: block %llu of the file, %llu samples after the last one's end\n", b.mhz,
+                                static_cast<unsigned long long>(got - 1), static_cast<unsigned long long>(b.sample - next));
       if (b.sample != next)
         gaps++, lost += b.sample - next;
       next = b.sample + rx.kPacket;

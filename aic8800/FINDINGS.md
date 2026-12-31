@@ -42,7 +42,7 @@ radxa-pkg/aic8800 dd2afa18bc with the patch. Default clock governors.
 
 Not tried: a picture, weak signals, gain by hand, long runs.
 
-## Tuning past the driver's channel list (2026-12-31, not finished: two of four ways brought the chip or the board down)
+## Tuning past the driver's channel list (2026-12-31: any MHz of 5605 to 5950 and hops in a stream work; two earlier ways brought the chip or the board down)
 
 Read from the firmware (`fmacfw_8800d80_u02.bin`, loaded at 0x120000; how sure in brackets):
 
@@ -84,14 +84,42 @@ interface: ME_CONFIG_MONITOR_REQ at `0x155980` sends the MM task message 0x3b, h
 - The firmware's "interrupts off" (`0x14fce8`; the same lines in over a hundred places) counts its depth at `0x1822d8` and turns them ON at depth 0, also where
   they were off before: a program that has them off must raise that count around any call into the firmware.
 
-Written from that, built, UNTESTED (no board at the time): `tune()` in `stream.c` makes the MAC idle by the same register, calls
-`phy_set_channel`, puts the state back; only within the part of the band the firmware is in (`iw` goes to a listed channel of that
-part first), so no tables change. `Aic8800Rx` uses it for every frequency that is not a listed channel, and `hop_now()` in a running
-stream: the host writes the SDIO function's register 2 ("interrupt to device"), whose bits the firmware reads at `0x40240120` (its
-handler at `0x134054`, status bit 13); five bytes of three bits and one that says "tune". Whether that register keeps bits 0, 2, 3
-and 4 between the write and the read is not known: the driver writes 0x11, 0x02 and 0x08 there. A packet's header says its MHz.
-A message would be the wider way (a word of chip memory each), and messages do arrive while the program runs (status bit 0x100,
-what came at `0x402401a4` and `0x402401ac`); but taking one away from the firmware needs its receive queue handed back by hand
-(`0x40240148`, a free list at `0x40240150`), which I could not make sure of by reading. So a message stays "the stream ends".
+Built from that, and measured on the board the same evening (the owner's VTX on 5843 MHz, PAL): `tune()` in `stream.c` makes the
+MAC idle by the same register, calls `phy_set_channel`, puts the state back; only within the part of the band the firmware is in
+(`iw` goes to a listed channel of that part first), so no tables change. `Aic8800Rx` does it at every start, and `hop_now()` in a
+running stream. A packet's header says its MHz and how many tunes came before it.
 
-Not tried: any of this; the gain.
+- Right place: the VTX's peak is at -1.35 MHz from 5843, at +6.64 from 5835 and at -8.35 from 5850 (`wsdr_aic8800 rec MHZ 1 FILE`,
+  4096-point spectra of each); the rate is carrier/250 at each (`wsdr_aic8800 rate 5658`, `5843`, `5945`: 22.63200, 23.37200,
+  23.78000 MS/s).
+- In a stream (`wsdr_aic8800 hop 5745 5843 3`): 14 hops asked, 14 seen, no packet wrong, nothing lost elsewhere. The chip: MAC idle
+  in 0 to 1 us, tuned after 0.14 to 0.15 ms, a hole of 17335 samples (0.75 ms: the recorder's stop and start, the tune, the
+  arithmetic) between the last sample of the old frequency and the first of the new one. From the asking to the first block of
+  the new frequency in the host: 8.3 ms on average, 9.3 at worst. Most of that is the host's: six bytes, each a write of its own
+  and 0.1 ms, then 2 ms in which the driver keeps the bus (nothing over SDIO while the chip's clocks change: a caution, not a
+  measured need), then a block of 1 ms to fill and fetch.
+- Settled at once: in a recording with a hop onto the VTX (`wsdr_aic8800 rec 5745 1 FILE 5843`) the first sample of the first
+  block after it has the level and the frequency of those a block later (level 57 of 127 from sample 0, frequency within the
+  video's own 1 MHz of swing), with 10 us of wait after `phy_set_channel` as with 1000. So what the synthesizer needs is inside
+  the 0.15 ms of that call.
+- The host's words: the SDIO function's register 2 ("interrupt to device"), whose bits the program reads at `0x40240120` (the
+  firmware's handler at `0x134054`, status bit 13). Bits 0, 2 and 3 stay there until the program takes them, bit 4 does NOT
+  arrive (measured: a first build with bit 4 as "a digit" saw 3, 7, 7, 6, 7, 3 and refused), bit 1 is the driver's own (its sleep
+  thread writes it). So five digits of base 6 as 1..6 and a 7 for "tune", a byte each.
+- After a hop the driver still thinks the chip is on the channel it set: `iw set freq` to that one does nothing, and a new stream
+  there would be on the hop's frequency with the wrong one in its headers (measured: the tune took 2 us, the signal stood where it
+  was). Hence the tune at every start.
+- A message would be the wider way (a word of chip memory each), and messages do arrive while the program runs (status bit 0x100,
+  what came at `0x402401a4` and `0x402401ac`); but taking one away from the firmware needs its receive queue handed back by hand
+  (`0x40240148`, a free list at `0x40240150`), which I could not make sure of by reading. So a message stays "the stream ends".
+
+Found on the way, not new and not mended: with real samples `--half` is not whole. `wsdr_aic8800 --half rec 5843 2 FILE` gives 45.68
+of 46.74 MS/s with "lost 0 samples in 0 gaps", the chip counts itself late in nearly every half (5766 times in 2 s) and up to 47 ms
+behind, where its ring holds 0.7 ms: so what it packs then has been written over (not looked for in the samples), and the sample
+numbers do not say so. The first build
+(014adb4) does the same at 5825 (late 4503 times in 1.7 s). Count streams (`--half test`) are whole (late 0, 153 us a half): they
+do not pack, and `pack()` needs 356 to 368 us for a half, which lasts 351 us at that rate.
+
+Not tried: another part of the band than 5605 to 5950 MHz by the program (2.4 GHz and the two lower 5 GHz parts only through `iw`
+and its listed channels), a crossing between parts (what hung the chip), a channel with Wi-Fi traffic (how long the MAC then
+needs to come to rest: 0 to 1 us here, a stream waits 1 ms at most and then refuses), the limits above 5950, the gain.

@@ -11,7 +11,7 @@ Measured on one board, an Eachine ground, 2026-12-31 ([FINDINGS.md](FINDINGS.md)
 | Rate | the carrier / 250: 22.64 MS/s at 5660 MHz; or twice that |
 | Gaps | none at 22.64 MS/s, also with all four cores busy (18 s); at 45.28 none on an idle board (10 s), a third lost on a busy one |
 | Band | about +-10 MHz before the converter's samples are thinned out |
-| Tuning | the Wi-Fi channels the driver allows; a new one is a new start. Written, UNTESTED: any whole MHz of 2400 to 2500 and 5000 to 5950, and another one in a running stream ([FINDINGS.md](FINDINGS.md)) |
+| Tuning | any whole MHz of 5605 to 5950 (measured; 2400 to 2500 and 5000 to 5604 are written the same way, tried only on Wi-Fi channels). Another one in a running stream, within the same part of the band (to 5334, to 5604, above): `hop_now()`, tuned in 0.15 ms, a hole of 0.75 ms in the samples, settled from the first sample, 8 ms from the asking to the first block ([FINDINGS.md](FINDINGS.md)) |
 | Gain | the chip's own |
 
 While it receives there is no Wi-Fi. Nothing installed is changed, and a restart brings the Wi-Fi back in any case.

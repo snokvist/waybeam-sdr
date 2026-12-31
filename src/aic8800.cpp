@@ -131,7 +131,9 @@ void Aic8800Rx::prepare(const Aic8800Config &c) {
   for (size_t i = 0; i < sizeof fw / 4; i++)
     if (get(kCode + static_cast<uint32_t>(4 * i)) != fw[i])
       throw std::runtime_error("the program did not arrive whole in the chip");
-  if (!listed(mhz)) { // the rest of the way by the program: the firmware's own change of channel, for any MHz
+  // The rest of the way by the program: the firmware's own change of channel, for any MHz. Also for a channel of the list: after
+  // a hop the chip is elsewhere than the driver thinks, and "set freq" to where the driver thinks it is does nothing (measured)
+  {
     const uint32_t par[9] = {0, 0, 0, 0, 0, 0, 0, 2, static_cast<uint32_t>(mhz)}, filter = get(kFilter);
     put(kFilter, 0); // no Wi-Fi frames on their way to the host while the chip's clocks change
     std::this_thread::sleep_for(std::chrono::milliseconds(5)); // and those on their way are there
@@ -158,12 +160,12 @@ void Aic8800Rx::call(const uint32_t *par, size_t words) {
 bool Aic8800Rx::hop_now(double mhz) {
   if (!_running || !_began)
     return false;
-  // five digits of three bits, the first first, each in bits 3, 2 and 0 of a byte with bit 4; then 4: tune (stream.c)
-  const unsigned m = static_cast<unsigned>(std::lround(mhz)) & 0x7fff;
-  uint64_t w = 4;
-  for (int i = 0; i < 5; i++) {
-    const unsigned d = m >> (3 * i) & 7;
-    w = w << 8 | 0x10 | (d & 6) << 1 | (d & 1);
+  // five digits of base 6, the first first, each as 1..6 in bits 3, 2 and 0 of a byte; then 7 the same way: tune (stream.c)
+  unsigned m = static_cast<unsigned>(std::lround(mhz)) % 7776;
+  uint64_t w = 13;
+  for (int i = 0; i < 5; i++, m /= 6) {
+    const unsigned v = m % 6 + 1;
+    w = w << 8 | (v & 6) << 1 | (v & 1);
   }
   return ::ioctl(_mem, kTell, &w) == 0;
 }

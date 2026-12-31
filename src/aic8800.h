@@ -17,7 +17,6 @@
 
 namespace wsdr {
 
-// UNTESTED (2026-12-31, written with no board): frequencies that are not Wi-Fi channels, and hop_now()
 struct Aic8800Config {
   double mhz = 5660;   // whole, 2400..2500 or 5000..5950. The sample clock is made from it (rate_of()): 22.64 MS/s here
   bool half = false;   // twice the samples
@@ -64,7 +63,7 @@ public:
   static double rate_of(double mhz, bool half) { return std::round(mhz) * 1e6 / (mhz > 4000 ? 250 : 235) * (half ? 2 : 1); } // measured
   // Another frequency for the running stream, from any thread but not during start() or stop(). True says only that the chip was
   // told (it takes some 5 ms); false: no stream yet, or a driver that does not know this. Whether it tuned the blocks say: from the
-  // first with Block::mhz of the new one on, at the rate rate_of() it; some ms of samples are not taken. One that the chip refused
+  // first with Block::mhz of the new one on, at the rate rate_of() it; some 0.75 ms of samples are not taken. One that the chip refused
   // changes nothing but Stats::refused: for now it tunes only within the band part the stream started in, 2400..2500, 5000..5334,
   // 5335..5604 or 5605..5950 MHz.
   bool hop_now(double mhz);
