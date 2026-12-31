@@ -19,13 +19,22 @@ radxa-pkg/aic8800 dd2afa18bc with the patch. Default clock governors.
   (`mmap`): 5.3 % before, 3.5 % now; 4.1 % with `rec` to /dev/null, which unpacks to 8 bits (NEON). 20 s with the four processes
   copying memory: 0 lost. A stream right after another, 10 of 10 (1.6 s each): 0 lost, and none began with the last one's packets,
   which had happened: a packet carries its stream's number now.
-- **Watchdog: none runs, read from the firmware** (not yet confirmed by reading the chip's registers; AVATAR-SBC-VRX had to feed
-  two on the USB build). There is one timer, at 0x40104000 (or 0x40103000 if the word at 0x1822d0 is set), started at 0x134a98 with
-  16 s from the settings at 0x16fb48. The main loop (0x1368a0) then stops it for good unless byte 3 of those settings is set
-  (0x134b24 clears bit 1 of its control word; the same call pauses it before every sleep), and feeds it only if that byte is
-  set. The file has 0 there, and the loop sets it only for interface type 2 (byte 0x16fb94; the file has 1, SDIO). Its interrupt
-  (0x134c38) would end in the fault handler, so a firmware in which it ran unfed could not work as Wi-Fi either. Streams of 20 s
-  have run.
+- **A stop takes about 20 ms, 0.6 s before.** The driver sends the chip one message past the commands' queue (a "write memory", which
+  this firmware answers and does not do on SDIO: its handler at 0x15276c); the program sees bit 0x100 of the SDIO part's status
+  (0x4024001c) and ends, and the firmware takes the message after. Which bit: by sending one and looking; 0x400, which the
+  handler's code suggested first, is not it. The chip sent for 3.02 s in a `test` of 3 s (3.31 s before), `test 5660 1.6` ten times
+  took 19.2 s, all whole. Nobody reading for 0.2 s still ends the program, and the driver falls back to that if packets go on
+  100 ms after it asked (seen to work, with the wrong bit).
+- **90 s** (`test 5660 90`): 88434 packets, 0 lost.
+- **Watchdogs: nothing to feed** (AVATAR-SBC-VRX had to feed two on the USB build). Read from the firmware: it has one timer
+  module, for 0x40103000 here (the word at 0x1822d0 is 1; else 0x40104000), started at 0x134a98 with 16 s from the settings at
+  0x16fb48. The main loop (0x1368a0) stops it for good unless byte 3 of those settings is set (0x134b24 clears bit 1 of its control
+  word; the same call pauses it before every sleep) and feeds it only then; it sets that byte only for interface type 2 (byte
+  0x16fb94). Read from the chip while it was Wi-Fi: byte 3 is 0 and the type 1; 0x40103000: load and value 0x80000, standing
+  still, control 1. **0x40104000 does count down**, 32768 a second from about 1220 s at power-on, control 2, which nothing in the
+  firmware touches; the reset switches of both (0x4050014c, set by the firmware only if byte 6 of the settings is 1) read 0, and
+  its interrupt is not enabled. So it runs out 20 minutes after every power-on in normal Wi-Fi use too, and it counts on during a
+  stream (seen over the 90 s). Not tried: a stream over that moment.
 - **Switch:** Wi-Fi and back 10 times of 10, some 10 s a round. udev loads the installed driver as the chip appears: a blacklist in
   /run, and `udevadm control --reload`, or it is not seen in time.
 - **What is heard:** a 9 MHz wide digital signal at 5300 MHz, and one at 5760 MHz seen from three centres at its right place, with no

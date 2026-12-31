@@ -184,7 +184,6 @@ Aic8800Rx::Stats Aic8800Rx::stop() {
   }
   leave();
   _call.join();
-  std::this_thread::sleep_for(std::chrono::milliseconds(100));
   if (get(kRes) != 0x600d)
     throw std::runtime_error("the chip did not end its stream in order: aic8800/tools/sdr-up.sh again");
   uint32_t r[10];

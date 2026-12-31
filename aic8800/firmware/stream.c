@@ -28,7 +28,7 @@ enum { H_SDIO, H_NUMBER, H_CHUNK, H_ID, H_WHOLE, H_CYCLES, H_WORDS = 16 };
 enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_FRACTION, P_COUNT, P_PROBE }; // PAR; RATE 0x60: 1/4, 0x40: 1/2 of the source's; CYCLES.FRACTION: a half of the ring
 #define CTL R(0x40342004)
 #define SD 0x40240000
-#define SD_MESSAGE 0x400 // in SD + 0x1c: the host has sent one (the firmware's interrupt handler at 0x134054 takes it on this bit)
+#define SD_MESSAGE 0x100 // in SD + 0x1c: the host has sent one (seen by sending one; the firmware takes it on this bit, at 0x13415c)
 #define BLOCKS 46 // of 512 bytes in a packet; also in the driver and in aic8800.h (kPacket)
 #define SLOT (BLOCKS * 512)
 #define PARTS (BLOCKS / 46 * 90) // of 256 samples in a packet; a half of the ring has 64
