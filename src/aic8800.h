@@ -11,6 +11,8 @@
 #include <string>
 #include <thread>
 
+#include "aic8800_unpack.h"
+
 namespace wsdr {
 
 struct Aic8800Config {
@@ -26,7 +28,8 @@ public:
   static constexpr size_t kPacket = 23040; // samples
 
   struct Stats { // after stop(), from the chip
-    uint32_t packets = 0, sent = 0, dropped = 0; // dropped: with no buffer free; some 200 belong to the stop
+    uint32_t packets = 0, sent = 0, dropped = 0; // dropped: with no buffer free
+    uint32_t end = 0;                            // 2: as stop() asked. 1: the host took no packet for 0.2 s (some 200 dropped then)
     uint32_t late = 0;                           // halves of the ring taken too late: what was in them is not to be trusted
     double worst_us = 0;                         // from a half's end until it was packed
     uint32_t queue = 0;                          // the most packets that waited, of 8
@@ -50,10 +53,9 @@ public:
   void start(const Aic8800Config &c); // throws std::runtime_error
   double rate() const { return _fs; } // samples a second
   // The next packet, waiting up to 0.2 s for it; nullptr: none came. It is where the driver received it, no copy: kPacket bytes,
-  // 4+4 bits (unpack()) or the count, good until the call after. The driver holds 64 packets, so read on a thread of its own.
+  // 4+4 bits (aic8800_unpack()) or the count, good until the call after. The driver holds 64 packets, so read on a thread of its own.
   const uint8_t *next(Block &b);
   bool read(Block &b, int8_t *iq); // the same, as I Q I Q, signed 8 bits: 2 * kPacket bytes
-  static void unpack(const uint8_t *raw, int8_t *iq, size_t samples = kPacket); // samples: fours
   Stats stop();
   Rate measure(const Aic8800Config &c, double fs); // not while it streams; fs: about what is expected
 

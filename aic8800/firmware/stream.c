@@ -5,9 +5,9 @@
 // all of this is done; new here: the settings at PAR, the source and the rate among them, and the count for a test.
 //
 // It sits on the "read memory" command and starts when that is asked for the address MAGIC; interrupts are off until the end, which
-// comes when the host has taken no packet for about 200 ms.
+// comes when the host sends a message (any: it stays for the firmware to take after), or has taken no packet for about 200 ms.
 //
-// A packet, 23552 bytes (46 SDIO blocks): 16 words of header (H_...), 23040 samples of 4+4 bits, the rest unused.
+// A packet, 23552 bytes (BLOCKS): 16 words of header (H_...), 23040 samples of 4+4 bits, the rest unused.
 typedef unsigned int u32;
 typedef volatile u32 v32;
 #define R(a) (*(v32 *)(a))
@@ -28,9 +28,12 @@ enum { H_SDIO, H_NUMBER, H_CHUNK, H_ID, H_WHOLE, H_CYCLES, H_WORDS = 16 };
 enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_FRACTION, P_COUNT, P_PROBE }; // PAR; RATE 0x60: 1/4, 0x40: 1/2 of the source's; CYCLES.FRACTION: a half of the ring
 #define CTL R(0x40342004)
 #define SD 0x40240000
-#define SLOT 0x5c00
-#define NS 8
-static const u32 slots[NS] = {0x1a8000, 0x1adc00, 0x1b3800, 0x1b9400, 0x1c4000, 0x1c9c00, 0x1cf800, 0x1d5400};
+#define SD_MESSAGE 0x400 // in SD + 0x1c: the host has sent one (the firmware's interrupt handler at 0x134054 takes it on this bit)
+#define BLOCKS 46 // of 512 bytes in a packet; also in the driver and in aic8800.h (kPacket)
+#define SLOT (BLOCKS * 512)
+#define PARTS (BLOCKS / 46 * 90) // of 256 samples in a packet; a half of the ring has 64
+#define NS (8 * 46 / BLOCKS) // packets that can wait: two pieces of the pool, 0x17000 bytes each
+#define slot(i) ((u32 *)(((i) & NS / 2 ? 0x1c4000 : 0x1a8000) + ((i) & (NS / 2 - 1)) * SLOT))
 static struct { u32 fill, iss, done, t, maxs, maxq; } g;
 
 static void service(void) {
@@ -46,8 +49,8 @@ static void service(void) {
   }
   if (g.fill == g.iss)
     return;
-  DESC[0] = slots[g.iss % NS];
-  ((u32 *)DESC[0])[H_WHOLE] = g.fill;
+  slot(g.iss)[H_WHOLE] = g.fill;
+  DESC[0] = (u32)slot(g.iss);
   DESC[1] = 0;
   DESC[2] = 0x80000000 + SLOT;
   g.iss++;
@@ -116,7 +119,7 @@ static void run(void) {
     ((u32 *)&g)[i] = 0;
   for (i = 0; i < NS; i++)
     for (j = 0; j < SLOT / 4; j++) {
-      const u32 a = slots[i] + 4 * j, w = R(a);
+      const u32 a = (u32)(slot(i) + j), w = R(a);
       if ((w >> 8 & 0xffff) == 0x1aa && n < NSAVE) {
         SAVE[2 * n] = a;
         SAVE[2 * n + 1] = w;
@@ -155,17 +158,17 @@ static void run(void) {
         skip = q >= NS;
         if (skip) {
           drop++;
-          if (++row > 200) {
+          if (++row > 200 * 90 / PARTS) {
             why = 1;
             goto out;
           }
         } else {
           row = 0;
-          o = (u32 *)slots[g.fill % NS];
-          o[H_SDIO] = 0x1f5bfc;
+          o = slot(g.fill);
+          o[H_SDIO] = 0x1f0000 + SLOT - 4;
           o[H_CHUNK] = chunk;
           o[H_ID] = id;
-          o[H_CYCLES] = cycles / 32 * 45; // 90 of the 64 parts of a half
+          o[H_CYCLES] = cycles * PARTS / 64;
           o += H_WORDS;
         }
       }
@@ -177,16 +180,20 @@ static void run(void) {
           pack(p, o);
         o += 64;
       }
-      if (++part == 90) {
+      if (++part == PARTS) {
         part = 0;
         if (!skip) {
-          ((u32 *)slots[g.fill % NS])[H_NUMBER] = g.fill;
+          slot(g.fill)[H_NUMBER] = g.fill;
           g.fill++;
           if (g.fill == PAR[P_PACKETS])
             goto out;
         }
       }
       service();
+      if (R(SD + 0x1c) & SD_MESSAGE) {
+        why = 2;
+        goto out;
+      }
     }
     CTL = 0x301 | rate;
     const u32 d = CY - t;
@@ -203,6 +210,8 @@ out:
   R(0x40342000) = s0;
   R(0x4034202c) = s1;
   R(0x40330800) = w0;
+  if (why)
+    g.fill = g.iss; // what the host was not offered yet is of no use to it
   t = US;
   while (g.fill != g.done && US - t < 2000000)
     service();

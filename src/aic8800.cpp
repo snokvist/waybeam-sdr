@@ -20,10 +20,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#ifdef __aarch64__
-#include <arm_neon.h>
-#endif
-
 #include "aic8800_fw.h"
 
 extern char **environ;
@@ -68,29 +64,6 @@ std::string interface() {
 }
 
 } // namespace
-
-// Two samples a 16-bit half would be simplest; it is a word of four: from the top nibble down I0 I2 I1 I3 Q0 Q2 Q1 Q3, 0..15 for -15..15
-void Aic8800Rx::unpack(const uint8_t *raw, int8_t *iq, size_t samples) {
-  size_t i = 0;
-#ifdef __aarch64__
-  static const uint8_t order[32] = {3, 1, 2, 0, 19, 17, 18, 16, 7, 5, 6, 4, 23, 21, 22, 20, 11, 9, 10, 8, 27, 25, 26, 24, 15, 13, 14, 12, 31, 29, 30, 28};
-  const uint8x16_t o0 = vld1q_u8(order), o1 = vld1q_u8(order + 16), top = vdupq_n_u8(0xf0), mid = vdupq_n_u8(120);
-  for (; i + 16 <= samples; i += 16) { // a nibble n is 16 n - 120: the top ones in place, the low ones shifted up
-    const uint8x16_t v = vld1q_u8(raw + i);
-    const uint8x16x2_t t = {{vsubq_u8(vandq_u8(v, top), mid), vsubq_u8(vshlq_n_u8(v, 4), mid)}};
-    vst1q_u8(reinterpret_cast<uint8_t *>(iq) + 2 * i, vqtbl2q_u8(t, o0));
-    vst1q_u8(reinterpret_cast<uint8_t *>(iq) + 2 * i + 16, vqtbl2q_u8(t, o1));
-  }
-#endif
-  const auto s8 = [](unsigned n) { return static_cast<int8_t>(16 * static_cast<int>(n) - 120); };
-  for (raw += i, iq += 2 * i; i + 4 <= samples; i += 4, raw += 4, iq += 8) {
-    const uint8_t q13 = raw[0], q02 = raw[1], i13 = raw[2], i02 = raw[3];
-    iq[0] = s8(i02 >> 4), iq[1] = s8(q02 >> 4);
-    iq[2] = s8(i13 >> 4), iq[3] = s8(q13 >> 4);
-    iq[4] = s8(i02 & 15), iq[5] = s8(q02 & 15);
-    iq[6] = s8(i13 & 15), iq[7] = s8(q13 & 15);
-  }
-}
 
 bool Aic8800Rx::present() { return ::access("/dev/aicsdr", F_OK) == 0 && ::access("/dev/aiciq", F_OK) == 0; }
 
@@ -198,7 +171,7 @@ const uint8_t *Aic8800Rx::next(Block &b) {
 bool Aic8800Rx::read(Block &b, int8_t *iq) {
   const uint8_t *raw = next(b);
   if (raw)
-    unpack(raw, iq);
+    aic8800_unpack(raw, iq, kPacket);
   return raw;
 }
 
@@ -207,20 +180,20 @@ Aic8800Rx::Stats Aic8800Rx::stop() {
   if (!_running)
     return s;
   _running = false;
-  if (::write(_iq, "stop", 4) < 0) {
+  if (::write(_iq, "stop", 4) < 0) { // the driver sends the chip a message, on which its program ends
   }
-  leave(); // the driver takes no more packets for a while; the program sees that and ends
+  leave();
   _call.join();
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
   if (get(kRes) != 0x600d)
     throw std::runtime_error("the chip did not end its stream in order: aic8800/tools/sdr-up.sh again");
-  uint32_t r[9];
-  for (uint32_t i = 0; i < 9; i++)
+  uint32_t r[10];
+  for (uint32_t i = 0; i < 10; i++)
     r[i] = get(kRes + 4 * i);
   put(kHook, kOrig);
   put(kFilter, _filter);
   s.packets = r[1], s.sent = r[2], s.dropped = r[3], s.late = r[4], s.queue = r[6];
-  s.worst_us = r[5] / (kClock / 1e6), s.worst_send_us = r[7] / (kClock / 1e6), s.seconds = r[8] / 1e6;
+  s.worst_us = r[5] / (kClock / 1e6), s.worst_send_us = r[7] / (kClock / 1e6), s.seconds = r[8] / 1e6, s.end = r[9];
   return s;
 }
 

@@ -1,7 +1,7 @@
 diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 --- a/aic8800_fdrv/aic_sdr.c
 +++ b/aic8800_fdrv/aic_sdr.c
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,148 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * /dev/aicsdr: the chip's memory for waybeam-sdr's receiver (aic8800/). The file position is the address, whole words only.
@@ -17,8 +17,10 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +
 +#define AICSDR_CALL _IOWR('a', 1, u32)
 +#define AICSDR_BLOCK 256	/* bytes a message; the command takes up to 1024 */
++#define AICSDR_SPARE 0x17407c	/* the last word of the results of aic8800/firmware/stream.c: unused */
 +
 +static DEFINE_MUTEX(aicsdr_lock);
++static bool aicsdr_calling;	/* in AICSDR_CALL: a stream runs, or is about to */
 +
 +static struct rwnx_hw *aicsdr_hw(void)
 +{
@@ -103,9 +105,32 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +		return -EFAULT;
 +	if (mutex_lock_interruptible(&aicsdr_lock))
 +		return -ERESTARTSYS;
++	WRITE_ONCE(aicsdr_calling, true);
 +	r = aicsdr_word(v, &v);
++	WRITE_ONCE(aicsdr_calling, false);
 +	mutex_unlock(&aicsdr_lock);
 +	return r ? r : put_user(v, (u32 __user *)arg);
++}
++
++/*
++ * Ends a stream: the chip's program stops when a message arrives. Not through the commands' queue, where the stream's
++ * own call waits at the head (so nothing else is being sent). A write of one word that is nobody's; its answer is one
++ * nobody waits for.
++ */
++void aicsdr_end(void)
++{
++	struct aic_sdio_dev *d = g_rwnx_plat ? g_rwnx_plat->sdiodev : NULL;
++	u32 b[(sizeof(struct lmac_msg) + sizeof(struct dbg_mem_write_req) + 3) / 4] = { 0 };
++	struct lmac_msg *m = (struct lmac_msg *)b;
++
++	if (!aicsdr_hw() || !READ_ONCE(aicsdr_calling))
++		return;
++	m->id = DBG_MEM_WRITE_REQ;
++	m->dest_id = TASK_DBG;
++	m->src_id = DRV_TASK_ID;
++	m->param_len = sizeof(struct dbg_mem_write_req);
++	((struct dbg_mem_write_req *)m->param)->memaddr = AICSDR_SPARE;
++	aicwf_set_cmd_tx(d, m, sizeof(struct lmac_msg) + m->param_len);
 +}
 +
 +static const struct file_operations aicsdr_fops = {
@@ -252,7 +277,7 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 --- a/aic8800_fdrv/aicwf_txrxif.c
 +++ b/aic8800_fdrv/aicwf_txrxif.c
-@@ -281,6 +281,198 @@
+@@ -281,6 +281,216 @@
  #endif
  #endif
  
@@ -270,9 +295,9 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +#define AICIQ_SLOT (PAGE_SIZE << AICIQ_ORDER)
 +static u8 *aiciq_buf[AICIQ_N + 1];	/* pages the SDIO controller can write to; the last one takes packets nobody wants */
 +static unsigned int aiciq_w, aiciq_r, aiciq_lost;	/* packets received, and handed out: the last of those is still the reader's */
-+static unsigned long aiciq_last;
-+static bool aiciq_open_flag;
-+static atomic_t aiciq_stop = ATOMIC_INIT(0);
++static unsigned long aiciq_last, aiciq_end_at;	/* jiffies: the last packet; when the stream's end was asked for, 0: it was not */
++static bool aiciq_open_flag, aiciq_began;	/* began: a packet has come since the open, so the stream's call is with the chip */
++void aicsdr_end(void);
 +static DECLARE_WAIT_QUEUE_HEAD(aiciq_wq);
 +module_param(aiciq_lost, uint, 0644);
 +
@@ -313,9 +338,17 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +	return 0;
 +}
 +
++/* the stream's end: a message, on which the chip's program stops; before the first packet aiciq_stopping() has to do it */
++static void aiciq_end(void)
++{
++	WRITE_ONCE(aiciq_end_at, jiffies | 1);
++	if (READ_ONCE(aiciq_began))
++		aicsdr_end();
++}
++
 +static ssize_t aiciq_write(struct file *f, const char __user *b, size_t n, loff_t *o)
 +{
-+	atomic_set(&aiciq_stop, 1);
++	aiciq_end();
 +	return n;
 +}
 +
@@ -335,6 +368,8 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +		ret = -EBUSY;
 +	} else {
 +		aiciq_r = smp_load_acquire(&aiciq_w);
++		WRITE_ONCE(aiciq_end_at, 0);
++		WRITE_ONCE(aiciq_began, false);
 +		smp_store_release(&aiciq_open_flag, true);
 +	}
 +	mutex_unlock(&m);
@@ -343,8 +378,9 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +
 +static int aiciq_release(struct inode *i, struct file *f)
 +{
-+	atomic_set(&aiciq_stop, 1);	/* also when the reader crashed */
 +	smp_store_release(&aiciq_open_flag, false);
++	if (!READ_ONCE(aiciq_end_at))
++		aiciq_end();	/* also when the reader crashed */
 +	return 0;
 +}
 +
@@ -395,11 +431,21 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +	return time_before(jiffies, READ_ONCE(aiciq_last) + 3 * HZ);
 +}
 +
-+/* called in the SDIO interrupt work: not reading for a while makes the chip code quit */
++/* packets still, 100 ms after the end was asked for: the chip's program did not see the message */
++bool aiciq_stopping(void)
++{
++	unsigned long at = READ_ONCE(aiciq_end_at);
++
++	return at && time_after(READ_ONCE(aiciq_last), at + HZ / 10);
++}
++
++/* called in the SDIO interrupt work: not reading for a while ends the chip's program too */
 +void aiciq_check_stop(void)
 +{
-+	if (atomic_xchg(&aiciq_stop, 0) && aiciq_alive())
++	if (aiciq_stopping()) {
++		WRITE_ONCE(aiciq_end_at, 0);
 +		msleep(400);
++	}
 +}
 +
 +/* Direct receive, called in the SDIO interrupt work: where the next packet goes; NULL = no stream, use the normal way */
@@ -420,13 +466,9 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +			aiciq_lost++;
 +		return;
 +	}
++	WRITE_ONCE(aiciq_began, true);
 +	smp_store_release(&aiciq_w, aiciq_w + 1);
 +	wake_up_interruptible(&aiciq_wq);
-+}
-+
-+bool aiciq_stopping(void)
-+{
-+	return atomic_read(&aiciq_stop);
 +}
 +
 +/* the first packets of a stream come the normal way, through the driver's receive thread */
@@ -441,6 +483,7 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +			aiciq_lost++;
 +		} else {
 +			memcpy(aiciq_buf[w % AICIQ_N], p, AICIQ_PKT);
++			WRITE_ONCE(aiciq_began, true);
 +			smp_store_release(&aiciq_w, w + 1);
 +			wake_up_interruptible(&aiciq_wq);
 +		}
@@ -451,7 +494,7 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
  int aicwf_process_rxframes(struct aicwf_rx_priv *rx_priv)
  {
  #ifdef AICWF_SDIO_SUPPORT
-@@ -313,6 +505,11 @@
+@@ -313,6 +523,11 @@
  			data = buffer->read;
  			pkt_len = (*data | (*(data + 1) << 8));
  
@@ -463,7 +506,7 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
  			if ((data[2] & SDIO_TYPE_CFG) != SDIO_TYPE_CFG) { // type : data
  				aggr_len = pkt_len + RX_HWHRD_LEN;
  
-@@ -386,6 +583,10 @@
+@@ -386,6 +601,10 @@
  			data = skb->data;
  			pkt_len = (*skb->data | (*(skb->data + 1) << 8));
  
