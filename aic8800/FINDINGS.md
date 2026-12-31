@@ -45,7 +45,7 @@ radxa-pkg/aic8800 dd2afa18bc with the patch. Default clock governors.
   first: one read failed at a stop, the chip hung, and the kernel fell over. A read that fails must never happen.
 - **A chip that hangs took the kernel with it, through the vendor's driver**: after "cmd timed-out" its `cmd_mgr_queue()` unlocks
   a lock it does not hold ("BUG: spinlock already unlocked", then "scheduling while atomic", once an oops). The patch mends that
-  line: the next command fails with EPIPE, and `sdr-up.sh` brings the chip back. Seen twice before the fix; not provoked again
+  line: the next command fails (EIO), and `sdr-up.sh` brings the chip back. Seen twice before the fix; not provoked again
   after it.
 - **90 s** (`test 5660 90`): 88434 packets, 0 lost.
 - **Watchdogs: nothing to feed** (AVATAR-SBC-VRX had to feed two on the USB build). Read from the firmware: it has one timer
@@ -182,7 +182,7 @@ host around it needed 356 to 368 us for a half, which lasts 351 us at that rate.
   register and one mask in place of two; the looks at the host (`service()`, `word()`) every 8 parts in place of every one, and
   the status read once. A half was packed in 333 us on average, 340 at worst, where it was 356 to 368. Then the two words of 8
   samples stored each by a single `str` as soon as it is made, in place of one `stmia` of both: **324 us on average, 328 at
-  worst** (330 in a `test`). The program is 3396 bytes, where it was 4036 of 4096.
+  worst** (330 in a `test`). The program was 3396 bytes then, where it had been 4036 of 4096 (3728 with what came later).
 - **Where the time goes** (cycles of 0x4032011c): `pack()` alone on a half with the recorder stopped: 77873 = 324.5 us = 38.0 for 8
   samples, against 34.5 by count (9 for the load of 8 words, 22 to merge, clip and pack them, 3 for the store of 2 words, the
   loop). With the recorder running: 326.5 us at the normal rate, 327.4 at the double one, so it does not wait for the recorder.
@@ -402,3 +402,16 @@ ask again: the command had been sent, nothing was waiting, and the second one wa
 - **Gain and the analog picture**, `--dump` at 5843 MHz with the transmitter in the same room, decoded on a PC: at 30 dB fixed, the tool's
   default, 42 % of the samples are at the two outermost codes, and the picture has fine upright stripes. With `--agc` none is clipped and the
   stripes are gone. At 12 dB none either, but the colour is speckled: too few codes are used.
+
+## After the review (2027-01-01)
+
+- **A receiving program that was killed left the stream running until a restart of the board**: its files are closed only when its call
+  into the driver returns, and that returned only at the stream's end, while the driver went on fetching packets. The driver now ends the
+  stream when the caller has a fatal signal, and the next program puts back the firmware's hook that the killed one left. Measured: KILL,
+  TERM and SEGV, each 1.5, 0.3, 0.1 and 0.05 s after the program's start: no packet came 0.4 s later, and the next stream was whole, 12 of 12.
+- **Another fixed gain through `Receiver::set()` never reached the chip** (only in a sweep, or with the next retune). Mended:
+  `--gain 12 --gain-hop 48:500` at 20 MS/s gives 5811 banks at the one and 6944 at the other. So the run "with one that changes twice a
+  second" of the night before had one gain all the time.
+- A second program is told at once that the chip is in use. It waited inside the driver for the first one's stream to end.
+- 120 stops after these changes: none lost. 40 MS/s through `Receiver` (`--rate 3`, 4 s): whole on an idle board; with four processes
+  copying memory 273 to 377 breaks, the same with the driver and the program from before the changes.

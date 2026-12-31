@@ -339,6 +339,8 @@ public:
   SoapySDR::Kwargs getHardwareInfo() const override {
     if (mt())
       return {{"chip", _caps.chip}, {"link", link()}, {"path", "chain 0 (ch 0), chain 1 (ch 1); both at once up to 40 MS/s"}};
+    if (aic())
+      return {{"chip", _caps.chip}, {"link", link()}, {"path", "one antenna"}};
     return {{"chip", _caps.chip}, {"link", link()},
             {"path", std::string("A (ch 0), B (ch 1)") + (_caps.cu ? "" : "; B leads A by ~146 ns")},
             {"source", "LA ring, C2H bank streamer"}};
@@ -878,7 +880,8 @@ private:
                    : r.end == 7 ? "; the transmitter went off" : r.end == 0 ? "; the card failed and may still transmit: close the program, or run sdr-down.sh with the kernel module" : "; cut off");
     return failed ? SOAPY_SDR_STREAM_ERROR : lost ? SOAPY_SDR_UNDERFLOW : 0;
   }
-  const char *link() const { return mt() ? "PCIe" : _caps.superspeed ? "USB 3" : "USB 2"; }
+  const char *link() const { return mt() ? "PCIe" : aic() ? "SDIO" : _caps.superspeed ? "USB 3" : "USB 2"; }
+  bool aic() const { return _caps.pid == kPidAic8800; }
   size_t nch() const { return static_cast<size_t>(_caps.paths); } // A and B (8812BU: LA dma_type 4)
 
   // The Receiver applies a change between stream runs, or while streaming when the hardware stays as
@@ -899,7 +902,7 @@ private:
     _rx.set(s);
     const RxSettings n = _rx.settings(); // (as the hardware takes it)
     const double fs = Receiver::rate_of(n.rate_sel), shift = n.freq - Receiver::centre_for(n, _caps.cu, mt());
-    if (std::abs(shift) > 0.05 * fs && (n.freq != _warned.freq || n.rate_sel != _warned.rate_sel ||
+    if (!aic() && std::abs(shift) > 0.05 * fs && (n.freq != _warned.freq || n.rate_sel != _warned.rate_sel ||
                                         Receiver::centre_for(n, _caps.cu, mt()) != Receiver::centre_for(_warned, _caps.cu, mt())))
       SoapySDR::logf(SOAPY_SDR_WARNING, "wsdr: %.3f MHz is %.0f kHz from the nearest centre; the band edge on that "
                      "side is aliased%s", n.freq / 1e6, shift / 1e3,

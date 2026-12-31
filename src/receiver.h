@@ -417,7 +417,10 @@ private:
   OpenOpts _oo; // as opened (bus/port of the device that came up), for reopen()
   // The stream run for these settings follows _live_igi (StreamCfg::live_igi).
   // Not in a sweep: a step's banks keep one gain, as a set() restarts the step. Not on the 8812EU: not tried.
+  // Nor on the AIC8800D80: its worker takes another gain in the stream as it does a hop, by the change of settings.
   bool live_gain(const RxSettings &x, bool sweeping) const {
+    if (_aic)
+      return false;
     if (_mt)
       return _mt_live && !x.agc && !sweeping && x.rate_sel >= _caps.fastest(x);
     return _caps.pid != kPid8812eu && !x.agc && x.rate_sel >= _caps.fastest(x) && !sweeping;

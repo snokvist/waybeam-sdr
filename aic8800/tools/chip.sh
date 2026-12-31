@@ -13,8 +13,11 @@ chip_off() {
 		grep -q '^aic8800_' /proc/modules || break
 		sleep 1
 	done
+	# Not somebody's disk: on other boards the same address is the SD card's
+	for x in /sys/bus/platform/devices/$HOST/mmc_host/mmc*/mmc*/block; do [ ! -e "$x" ] || { echo "$HOST has a disk on it, not an AIC8800D80: wrong board"; return 1; }; done
 	# Never off with the driver still there: that hangs the kernel (henkwiedig)
-	! grep -q '^aic8800_' /proc/modules || { echo "the Wi-Fi driver does not unload: restart the board"; return 1; }
+	! grep -q '^aic8800_' /proc/modules || { echo "the Wi-Fi driver does not unload: end the program that receives, if there is one, or restart the board"; return 1; }
+	[ ! -e /sys/bus/sdio/drivers/aicwf_sdio ] || { echo "the Wi-Fi driver is part of this kernel: it cannot be replaced"; return 1; }
 	[ ! -e $B/$HOST ] || echo $HOST > $B/unbind
 	sleep .3
 }

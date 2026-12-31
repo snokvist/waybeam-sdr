@@ -113,8 +113,6 @@ void Aic8800Rx::put(uint32_t addr, const void *data, size_t bytes) {
 
 // Tuned, and the program loaded, but not started
 void Aic8800Rx::prepare(const Aic8800Config &c) {
-  if (!present())
-    throw std::runtime_error("no AIC8800D80 with the driver of aic8800/ (aic8800/tools/sdr-up.sh; this needs root)");
   const std::string dev = interface();
   if (dev.empty())
     throw std::runtime_error("the AIC8800D80 has no network interface");
@@ -124,8 +122,11 @@ void Aic8800Rx::prepare(const Aic8800Config &c) {
   run({"iw", "dev", dev, "set", "freq", std::to_string(listed(mhz) ? mhz : anchor(mhz)), "HT20"});
   if (_mem < 0 && (_mem = ::open("/dev/aicsdr", O_RDWR | O_CLOEXEC)) < 0)
     throw std::runtime_error(std::string("/dev/aicsdr: ") + std::strerror(errno));
-  if (get(kVersion) != 0x06090101 || get(kHook - 4) != 0x400 || get(kHook) != kOrig)
-    throw std::runtime_error("another firmware than the one this knows, or its last stream has not ended: aic8800/tools/sdr-up.sh again");
+  uint32_t hook = get(kHook); // (answered, so no stream runs)
+  if (hook == (kCode | 1)) // the last one's program was killed: the driver ended its stream, but this was left
+    put(kHook, hook = kOrig);
+  if (get(kVersion) != 0x06090101 || get(kHook - 4) != 0x400 || hook != kOrig)
+    throw std::runtime_error("another firmware than the one this knows: aic8800/tools/sdr-up.sh again");
   const auto &fw = aic8800_fw::stream;
   put(kCode, fw, sizeof fw);
   for (size_t i = 0; i < sizeof fw / 4; i++)
@@ -173,16 +174,34 @@ bool Aic8800Rx::tell(unsigned m) {
   return ::ioctl(_mem, kTell, &w) == 0;
 }
 
+// The packets' device, which one program can have at a time: first of all, so that a second one is told, and does not wait in the
+// driver for the first one's stream to end
+void Aic8800Rx::enter() {
+  leave();
+  if (!present())
+    throw std::runtime_error("no AIC8800D80 with the driver of aic8800/ (aic8800/tools/sdr-up.sh)");
+  if ((_iq = ::open("/dev/aiciq", O_RDWR | O_CLOEXEC)) < 0)
+    throw std::runtime_error(errno == EBUSY ? "the AIC8800D80 is in use by another program" : std::string("/dev/aiciq: ") + std::strerror(errno) + (errno == EACCES ? " (this needs root)" : ""));
+}
+
 void Aic8800Rx::start(const Aic8800Config &c) {
   stop();
+  enter();
+  try {
+    begin(c);
+  } catch (...) {
+    leave(); // (the next one opens it again)
+    throw;
+  }
+}
+
+void Aic8800Rx::begin(const Aic8800Config &c) {
   prepare(c);
   const uint32_t par[9] = {0xffffffff, c.width, c.source, c.fast ? 0x40u : 0x60u, static_cast<uint32_t>(16384 * kClock / rate_of(c.fast)), c.count ? 1u : 0u, 0,
                            static_cast<uint32_t>(std::lround(c.mhz)), c.gain < 16 ? c.gain : 255};
   put(kPar, par, sizeof par);
   _id = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
   put(kId, _id);
-  if ((_iq = ::open("/dev/aiciq", O_RDWR | O_CLOEXEC)) < 0)
-    throw std::runtime_error(std::string("/dev/aiciq: ") + std::strerror(errno));
   if (void *m = ::mmap(nullptr, kSlot * kSlots, PROT_READ, MAP_SHARED, _iq, 0); m != MAP_FAILED)
     _ring = static_cast<const uint8_t *>(m);
   else
@@ -250,6 +269,11 @@ Aic8800Rx::Stats Aic8800Rx::stop() {
 
 Aic8800Rx::Rate Aic8800Rx::measure(const Aic8800Config &c) {
   stop();
+  enter();
+  struct Leave {
+    Aic8800Rx &r;
+    ~Leave() { r.leave(); }
+  } leave_after{*this};
   prepare(c);
   const uint32_t par[7] = {0, c.width, c.source, c.fast ? 0x40u : 0x60u, 60000, 0, 1};
   double fs = rate_of(c.fast);

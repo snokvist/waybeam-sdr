@@ -10,6 +10,7 @@
 #include "halve.h"
 #include "stream88xx.h"
 
+#include <unistd.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -25,6 +26,10 @@ void Receiver::aic_open() {
   if (!Aic8800Rx::present()) {
     set_state(RxState::Closed);
     throw OpenError(OpenError::NotFound, "no AIC8800D80 as a receiver here (aic8800/tools/sdr-up.sh)");
+  }
+  if (::access("/dev/aicsdr", R_OK | W_OK) != 0) {
+    set_state(RxState::Closed);
+    throw OpenError(OpenError::Permission, "the AIC8800D80 as a receiver needs root");
   }
   _aic = std::make_unique<Aic8800Rx>();
   _caps = {};

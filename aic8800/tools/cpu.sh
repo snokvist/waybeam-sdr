@@ -10,7 +10,7 @@ khz=
 [ "${1:-}" = -f ] && { khz=$2; shift 2; }
 [ $# -ge 2 ] || { sed -n '3,7s/^# \{0,1\}//p' "$0"; exit 2; }
 sec=$1; shift
-t=$(mktemp -d)
+t=$(mktemp -d) || exit 1
 
 held=
 hold() {

@@ -92,6 +92,8 @@ private:
   uint32_t get(uint32_t addr);
   void put(uint32_t addr, const void *data, size_t bytes);
   void put(uint32_t addr, uint32_t v) { put(addr, &v, 4); }
+  void enter();
+  void begin(const Aic8800Config &c);
   void prepare(const Aic8800Config &c);
   void call(const uint32_t *par, size_t words);
   bool tell(unsigned number);

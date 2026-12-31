@@ -17,7 +17,7 @@ service stop
 udev_off
 chip_off || exit 1
 modprobe cfg80211
-chip_on && insmod "$dir/aic8800_bsp.ko" "aic_fw_path=$dir/firmware" && insmod "$dir/aic8800_fdrv.ko" && wait_if && [ -e /dev/aicsdr ] ||
+chip_on && insmod "$dir/aic8800_bsp.ko" "aic_fw_path=$dir/firmware" && insmod "$dir/aic8800_fdrv.ko" && wait_if && [ -e /dev/aicsdr ] && [ -e /dev/aiciq ] ||
 	{ echo "the chip does not start with this driver and firmware; sdr-down.sh for Wi-Fi"; exit 1; }
 d=$(ifname)
 ip link set "$d" down

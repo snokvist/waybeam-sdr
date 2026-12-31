@@ -7,5 +7,5 @@ here=$(cd "$(dirname "$0")" && pwd)
 dir=${1:-$here/firmware}
 at=https://raw.githubusercontent.com/radxa-pkg/aic8800/dd2afa18bc/src/SDIO/driver_fw/fw/aic8800D80
 mkdir -p "$dir"
-while read -r _ f; do [ -s "$dir/$f" ] || curl -sfL "$at/$f" -o "$dir/$f"; done < "$here/firmware.sha256"
+while read -r _ f; do [ -s "$dir/$f" ] || { curl -sfL "$at/$f" -o "$dir/$f.part" && mv "$dir/$f.part" "$dir/$f"; }; done < "$here/firmware.sha256"
 cd "$dir" && sha256sum -c "$here/firmware.sha256"
