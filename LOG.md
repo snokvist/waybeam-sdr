@@ -698,6 +698,6 @@ loss is reported and the stream restarts once.
 - Not run: the MediaTek chips. No signal of known frequency was received, so what the crystal code changes was not measured.
 
 ## 2026-12-31 — AIC8800D80, a Radxa Zero 3W's own Wi-Fi as a receiver
-- New: `aic8800/` and `Aic8800Rx`, after henkwiedig's work. About 23 MS/s of 4+4 bits without a gap (21 minutes), about 15 % of a core, whole MHz of 5 GHz past the driver's channel list, hops in a running stream. First
+- New: `aic8800/` and `Aic8800Rx`, after henkwiedig's work. About 23 MS/s of 4+4 bits without a gap (21 minutes), about 15 % of a core, whole MHz of both bands past the driver's channel list, hops in a running stream. First
   analog picture from it, decoded on a PC. What was measured, and what hung the chip and the board on the way: `aic8800/FINDINGS.md`.
-- Open: `Receiver` and the Soapy module, 2.4 GHz by the program, gain by hand, the double rate on a busy board, range.
+- Open: `Receiver` and the Soapy module, gain by hand, the double rate on a busy board, range.

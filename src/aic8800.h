@@ -18,7 +18,7 @@
 namespace wsdr {
 
 struct Aic8800Config {
-  double mhz = 5660;   // whole, 2400..2500 or 5000..5950. The sample clock is made from it (rate_of()): 22.64 MS/s here
+  double mhz = 5660;   // whole, 2350..2850 or 4850..6150. The sample clock is made from it (rate_of()): 22.64 MS/s here
   bool half = false;   // twice the samples
   uint32_t source = 0x00f00010; // where in the receiver the samples are taken. 0x00f10010 is over full scale here (FINDINGS)
   uint32_t width = 0xffffffff;  // its bandwidth word; all ones: as the driver tuned it
@@ -66,9 +66,8 @@ public:
   static double rate_of(double mhz, bool half) { return std::round(mhz) * 1e6 / (mhz > 4000 ? 250 : 235) * (half ? 2 : 1); } // measured
   // Another frequency for the running stream, from any thread but not during start() or stop(). True says only that the chip was
   // told (it takes some 5 ms); false: no stream yet, or a driver that does not know this. Whether it tuned the blocks say: from the
-  // first with Block::mhz of the new one on, at the rate rate_of() it; some 0.9 ms of samples are missing. One that the chip refused
-  // changes nothing but Stats::refused: for now it tunes only within the band part the stream started in, 2400..2500, 5000..5334,
-  // 5335..5604 or 5605..5950 MHz.
+  // first with Block::mhz of the new one on, at the rate rate_of() it; some 1 ms of samples are missing. One that the chip refused
+  // changes nothing but Stats::refused (the MAC was in a frame for longer than the chip waits: ask again). Any frequency of both bands.
   bool hop_now(double mhz);
   // The next packet, waiting up to 0.2 s for it; nullptr: none came. It is where the driver received it, no copy: kPacket bytes,
   // 4+4 bits (aic8800_unpack()) or the count, good until the call after. The driver holds 64 packets, so read on a thread of its own.

@@ -28,7 +28,7 @@ The evidence is under [`evidence/`](evidence/), and the details are in [FINDINGS
 | MT7921 `14c3:7961`⁵ | MT7921 | PCIe | 2.5 – 20⁶ and 40 MS/s (A + B), 80 MS/s (A or B) | – | A + B |
 | CYW43439 (the Cardputer Zero's own Wi-Fi)⁶ | CYW43439 | SDIO | 5 MS/s, 8 bits, hops at a given sample | – | 1 |
 | MT7921AU `0e8d:7961`⁷ | MT7921 | USB 3 | 2.5 – 40 MS/s (A + B), 80 MS/s (A or B) | – | A + B |
-| AIC8800D80 (a Radxa Zero 3W's own Wi-Fi)⁸ | AIC8800D80 | SDIO | the carrier / 250: 20.7 – 23.8 MS/s at 5180 – 5945 MHz, 4 bits, hops in a running stream | – | 1 |
+| AIC8800D80 (a Radxa Zero 3W's own Wi-Fi)⁸ | AIC8800D80 | SDIO | the carrier / 250: 19.4 – 24.6 MS/s at 4850 – 6150 MHz, / 235 at 2350 – 2850 MHz (10 – 12; twice that too), 4 bits, hops in a running stream | – | 1 |
 
 ¹ The efuse on this 8812CU board disables USB 3.
 The 8812EU runs the 8822C code unchanged (same firmware entry stub, LA ring, C2H map and streamer; 20 s

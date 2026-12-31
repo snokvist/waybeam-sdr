@@ -51,14 +51,12 @@ static struct { u32 fill, iss, done, t, maxs, maxq; } g;
 #define phy_set_channel ((void (*)(const void *, u32))0x12321d)
 struct chan { unsigned char band, type; unsigned short prim, centre1, centre2; signed char power; unsigned char flags; };
 
-// The receive gain tables are others in each of these, and the firmware swaps them: until that is tried, a frequency is taken only
-// in the one where the firmware itself has put the receiver (iw ... set freq)
-__attribute__((optimize("Os"))) static u32 region(u32 mhz) { return mhz < 4000 ? 0 : mhz <= 5334 ? 1 : mhz <= 5604 ? 2 : 3; }
-
 // Any whole MHz, not only a Wi-Fi channel's. As the firmware changes a channel (its 0x149758, under the MM task's 0x14497c): with the
 // MAC idle. Call it with interrupts off. 0: done; 1: not a frequency for this; 2: the MAC did not come to rest within `wait`
 // microseconds, nothing is changed; 3: it did not come back within `wait`. RES[13..15]: microseconds until idle, tuned, active again.
 // Nothing may go over SDIO while the chip's clocks change: see TUNE_WAIT
+// 5 GHz has three parts, to 5334, to 5604 and above, with receive gain tables of their own, which the firmware swaps in that call,
+// as it does the band's: measured to work with the MAC idle, as here. With the MAC active that hung the chip.
 #define TUNE_WAIT 1000  // in a stream: with the 200 us for the recorder and some 150 us of phy_set_channel (measured) that is 1.4 ms at
                         // most after the host's last byte, and the driver keeps the bus to itself for 2 ms from then (aicsdr_tell())
 #define TUNE_ALONE 10000 // the host waits for the answer; the driver's sleep thread writes to the chip 30 ms after the last traffic
@@ -66,7 +64,7 @@ __attribute__((optimize("Os"), noinline)) static u32 tune(u32 mhz, u32 wait) {
   const struct chan c = {mhz > 4000, 0, (unsigned short)mhz, (unsigned short)mhz, 0, (signed char)ENV[8], 0};
   const u32 st = STATE & 15, t = US;
   u32 e = 0, t2;
-  if (mhz < 2400 || mhz > 5950 || (mhz > 2500 && mhz < 5000) || region(mhz) != region(ENV[2] | ENV[3] << 8))
+  if (mhz < 2350 || mhz > 6150 || (mhz > 2850 && mhz < 4850)) // where the synthesizer locks, less some 30 MHz at each end (FINDINGS)
     return 1;
   STATE = 0; // what its hal_machw_idle_req() (0x14d874) writes; the timer that one sets is not needed
   while ((STATE & 15) && US - t < wait)

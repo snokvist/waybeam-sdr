@@ -68,7 +68,7 @@ fpvDROID's decoder: 76 pictures, 98 % of the lines in sync. A long run: 21 minut
 
 Not tried: weak signals and range, gain by hand, a decoder on the board itself.
 
-## Tuning past the driver's channel list (2026-12-31: any MHz of 5000 to 5950 and hops in a stream work; two earlier ways brought the chip or the board down)
+## Tuning past the driver's channel list (2026-12-31: any MHz of 2350 to 2850 and 4850 to 6150, and hops in a stream; two earlier ways brought the chip or the board down)
 
 Read from the firmware (`fmacfw_8800d80_u02.bin`, loaded at 0x120000; how sure in brackets):
 
@@ -111,9 +111,8 @@ interface: ME_CONFIG_MONITOR_REQ at `0x155980` sends the MM task message 0x3b, h
   they were off before: a program that has them off must raise that count around any call into the firmware.
 
 Built from that, and measured on the board the same evening (an analog VTX on 5843 MHz, PAL): `tune()` in `stream.c` makes the
-MAC idle by the same register, calls `phy_set_channel`, puts the state back; only within the part of the band the firmware is in
-(`iw` goes to a listed channel of that part first), so no tables change. `Aic8800Rx` does it at every start, and `hop_now()` in a
-running stream. A packet's header says its MHz and how many tunes came before it.
+MAC idle by the same register, calls `phy_set_channel`, puts the state back (at first only within the part of the band the firmware was in; since the measurements further down, anywhere).
+`Aic8800Rx` does it at every start, after `iw` has gone to a listed channel of the band, and `hop_now()` in a running stream. A packet's header says its MHz and how many tunes came before it.
 
 - Right place: the VTX's peak is at -1.35 MHz from 5843, at +6.64 from 5835 and at -8.35 from 5850 (`wsdr_aic8800 rec MHZ 1 FILE`,
   4096-point spectra of each); the rate is carrier/250 at each (`wsdr_aic8800 rate 5658`, `5843`, `5945`: 22.63200, 23.37200,
@@ -204,5 +203,47 @@ The two lower parts of 5 GHz (5000 to 5334, 5335 to 5604) behave the same, measu
   hop onto it (`rec 5200 0.8 FILE 5300`) the first 100 blocks show the same -8.86 to +8.88.
 - With that camera's traffic on the channel the MAC still came to rest in 1 us.
 
-Not tried: 2.4 GHz by the program (only through `iw` and its listed channels), a crossing between parts (what hung the chip),
-the limits below 5000 and above 5950, the gain.
+Across the parts of 5 GHz the program tunes as well as within one, with the MAC idle as the firmware has it then; so the first
+hang (above) was the swap of the gain tables under a running MAC, or interrupts let in by the firmware's "on again":
+
+- Tune only, each frequency first reached by `iw` and then by the program from another part (5745 to 5500, 5500 to 5300, 5300 to
+  5843, 5945 to 5180, 5180 to 5600, 5600 to 5745): answered in 0.17 to 0.20 ms each; the RF block's registers the firmware's code
+  names (32 at `0x40344000`, the synthesizer's, the resampler's) are the same in both ways, the level of 0.3 s of samples as well
+  (41 and 40 of 127 at 5500, 33 and 31 at 5600, 29 and 29 at 5745), the rate is MHz / 250, a count stream after it is whole.
+- In a stream: `wsdr_aic8800 hop 5745 5500 2`, `hop 5500 5300 2`, `hop 5180 5945 2`, `hop 5250 5945 2`: 9 of 9 seen in each, tuned
+  in 0.18 ms. A hop from 5843 onto the camera on 5300 shows it from the first block, at -8.86 to +8.88 MHz.
+- On channel 36 with other people's Wi-Fi the MAC needed 6 and 106 us to come to rest, and once more than the 1 ms a stream
+  waits: that hop was refused (`Stats::refused`, error 2) and the stream went on where it was. A frame on the air can last 5 ms.
+
+2.4 GHz, within the band:
+
+- `wsdr_aic8800 rate` at 2400, 2412, 2425, 2437, 2450, 2462 and 2500: MHz / 235 at each (10.21275 MS/s at 2400, 10.63831 at
+  2500), to the fifth digit after some seconds; the single seconds scatter more there than at 5 GHz (10.618 to 10.649).
+- `hop 2412 2472 2` and `hop 2400 2500 2`: 9 of 9 seen, tuned in 0.13 ms.
+- Right place: a steady narrow line on the air shows at 2429.931, 2429.936 and 2429.933 MHz from 2437, 2422 and 2425
+  (`wsdr_aic8800 --half rec MHZ 0.3 FILE`, average spectra of 4096 points).
+- `iw` refuses 2484 (channel 14) here: the program goes there from 2437 like to any other frequency.
+
+From one band into the other, by the program as well:
+
+- Tune only (5745 to 2437, 2437 to 5300, 5300 to 2462, 2462 to 5843): answered in 0.13 ms towards 2.4 GHz and 0.18 to 0.20 towards
+  5 GHz; the same registers as by `iw` again, the rate is that of the new band (MHz / 235 or / 250), a count stream after is whole.
+- In a stream: `wsdr_aic8800 hop 5745 2437 2`, `hop 2462 5300 2`, `hop 2350 6150 2`: 9 of 9 seen in each. After a hop from 2437 the
+  camera on 5300 stands at -8.88 to +8.88 MHz, and from 5308 its upper edge at +0.89; after one from 5745 to 2433 the line of
+  2429.93 MHz is at 2429.934. The blocks after such a hop come at the other band's rate: `Block::mhz` says which.
+
+How far the synthesizer goes (one chip, at room temperature): the rate follows the carrier exactly while it locks, and says where
+the carrier stands when it does not. Tuned by a test build without limits, 20 MHz apart at the ends:
+
+| | locked from | to | beyond |
+|---|---|---|---|
+| 2.4 GHz band's path | 2320 | 2900 | at 2300 the carrier stays at 2313, at 3000 at 2906 |
+| 5 GHz band's path | 4820 | 6200 | at 4800 it stays at 4812, at 6220 at 6199 |
+
+`tune()` and `Aic8800Rx` take 2350 to 2850 and 4850 to 6150 MHz: some 30 MHz inside that at each end. The firmware's code has no
+table indexed by the frequency on this path (read: it chooses by thresholds, 2427 and 2442 or 2452 at 2.4 GHz, 5254, 5334, 5489,
+5574, 5604, 5654 and 5734 at 5 GHz, and the outermost choice holds beyond). No signal was there to look at outside the Wi-Fi
+bands: how well the board's front end receives there is not known, only that the receiver is tuned there.
+
+Not tried: the gain; a tune while the host fetches packets (the driver keeps the bus for 2 ms after it asks: with that gone and
+the chip waiting for the MAC while it goes on streaming, a hop would be faster and never refused).

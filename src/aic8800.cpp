@@ -38,11 +38,11 @@ constexpr unsigned long kCall = _IOWR('a', 1, uint32_t), kTell = _IOW('a', 2, ui
 
 // What `iw` takes: the driver's list of Wi-Fi channels. For those the firmware changes channel by itself
 bool listed(long mhz) {
-  return (mhz >= 2412 && mhz <= 2472 && (mhz - 2412) % 5 == 0) || mhz == 2484 || (mhz >= 5180 && mhz <= 5320 && (mhz - 5180) % 20 == 0) ||
+  return (mhz >= 2412 && mhz <= 2472 && (mhz - 2412) % 5 == 0) || (mhz >= 5180 && mhz <= 5320 && (mhz - 5180) % 20 == 0) ||
          (mhz >= 5500 && mhz <= 5720 && (mhz - 5500) % 20 == 0) || (mhz >= 5745 && mhz <= 5825 && (mhz - 5745) % 20 == 0);
 }
-// A listed one in the same part of the band, where the firmware has the same receive gain tables loaded (stream.c: region())
-long anchor(long mhz) { return mhz < 4000 ? 2437 : mhz <= 5334 ? 5240 : mhz <= 5604 ? 5500 : 5745; }
+// A listed one in the same band, from where the program goes on
+long anchor(long mhz) { return mhz < 4000 ? 2437 : 5745; }
 
 void run(std::vector<std::string> a) {
   std::vector<char *> v;
@@ -119,8 +119,8 @@ void Aic8800Rx::prepare(const Aic8800Config &c) {
   if (dev.empty())
     throw std::runtime_error("the AIC8800D80 has no network interface");
   const long mhz = std::lround(c.mhz);
-  if (mhz < 2400 || mhz > 5950 || (mhz > 2500 && mhz < 5000))
-    throw std::runtime_error("the AIC8800D80 is tuned to 2400..2500 or 5000..5950 MHz");
+  if (mhz < 2350 || mhz > 6150 || (mhz > 2850 && mhz < 4850))
+    throw std::runtime_error("the AIC8800D80 is tuned to 2350..2850 or 4850..6150 MHz");
   run({"iw", "dev", dev, "set", "freq", std::to_string(listed(mhz) ? mhz : anchor(mhz)), "HT20"});
   if (_mem < 0 && (_mem = ::open("/dev/aicsdr", O_RDWR | O_CLOEXEC)) < 0)
     throw std::runtime_error(std::string("/dev/aicsdr: ") + std::strerror(errno));
