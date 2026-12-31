@@ -40,4 +40,30 @@ radxa-pkg/aic8800 dd2afa18bc with the patch. Default clock governors.
 - **What is heard:** a 9 MHz wide digital signal at 5300 MHz, and one at 5760 MHz seen from three centres at its right place, with no
   mirror image: I, Q and their order are right. The noise falls by about 14 dB from the middle to 23 MHz off.
 
-Not tried: a picture, weak signals, gain by hand, tuning between the Wi-Fi channels (5658 MHz: refused by the driver), long runs.
+Not tried: a picture, weak signals, gain by hand, long runs.
+
+## Tuning past the driver's channel list (2026-12-31, not finished: two of four ways brought the chip or the board down)
+
+Read from the firmware (`fmacfw_8800d80_u02.bin`, loaded at 0x120000; how sure in brackets):
+
+- `0x12321c` is `phy_set_channel(struct mac_chan_op *, index)`, `0x1226e0` the `phy_hw_set_channel` under it, which takes the frequency in MHz
+  as a number, no channel list (sure: its name is in the image, and the handler of MM_SET_CHANNEL_REQ, message 0x10, calls it).
+- The synthesizer: `0x40342010` = MHz / (1.25 x ref) x 2^22, ref = 280 or 320 (a clock of 40 MHz x 7 or x 8, chosen by the frequency: x 8 at
+  5270..5320 and 5550..5650 MHz); `0x4034201c` bits 13..29 = MHz / 2.5; `0x40342184` bit 0 starts it (likely: the values read back fit).
+  The step is 83 or 95 Hz, so finer than 1 MHz is there for direct writes.
+- The firmware changes a channel only with the MAC idle (`0x40320038`, next state in bits 4..7, current in 0..3; `0x14d874` asks for idle).
+- Receive gain tables: `0x1237dc(0, start, count, words)` copies 5 words an entry to `0x40346000 + 32 x start`, `(1, ...)` 3 words to
+  `0x40346c00 + 16 x start`; 5 GHz loads start 32, 48, 64 from the pointers at `0x16e6d8` (likely; nothing of it tried).
+
+Measured, by a call of `0x12321c` from a program on the chip, MAC active, after `iw ... set freq 5660`:
+
+- **5645, 5658, 5843 and 5945 MHz: tuned in 0.15 ms**, and the measured rate follows: 22.58000, 22.63200, 23.37200, 23.78000 MS/s, the carrier / 250
+  each. (5658 and 5843 are refused by `iw`.)
+- **2.4 GHz: the rate is the carrier / 235**: 10.3702 MS/s at 2437 MHz, where the firmware stands after `sdr-up.sh`.
+- **5180 MHz from 5945 that way: the call took 66 ms and the chip no longer answered on SDIO.** The driver's command timeout then tripped
+  two kernel warnings of its own ("spinlock already unlocked", "scheduling while atomic"); `sdr-up.sh` brought the chip back. Why is not
+  known: the firmware does this with the MAC idle, and below 5604 MHz other gain tables are loaded.
+- **MM_SET_CHANNEL_REQ sent to the firmware from the chip program (2437 to 5843 MHz, straight after `sdr-up.sh`): the board vanished from
+  the network** 0.2 ms after the call's answer and did not come back by itself (6 minutes). Why is not known.
+
+Not tried: a retune inside a running stream, a word from the host to the program while it streams, the gain.
