@@ -12,7 +12,7 @@ Measured on one board, an Eachine ground, 2026-12-31 ([FINDINGS.md](FINDINGS.md)
 | Gaps | none at 22.64 MS/s, also with all four cores busy (20 s, 90 s idle). Of the double rate only the way to the host was measured, with a count in place of samples: whole on an idle board or with four cores computing, a quarter lost while four processes copy memory |
 | CPU | 14 % of one core at 22.64 MS/s (1.8 GHz): the driver 6, the program 3.5, the rest interrupts |
 | Band | about +-10 MHz before the converter's samples are thinned out |
-| Tuning | any whole MHz of 5000 to 5950 (measured; 2400 to 2500 is written the same way, tried only on Wi-Fi channels). Another one in a running stream, within the same part of the band (to 5334, to 5604, above): `hop_now()`, tuned in 0.15 ms, a hole of 0.45 ms in the samples, settled from the first sample, 6 to 7 ms from the asking to the first block ([FINDINGS.md](FINDINGS.md)) |
+| Tuning | any whole MHz of 2350 to 2850 and 4850 to 6150: all the synthesizer reaches, less some 30 MHz at each end (measured). Another one in a running stream, in either band: `hop_now()`, tuned in 0.15 ms, a hole of 0.45 ms in the samples, settled from the first sample, 6 to 7 ms from the asking to the first block ([FINDINGS.md](FINDINGS.md)) |
 | Gain | the chip's own |
 
 While it receives there is no Wi-Fi. Nothing installed is changed, and a restart brings the Wi-Fi back in any case.
