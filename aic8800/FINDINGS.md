@@ -63,7 +63,10 @@ radxa-pkg/aic8800 dd2afa18bc with the patch. Default clock governors.
 - **What is heard:** a 9 MHz wide digital signal at 5300 MHz, and one at 5760 MHz seen from three centres at its right place, with no
   mirror image: I, Q and their order are right. The noise falls by about 14 dB from the middle to 23 MHz off.
 
-Not tried: a picture, weak signals, gain by hand, long runs.
+A picture: 1.6 s of an analog transmitter nearby (5843 MHz, PAL, 23.372 MS/s, resampled to 20 MS/s), decoded on a PC with
+fpvDROID's decoder: 76 pictures, 98 % of the lines in sync. A long run: 21 minutes of real samples at 5843 MHz, 0 lost.
+
+Not tried: weak signals and range, gain by hand, a decoder on the board itself.
 
 ## Tuning past the driver's channel list (2026-12-31: any MHz of 5000 to 5950 and hops in a stream work; two earlier ways brought the chip or the board down)
 
@@ -107,7 +110,7 @@ interface: ME_CONFIG_MONITOR_REQ at `0x155980` sends the MM task message 0x3b, h
 - The firmware's "interrupts off" (`0x14fce8`; the same lines in over a hundred places) counts its depth at `0x1822d8` and turns them ON at depth 0, also where
   they were off before: a program that has them off must raise that count around any call into the firmware.
 
-Built from that, and measured on the board the same evening (the owner's VTX on 5843 MHz, PAL): `tune()` in `stream.c` makes the
+Built from that, and measured on the board the same evening (an analog VTX on 5843 MHz, PAL): `tune()` in `stream.c` makes the
 MAC idle by the same register, calls `phy_set_channel`, puts the state back; only within the part of the band the firmware is in
 (`iw` goes to a listed channel of that part first), so no tables change. `Aic8800Rx` does it at every start, and `hop_now()` in a
 running stream. A packet's header says its MHz and how many tunes came before it.
@@ -173,6 +176,10 @@ host around it needed 356 to 368 us for a half, which lasts 351 us at that rate.
   first packets of a stream went through the driver's receive thread, and two that waited there were copied into the ring while
   the interrupt work received the next one into the same slot. Now only the interrupt work writes the ring, from the first
   packet on. 10 starts of 10 whole at each rate.
+
+Later the same evening, with sample numbers that also count what the recorder had taken and nobody got: `hop 5745 5843 3`, 14 of 14 hops,
+a hole of 21175 samples on average (0.9 ms), 6.5 ms from the asking to the first block, 7.5 at worst. The shorter holes above are most likely
+the same ones, counted without that.
 
 The two lower parts of 5 GHz (5000 to 5334, 5335 to 5604) behave the same, measured with the merged build:
 

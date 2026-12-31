@@ -8,6 +8,7 @@ What happened when: [LOG.md](LOG.md). The first two days' phase-by-phase record 
   kernel module in `mediatek/`, or without it through `vfio-pci` (experimental, README). All of them through `wsdr::Receiver` and the SoapySDR module. The 8812BU also in a browser (`web/`),
   and as an rtl_tcp server (`wsdr_tcp`, USB 2 rates).
 - **Receive, CYW43439** (the built-in Wi-Fi of the M5Stack Cardputer Zero): 5 MS/s at 2.4 GHz through `Cyw43Rx`, not through `Receiver` yet ([cypress/](cypress/README.md)).
+- **Receive, AIC8800D80** (the built-in Wi-Fi of a Radxa Zero 3W): about 23 MS/s at 5 GHz, 4 bits, through `Aic8800Rx`, not through `Receiver` yet ([aic8800/](aic8800/README.md)).
 - **Transmit:** any I/Q on the MT7922 and the MT7921, on any frequency they tune in 2.4 and 5 GHz (`Receiver::tx_start`, the Soapy module's TX channel); not while receiving. The 8812BU sends analog FM video as
   a test source (`wsdr_vtx`). The Realtek chips have no path for arbitrary I/Q (`notes/tx-feasibility.md`),
   only a rough copy inside Wi-Fi packets (`tools/shape_ht40.py`).

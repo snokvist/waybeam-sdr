@@ -696,3 +696,8 @@ loss is reported and the stream restarts once.
 - One 8812CU at USB 2, receive only, fixed gain, 5 MS/s, 5660 to 5180 MHz, 8 s, 2 runs each: no restart, no bank dropped; 218 and 220 ms without samples at the change against 219 and 218. It loads its code 0x27 at every start.
 - One 8812EU at USB 2, the same at 6 s, 1 run each: no restart, no bank dropped; 235 ms without samples at the change with both. It loads its code 0x2b.
 - Not run: the MediaTek chips. No signal of known frequency was received, so what the crystal code changes was not measured.
+
+## 2026-12-31 — AIC8800D80, a Radxa Zero 3W's own Wi-Fi as a receiver
+- New: `aic8800/` and `Aic8800Rx`, after henkwiedig's work. About 23 MS/s of 4+4 bits without a gap (21 minutes), about 15 % of a core, whole MHz of 5 GHz past the driver's channel list, hops in a running stream. First
+  analog picture from it, decoded on a PC. What was measured, and what hung the chip and the board on the way: `aic8800/FINDINGS.md`.
+- Open: `Receiver` and the Soapy module, 2.4 GHz by the program, gain by hand, the double rate on a busy board, range.
