@@ -91,6 +91,7 @@ add_library(wsdrcore STATIC src/rtlreg.cpp src/session.cpp src/la88xx.cpp src/cp
             src/vtx.cpp src/ntsc_compose.cpp)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(wsdrcore PRIVATE src/cyw43.cpp) # the CYW43439 on SDIO (cypress/)
+  target_sources(wsdrcore PRIVATE src/aic8800.cpp) # the AIC8800D80 on SDIO (aic8800/)
 endif()
 target_include_directories(wsdrcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src ${DEVOURER_DIR}/examples/common
                            ${WSDR_FW_OUT})
@@ -175,6 +176,9 @@ target_link_libraries(iqdsp_test iqdsp)
 
 add_executable(wsdr_cyw43 src/wsdr_cyw43.cpp) # the CYW43439: record, test the stream (cypress/)
 target_link_libraries(wsdr_cyw43 wsdrcore Threads::Threads)
+
+add_executable(wsdr_aic8800 src/wsdr_aic8800.cpp) # the AIC8800D80: record, test the stream (aic8800/)
+target_link_libraries(wsdr_aic8800 wsdrcore Threads::Threads)
 
 add_executable(wsdr_tcp src/wsdr_tcp.cpp)
 target_link_libraries(wsdr_tcp wsdrcore iqdsp Threads::Threads)

@@ -1,0 +1,51 @@
+# AIC8800D80: a Radxa Zero 3W's own Wi-Fi chip as a receiver
+
+The Radxa Zero 3W (RK3566) has an AICSemi AIC8800D80 for its Wi-Fi, on SDIO. This makes it a 5 GHz receiver with no adapter:
+**22.64 MS/s of 4+4-bit I/Q without a gap**, one antenna. Receive only. Experimental: no picture from it yet. Built like
+[../cypress](../cypress/README.md).
+
+Measured on one board, an Eachine ground, 2026-12-31 ([FINDINGS.md](FINDINGS.md)):
+
+| | |
+|---|---|
+| Rate | the carrier / 250: 22.64 MS/s at 5660 MHz; or twice that |
+| Gaps | none at 22.64 MS/s, also with all four cores busy (18 s); at 45.28 none on an idle board (10 s), a third lost on a busy one |
+| Band | about +-10 MHz before the converter's samples are thinned out |
+| Tuning | the Wi-Fi channels the driver allows; a new one is a new start, about 1 s |
+| Gain | the chip's own |
+
+While it receives there is no Wi-Fi. Nothing installed is changed, and a restart brings the Wi-Fi back in any case.
+
+## Using it
+
+On the board, as root, with `wsdr_aic8800`, the scripts of `tools/`, the two modules and `firmware/` in one directory:
+
+```sh
+./fetch-firmware.sh                      # once: the firmware build this knows, from Radxa's repository
+./sdr-up.sh                              # Wi-Fi off, receiver on; about 7 s
+./wsdr_aic8800 test 5660 10              # is the stream whole?
+./wsdr_aic8800 rec 5660 2 x.cs8          # MHz, seconds, file
+./sdr-down.sh                            # Wi-Fi again
+```
+
+In a program: `wsdr::Aic8800Rx` (`src/aic8800.h`, in `wsdrcore`), not behind `wsdr::Receiver` yet.
+
+## How it works
+
+- The Wi-Fi receiver can record what it hears into the chip's RAM, a ring of 128 KiB. The CPU reads the half that the recorder does
+  not have.
+- `firmware/stream.c` runs on the chip's Cortex-M4 in place of a debug command's answer: it takes the halves by turns, packs them
+  and sends them over SDIO. The Wi-Fi firmware stands still meanwhile, and goes on when the host stops reading.
+- `driver/aic8800-sdr.patch` for the vendor's driver: `/dev/aiciq` gives the packets, `/dev/aicsdr` the chip's memory.
+- **One firmware build only** (SDK V4.0 of 2025-04-10; `tools/firmware.sha256`): the program's place in memory and its hook belong to it.
+  The March 2026 build is larger and lies where the program goes. AICSemi's firmware is not in this repo; `sdr-up.sh` has the driver
+  load it from beside itself.
+
+The modules have to be built for exactly the kernel that runs: `driver/build.sh`.
+
+## Credits
+
+How the chip is made to do this was found by [henkwiedig](https://github.com/henkwiedig/sbc-groundstations/tree/runcam-analog-rx)
+(`package/analog-rx`, `package/hdzero-rx`; MIT, `firmware/LICENSE.sbc-groundstations`), with the ring's handover from
+[AVATAR-SBC-VRX](https://github.com/Fire18Parrot/AVATAR-SBC-VRX): `stream.c` and most of the driver patch are after his. New here:
+the chip's memory as a device, the settings, the count and the rate probe, and the switch with nothing installed changed.
