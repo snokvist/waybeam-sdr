@@ -62,4 +62,86 @@ radxa-pkg/aic8800 dd2afa18bc with the patch. Default clock governors.
 - **What is heard:** a 9 MHz wide digital signal at 5300 MHz, and one at 5760 MHz seen from three centres at its right place, with no
   mirror image: I, Q and their order are right. The noise falls by about 14 dB from the middle to 23 MHz off.
 
-Not tried: a picture, weak signals, gain by hand, tuning between the Wi-Fi channels (5658 MHz: refused by the driver), long runs.
+Not tried: a picture, weak signals, gain by hand, long runs.
+
+## Tuning past the driver's channel list (2026-12-31: any MHz of 5605 to 5950 and hops in a stream work; two earlier ways brought the chip or the board down)
+
+Read from the firmware (`fmacfw_8800d80_u02.bin`, loaded at 0x120000; how sure in brackets):
+
+- `0x12321c` is `phy_set_channel(struct mac_chan_op *, index)`, `0x1226e0` the `phy_hw_set_channel` under it, which takes the frequency in MHz
+  as a number, no channel list (sure: its name is in the image, and the handler of MM_SET_CHANNEL_REQ, message 0x10, calls it).
+- The synthesizer: `0x40342010` = MHz / (1.25 x ref) x 2^22, ref = 280 or 320 (a clock of 40 MHz x 7 or x 8, chosen by the frequency: x 8 at
+  5270..5320 and 5550..5650 MHz); `0x4034201c` bits 13..29 = MHz / 2.5; `0x40342184` bit 0 starts it (likely: the values read back fit).
+  The step is 83 or 95 Hz, so finer than 1 MHz is there for direct writes.
+- The firmware changes a channel only with the MAC idle (`0x40320038`, next state in bits 4..7, current in 0..3; `0x14d874` asks for idle).
+- Receive gain tables: `0x1237dc(0, start, count, words)` copies 5 words an entry to `0x40346000 + 32 x start`, `(1, ...)` 3 words to
+  `0x40346c00 + 16 x start`; 5 GHz loads start 32, 48, 64 from the pointers at `0x16e6d8` (likely; nothing of it tried).
+
+Measured, by a call of `0x12321c` from a program on the chip, MAC active, after `iw ... set freq 5660`:
+
+- **5645, 5658, 5843 and 5945 MHz: tuned in 0.15 ms**, and the measured rate follows: 22.58000, 22.63200, 23.37200, 23.78000 MS/s, the carrier / 250
+  each. (5658 and 5843 are refused by `iw`.)
+- **2.4 GHz: the rate is the carrier / 235**: 10.3702 MS/s at 2437 MHz, where the firmware stands after `sdr-up.sh`.
+- **5180 MHz from 5945 that way: the call took 66 ms and the chip no longer answered on SDIO.** The driver's command timeout then tripped
+  two kernel warnings of its own ("spinlock already unlocked", "scheduling while atomic"); `sdr-up.sh` brought the chip back. Why is not
+  known: the firmware does this with the MAC idle, and below 5604 MHz other gain tables are loaded.
+- **MM_SET_CHANNEL_REQ sent to the firmware from the chip program (2437 to 5843 MHz, straight after `sdr-up.sh`): the board vanished from
+  the network** 0.2 ms after the call's answer and did not come back by itself (6 minutes). Why is not known.
+
+What the firmware's own change of channel does, read from its code after the two failures (`iw ... set freq` on a monitor
+interface: ME_CONFIG_MONITOR_REQ at `0x155980` sends the MM task message 0x3b, handled at `0x149758` under the wrapper `0x14497c`):
+
+- The wrapper takes such a message only with the MAC idle: active, it notes the MAC's state, asks for idle (`0x14d874`), and the message
+  waits for the "idle" interrupt (bit 2 at `0x4032806c`, acknowledged at `0x40328070`). After the handler it writes the old state back.
+  My direct calls left this out. The message of the second failure went through it.
+- The handler empties the receive queue, calls `phy_set_channel`, sets the transmit power. Nothing else.
+- Inside `phy_set_channel`, by the frequency: at 5 GHz three parts, to 5334, to 5604 and above; on entering another one `0x123870` loads
+  three other receive gain tables, and for that switches the tables' memory over (`0x40344094`). 5180 from 5945 did this with the
+  receiver running, the four that worked stayed in one part. Likely the cause of the first failure: AVATAR-SBC-VRX reports the same
+  of a gain table written while the recorder runs. Not shown.
+- The second failure is not explained by the firmware's code: by the reading above the message was handled as any other. Its change went
+  from 2.4 to 5 GHz, with clocks switched over (`0x40509000`), and the host was writing to the chip at that moment, which after `iw` it
+  does not do for some ms. Whether the chip disturbed the bus and the host's controller then hung, or which driver build was loaded,
+  is not known.
+- The firmware's "interrupts off" (`0x14fce8`; the same lines in over a hundred places) counts its depth at `0x1822d8` and turns them ON at depth 0, also where
+  they were off before: a program that has them off must raise that count around any call into the firmware.
+
+Built from that, and measured on the board the same evening (the owner's VTX on 5843 MHz, PAL): `tune()` in `stream.c` makes the
+MAC idle by the same register, calls `phy_set_channel`, puts the state back; only within the part of the band the firmware is in
+(`iw` goes to a listed channel of that part first), so no tables change. `Aic8800Rx` does it at every start, and `hop_now()` in a
+running stream. A packet's header says its MHz and how many tunes came before it.
+
+- Right place: the VTX's peak is at -1.35 MHz from 5843, at +6.64 from 5835 and at -8.35 from 5850 (`wsdr_aic8800 rec MHZ 1 FILE`,
+  4096-point spectra of each); the rate is carrier/250 at each (`wsdr_aic8800 rate 5658`, `5843`, `5945`: 22.63200, 23.37200,
+  23.78000 MS/s).
+- In a stream (`wsdr_aic8800 hop 5745 5843 3`): 14 hops asked, 14 seen, no packet wrong, nothing lost elsewhere. The chip: MAC idle
+  in 0 to 1 us, tuned after 0.14 to 0.15 ms, a hole of 17335 samples (0.75 ms: the recorder's stop and start, the tune, the
+  arithmetic) between the last sample of the old frequency and the first of the new one. From the asking to the first block of
+  the new frequency in the host: 8.3 ms on average, 9.3 at worst. Most of that is the host's: six bytes, each a write of its own
+  and 0.1 ms, then 2 ms in which the driver keeps the bus (nothing over SDIO while the chip's clocks change: a caution, not a
+  measured need), then a block of 1 ms to fill and fetch.
+- Settled at once: in a recording with a hop onto the VTX (`wsdr_aic8800 rec 5745 1 FILE 5843`) the first sample of the first
+  block after it has the level and the frequency of those a block later (level 57 of 127 from sample 0, frequency within the
+  video's own 1 MHz of swing), with 10 us of wait after `phy_set_channel` as with 1000. So what the synthesizer needs is inside
+  the 0.15 ms of that call.
+- The host's words: the SDIO function's register 2 ("interrupt to device"), whose bits the program reads at `0x40240120` (the
+  firmware's handler at `0x134054`, status bit 13). Bits 0, 2 and 3 stay there until the program takes them, bit 4 does NOT
+  arrive (measured: a first build with bit 4 as "a digit" saw 3, 7, 7, 6, 7, 3 and refused), bit 1 is the driver's own (its sleep
+  thread writes it). So five digits of base 6 as 1..6 and a 7 for "tune", a byte each.
+- After a hop the driver still thinks the chip is on the channel it set: `iw set freq` to that one does nothing, and a new stream
+  there would be on the hop's frequency with the wrong one in its headers (measured: the tune took 2 us, the signal stood where it
+  was). Hence the tune at every start.
+- A message would be the wider way (a word of chip memory each), and messages do arrive while the program runs (status bit 0x100,
+  what came at `0x402401a4` and `0x402401ac`); but taking one away from the firmware needs its receive queue handed back by hand
+  (`0x40240148`, a free list at `0x40240150`), which I could not make sure of by reading. So a message stays "the stream ends".
+
+Found on the way, not new and not mended: with real samples `--half` is not whole. `wsdr_aic8800 --half rec 5843 2 FILE` gives 45.68
+of 46.74 MS/s with "lost 0 samples in 0 gaps", the chip counts itself late in nearly every half (5766 times in 2 s) and up to 47 ms
+behind, where its ring holds 0.7 ms: so what it packs then has been written over (not looked for in the samples), and the sample
+numbers do not say so. The first build
+(014adb4) does the same at 5825 (late 4503 times in 1.7 s). Count streams (`--half test`) are whole (late 0, 153 us a half): they
+do not pack, and `pack()` needs 356 to 368 us for a half, which lasts 351 us at that rate.
+
+Not tried: another part of the band than 5605 to 5950 MHz by the program (2.4 GHz and the two lower 5 GHz parts only through `iw`
+and its listed channels), a crossing between parts (what hung the chip), a channel with Wi-Fi traffic (how long the MAC then
+needs to come to rest: 0 to 1 us here, a stream waits 1 ms at most and then refuses), the limits above 5950, the gain.

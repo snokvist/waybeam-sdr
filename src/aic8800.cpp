@@ -33,8 +33,16 @@ constexpr uint32_t kFilter = 0x40320060; // 0: no Wi-Fi frames, which would land
 constexpr double kClock = 240e6;
 constexpr uint32_t kId = 0x1748fc; // a number of ours that the chip puts into every packet of the stream
 constexpr size_t kHeader = 64, kSlot = 32768, kSlots = 64; // a packet's header (its words: stream.c); the driver's ring
-enum { H_NUMBER = 1, H_CHUNK, H_ID };
-constexpr unsigned long kCall = _IOWR('a', 1, uint32_t);
+enum { H_NUMBER = 1, H_CHUNK, H_ID, H_MHZ = 6, H_TUNED };
+constexpr unsigned long kCall = _IOWR('a', 1, uint32_t), kTell = _IOW('a', 2, uint64_t);
+
+// What `iw` takes: the driver's list of Wi-Fi channels. For those the firmware changes channel by itself
+bool listed(long mhz) {
+  return (mhz >= 2412 && mhz <= 2472 && (mhz - 2412) % 5 == 0) || mhz == 2484 || (mhz >= 5180 && mhz <= 5320 && (mhz - 5180) % 20 == 0) ||
+         (mhz >= 5500 && mhz <= 5720 && (mhz - 5500) % 20 == 0) || (mhz >= 5745 && mhz <= 5825 && (mhz - 5745) % 20 == 0);
+}
+// A listed one in the same part of the band, where the firmware has the same receive gain tables loaded (stream.c: region())
+long anchor(long mhz) { return mhz < 4000 ? 2437 : mhz <= 5334 ? 5240 : mhz <= 5604 ? 5500 : 5745; }
 
 void run(std::vector<std::string> a) {
   std::vector<char *> v;
@@ -110,7 +118,10 @@ void Aic8800Rx::prepare(const Aic8800Config &c) {
   const std::string dev = interface();
   if (dev.empty())
     throw std::runtime_error("the AIC8800D80 has no network interface");
-  run({"iw", "dev", dev, "set", "freq", std::to_string(std::lround(c.mhz)), "HT20"});
+  const long mhz = std::lround(c.mhz);
+  if (mhz < 2400 || mhz > 5950 || (mhz > 2500 && mhz < 5000))
+    throw std::runtime_error("the AIC8800D80 is tuned to 2400..2500 or 5000..5950 MHz");
+  run({"iw", "dev", dev, "set", "freq", std::to_string(listed(mhz) ? mhz : anchor(mhz)), "HT20"});
   if (_mem < 0 && (_mem = ::open("/dev/aicsdr", O_RDWR | O_CLOEXEC)) < 0)
     throw std::runtime_error(std::string("/dev/aicsdr: ") + std::strerror(errno));
   if (get(kVersion) != 0x06090101 || get(kHook - 4) != 0x400 || get(kHook) != kOrig)
@@ -120,16 +131,53 @@ void Aic8800Rx::prepare(const Aic8800Config &c) {
   for (size_t i = 0; i < sizeof fw / 4; i++)
     if (get(kCode + static_cast<uint32_t>(4 * i)) != fw[i])
       throw std::runtime_error("the program did not arrive whole in the chip");
+  // The rest of the way by the program: the firmware's own change of channel, for any MHz. Also for a channel of the list: after
+  // a hop the chip is elsewhere than the driver thinks, and "set freq" to where the driver thinks it is does nothing (measured)
+  {
+    const uint32_t par[9] = {0, 0, 0, 0, 0, 0, 0, 2, static_cast<uint32_t>(mhz)}, filter = get(kFilter);
+    put(kFilter, 0); // no Wi-Fi frames on their way to the host while the chip's clocks change
+    std::this_thread::sleep_for(std::chrono::milliseconds(5)); // and those on their way are there
+    call(par, 9);
+    put(kFilter, filter);
+    if (const uint32_t e = get(kRes + 4 * 12))
+      throw std::runtime_error("the chip does not tune to " + std::to_string(mhz) + " MHz (" + std::to_string(e) +
+                               (e == 3 ? ": its MAC did not come back, aic8800/tools/sdr-up.sh again)" : ": aic8800.h, tune_error)"));
+  }
+}
+
+// The program for something short of its own: it answers when that is done
+void Aic8800Rx::call(const uint32_t *par, size_t words) {
+  put(kPar, par, 4 * words);
+  put(kRes, 0u);
+  put(kHook, kCode | 1);
+  uint32_t v = kMagic;
+  const int e = ::ioctl(_mem, kCall, &v);
+  put(kHook, kOrig);
+  if (e != 0 || get(kRes) != 0x600d)
+    throw std::runtime_error("no answer from the chip's program");
+}
+
+bool Aic8800Rx::hop_now(double mhz) {
+  if (!_running || !_began)
+    return false;
+  // five digits of base 6, the first first, each as 1..6 in bits 3, 2 and 0 of a byte; then 7 the same way: tune (stream.c)
+  unsigned m = static_cast<unsigned>(std::lround(mhz)) % 7776;
+  uint64_t w = 13;
+  for (int i = 0; i < 5; i++, m /= 6) {
+    const unsigned v = m % 6 + 1;
+    w = w << 8 | (v & 6) << 1 | (v & 1);
+  }
+  return ::ioctl(_mem, kTell, &w) == 0;
 }
 
 void Aic8800Rx::start(const Aic8800Config &c) {
   stop();
   prepare(c);
-  const double full = static_cast<double>(std::lround(c.mhz)) * 1e6 * 4 / 250; // the converter's clock is made from the carrier (measured: measure())
-  _fs = full / (c.half ? 2 : 4);
+  _fs = rate_of(c.mhz, c.half); // the converter's clock is made from the carrier (measured: measure())
   const double cycles = 16384 * kClock / _fs;
-  const uint32_t whole = static_cast<uint32_t>(cycles), par[8] = {0xffffffff, c.width, c.source, c.half ? 0x40u : 0x60u, whole,
-                                                                   static_cast<uint32_t>((cycles - whole) * 4294967296.0), c.count ? 1u : 0u, 0};
+  const uint32_t whole = static_cast<uint32_t>(cycles), par[9] = {0xffffffff, c.width, c.source, c.half ? 0x40u : 0x60u, whole,
+                                                                   static_cast<uint32_t>((cycles - whole) * 4294967296.0), c.count ? 1u : 0u, 0,
+                                                                   static_cast<uint32_t>(std::lround(c.mhz))};
   put(kPar, par, sizeof par);
   _id = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
   put(kId, _id);
@@ -142,7 +190,7 @@ void Aic8800Rx::start(const Aic8800Config &c) {
   _filter = get(kFilter);
   put(kFilter, 0);
   put(kHook, kCode | 1);
-  _last = 0, _blocks = 0, _running = true;
+  _last = 0, _blocks = 0, _began = false, _running = true;
   _call = std::thread([fd = _mem] {
     uint32_t v = kMagic;
     ::ioctl(fd, kCall, &v);
@@ -151,7 +199,7 @@ void Aic8800Rx::start(const Aic8800Config &c) {
 
 const uint8_t *Aic8800Rx::next(Block &b) {
   const uint8_t *p = nullptr;
-  uint32_t h[4];
+  uint32_t h[8];
   do { // a packet of the stream before this one can still come: not ours
     uint32_t slot = 0;
     pollfd f{_iq, POLLIN, 0};
@@ -164,7 +212,8 @@ const uint8_t *Aic8800Rx::next(Block &b) {
   } while (h[H_ID] != _id);
   _blocks += h[H_CHUNK] - _last; // (the chip's number of it has 32 bits of 256 samples)
   _last = h[H_CHUNK];
-  b.packet = h[H_NUMBER], b.sample = _blocks * 256;
+  b.packet = h[H_NUMBER], b.sample = _blocks * 256, b.mhz = h[H_MHZ], b.tuned = h[H_TUNED];
+  _began = true;
   return p + kHeader;
 }
 
@@ -186,13 +235,14 @@ Aic8800Rx::Stats Aic8800Rx::stop() {
   _call.join();
   if (get(kRes) != 0x600d)
     throw std::runtime_error("the chip did not end its stream in order: aic8800/tools/sdr-up.sh again");
-  uint32_t r[10];
-  for (uint32_t i = 0; i < 10; i++)
+  uint32_t r[16];
+  for (uint32_t i = 0; i < 16; i++)
     r[i] = get(kRes + 4 * i);
   put(kHook, kOrig);
   put(kFilter, _filter);
   s.packets = r[1], s.sent = r[2], s.dropped = r[3], s.late = r[4], s.queue = r[6];
   s.worst_us = r[5] / (kClock / 1e6), s.worst_send_us = r[7] / (kClock / 1e6), s.seconds = r[8] / 1e6, s.end = r[9];
+  s.tuned = r[11] & 0xffff, s.refused = r[11] >> 16, s.tune_error = r[12], s.idle_us = r[13], s.tuned_us = r[14], s.tune_us = r[15];
   return s;
 }
 
