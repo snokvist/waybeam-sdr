@@ -1,7 +1,7 @@
 diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 --- a/aic8800_fdrv/aic_sdr.c
 +++ b/aic8800_fdrv/aic_sdr.c
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,185 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * /dev/aicsdr: the chip's memory for waybeam-sdr's receiver (aic8800/). The file position is the address, whole words only.
@@ -104,7 +104,8 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +/*
 + * Bytes for the chip's program while it streams: not messages, which end a stream, but writes to the SDIO function's
 + * "interrupt to device" register, each of which the program takes within some 20 us. Its last one may be a new frequency:
-+ * the bus is held for the 2 ms after it, in which the chip's clocks change. Not under aicsdr_lock, which the stream's call has.
++ * the bus is held for 4 ms after it, since nothing may go over it while the chip's clocks change, and the program has done that
++ * 2.4 ms after the byte at the latest (TUNE_WAIT in stream.c). Not under aicsdr_lock, which the stream's call has.
 + * Outside a stream the firmware would take them for its own (wake, sleep): only while packets come.
 + */
 +static int aicsdr_tell(u64 v)
@@ -122,7 +123,7 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +		usleep_range(100, 150);
 +	}
 +	if (!r)
-+		usleep_range(2000, 2500);
++		usleep_range(4000, 4500);
 +	sdio_release_host(d->func);
 +	return r;
 +}

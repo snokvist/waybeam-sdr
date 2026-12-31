@@ -132,10 +132,14 @@ void Aic8800Rx::prepare(const Aic8800Config &c) {
     if (get(kCode + static_cast<uint32_t>(4 * i)) != fw[i])
       throw std::runtime_error("the program did not arrive whole in the chip");
   if (!listed(mhz)) { // the rest of the way by the program: the firmware's own change of channel, for any MHz
-    const uint32_t par[9] = {0, 0, 0, 0, 0, 0, 0, 2, static_cast<uint32_t>(mhz)};
+    const uint32_t par[9] = {0, 0, 0, 0, 0, 0, 0, 2, static_cast<uint32_t>(mhz)}, filter = get(kFilter);
+    put(kFilter, 0); // no Wi-Fi frames on their way to the host while the chip's clocks change
+    std::this_thread::sleep_for(std::chrono::milliseconds(5)); // and those on their way are there
     call(par, 9);
+    put(kFilter, filter);
     if (const uint32_t e = get(kRes + 4 * 12))
-      throw std::runtime_error("the chip does not tune to " + std::to_string(mhz) + " MHz (" + std::to_string(e) + ": aic8800.h, tune_error)");
+      throw std::runtime_error("the chip does not tune to " + std::to_string(mhz) + " MHz (" + std::to_string(e) +
+                               (e == 3 ? ": its MAC did not come back, aic8800/tools/sdr-up.sh again)" : ": aic8800.h, tune_error)"));
   }
 }
 

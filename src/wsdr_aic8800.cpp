@@ -124,7 +124,7 @@ int main(int argc, char **argv) {
       std::printf(", %llu packets wrong", static_cast<unsigned long long>(wrong));
     std::printf("\nchip: %u packets in %.2f s, dropped %u, late %u, a half packed in %.0f us at worst, %u of 8 waited, sent in %.0f us at worst; %s\n",
                 s.packets, s.seconds, s.dropped, s.late, s.worst_us, s.queue, s.worst_send_us,
-                s.end == 2 ? "ended when told" : "ENDED BECAUSE NOBODY READ (some 200 dropped for that)");
+                s.end == 2 ? "ended when told" : s.end == 3 ? "ENDED: THE MAC DID NOT COME BACK FROM A HOP" : "ENDED BECAUSE NOBODY READ (some 200 dropped for that)");
     return got && !lost && !wrong ? 0 : 1;
   } catch (const std::exception &e) {
     std::fprintf(stderr, "wsdr_aic8800: %s\n", e.what());

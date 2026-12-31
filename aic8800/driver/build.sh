@@ -14,7 +14,8 @@ rm -rf "$b"
 mkdir -p "$b/src"
 cp -r "$src/." "$b/src/"
 (cd "$b/src" && patch -s -p1 < "$here/aic8800-sdr.patch")
-make -C "$kdir" M="$b/src" CONFIG_AIC_FW_PATH=/lib/firmware/aic8800 -j"${JOBS:-4}" modules
+# (the vendor's Makefile sets -j$(nproc) itself: nproc counts the cores this may run on)
+taskset -c "0-$((${JOBS:-4} - 1))" make -C "$kdir" M="$b/src" CONFIG_AIC_FW_PATH=/lib/firmware/aic8800 -j"${JOBS:-4}" modules
 "${CROSS_COMPILE:-}strip" -g -o "$b/aic8800_bsp.ko" "$b/src/aic8800_bsp/aic8800_bsp.ko"
 "${CROSS_COMPILE:-}strip" -g -o "$b/aic8800_fdrv.ko" "$b/src/aic8800_fdrv/aic8800_fdrv.ko"
 modinfo -F vermagic "$b/aic8800_fdrv.ko"

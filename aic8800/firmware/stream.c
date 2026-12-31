@@ -5,7 +5,8 @@
 // all of this is done; new here: the settings at PAR, the source and the rate among them, and the count for a test.
 //
 // It sits on the "read memory" command and starts when that is asked for the address MAGIC; interrupts are off until the end, which
-// comes when the host sends a message (any: it stays for the firmware to take after), or has taken no packet for about 200 ms.
+// comes when the host sends a message (any: it stays for the firmware to take after), or has taken no packet for about 200 ms, or
+// when the MAC did not come back from a tune.
 //
 // A packet, 23552 bytes (BLOCKS): 16 words of header (H_...), 23040 samples of 4+4 bits, the rest unused.
 //
@@ -54,16 +55,20 @@ struct chan { unsigned char band, type; unsigned short prim, centre1, centre2; s
 __attribute__((optimize("Os"))) static u32 region(u32 mhz) { return mhz < 4000 ? 0 : mhz <= 5334 ? 1 : mhz <= 5604 ? 2 : 3; }
 
 // Any whole MHz, not only a Wi-Fi channel's. As the firmware changes a channel (its 0x149758, under the MM task's 0x14497c): with the
-// MAC idle. Call it with interrupts off. 0: done; 1: not a frequency for this, 2: the MAC does not come to rest, 3: nor back.
-// RES[13..15]: microseconds until idle, tuned, active again
-__attribute__((optimize("Os"), noinline)) static u32 tune(u32 mhz) {
+// MAC idle. Call it with interrupts off. 0: done; 1: not a frequency for this; 2: the MAC did not come to rest within `wait`
+// microseconds, nothing is changed; 3: it did not come back within `wait`. RES[13..15]: microseconds until idle, tuned, active again.
+// Nothing may go over SDIO while the chip's clocks change: see TUNE_WAIT
+#define TUNE_WAIT 1000  // in a stream: with the 200 us for the recorder and some 150 us of phy_set_channel (measured) that is 2.4 ms at
+                        // most after the host's last byte, and the driver keeps the bus to itself for 4 ms from then (aicsdr_tell())
+#define TUNE_ALONE 10000 // the host waits for the answer; the driver's sleep thread writes to the chip 30 ms after the last traffic
+__attribute__((optimize("Os"), noinline)) static u32 tune(u32 mhz, u32 wait) {
   const struct chan c = {mhz > 4000, 0, (unsigned short)mhz, (unsigned short)mhz, 0, (signed char)ENV[8], 0};
   const u32 st = STATE & 15, t = US;
-  u32 e = 0;
+  u32 e = 0, t2;
   if (mhz < 2400 || mhz > 5950 || (mhz > 2500 && mhz < 5000) || region(mhz) != region(ENV[2] | ENV[3] << 8))
     return 1;
   STATE = 0; // what its hal_machw_idle_req() (0x14d874) writes; the timer that one sets is not needed
-  while ((STATE & 15) && US - t < 50000)
+  while ((STATE & 15) && US - t < wait)
     ;
   RES[13] = US - t;
   if (STATE & 15)
@@ -75,7 +80,8 @@ __attribute__((optimize("Os"), noinline)) static u32 tune(u32 mhz) {
     RES[14] = US - t;
   }
   STATE = st << 4;
-  while ((STATE & 15) != st && US - t < 100000)
+  t2 = US;
+  while ((STATE & 15) != st && US - t2 < wait)
     ;
   R(0x40328070) = 4; // the MAC's "idle" interrupt: the firmware did not ask for it
   RES[15] = US - t;
@@ -289,7 +295,11 @@ again: // the recorder from the ring's start, a packet from its start
     while ((R(0x40342228) >> 31) && CY - t < 48000)
       ;
     CTL = 0;
-    if ((RES[12] = tune(acc)))
+    if ((RES[12] = tune(acc, TUNE_WAIT)) == 3) {
+      why = 3; // the MAC is not as it was: no stream on that
+      goto out;
+    }
+    if (RES[12])
       refused++;
     else {
       mhz = acc, tuned++;
@@ -342,7 +352,7 @@ __attribute__((section(".entry"), used)) int entry(int id, u32 *p, int d, int s)
     if (PAR[P_PROBE] == 2) {
       u32 m;
       __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(m));
-      RES[12] = tune(PAR[P_MHZ]);
+      RES[12] = tune(PAR[P_MHZ], TUNE_ALONE);
       RES[0] = 0x600d;
       __asm__ volatile("msr primask, %0" ::"r"(m));
     } else if (PAR[P_PROBE])
