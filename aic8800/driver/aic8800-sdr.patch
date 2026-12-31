@@ -153,7 +153,7 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 --- a/aic8800_fdrv/aicwf_sdio.c
 +++ b/aic8800_fdrv/aicwf_sdio.c
-@@ -2776,6 +2776,103 @@
+@@ -2776,6 +2776,110 @@
  
  #define SDIO_OTHER_INTERRUPT (0x1ul << 7)
  
@@ -161,7 +161,8 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 + * IQ stream: the normal way takes one interrupt, two thread switches and two copies per packet, about 190 us
 + * in which the bus is idle. While stream packets arrive, stay here and fetch them into the buffers of /dev/aiciq,
 + * asleep in between: a packet says how long one takes, and whether the chip had more of them already.
-+ * Leaves when the stream pauses or ends, or when somebody else wants the bus.
++ * A read that fails here ends badly (the chip hangs, the commands' queue with it): never read what was not asked for.
++ * Leaves when the stream pauses or ends.
 + */
 +void aiciq_check_stop(void);
 +bool aiciq_stopping(void);
@@ -235,12 +236,18 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 +		} else {	/* asked too early: from now on that much later */
 +			next = ktime_add_us(ktime_get(), 30);
 +		}
-+		if (aiciq_stopping() || waitqueue_active(&host->wq) || sdiodev->bus_if->state == BUS_DOWN_ST ||
-+		    ktime_us_delta(ktime_get(), last) > 20000)
++		if (aiciq_stopping() || sdiodev->bus_if->state == BUS_DOWN_ST || ktime_us_delta(ktime_get(), last) > 20000)
 +			break;
-+		if (next) {
-+			set_current_state(TASK_IDLE);
-+			schedule_hrtimeout(&next, HRTIMER_MODE_ABS);
++		/* the bus is free for others meanwhile; with no time to sleep, when one waits: time for it to wake and take it */
++		if (next || waitqueue_active(&host->wq)) {
++			sdio_release_host(sdiodev->func);
++			if (next) {
++				set_current_state(TASK_IDLE);
++				schedule_hrtimeout(&next, HRTIMER_MODE_ABS);
++			} else {
++				usleep_range(100, 200);
++			}
++			sdio_claim_host(sdiodev->func);
 +		}
 +		asked = ktime_get();
 +		aiciq_polls++;
@@ -257,7 +264,7 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
  void aicwf_sdio_hal_irqhandler(struct sdio_func *func)
  {
  	struct aicwf_bus *bus_if = dev_get_drvdata(&func->dev);
-@@ -2796,6 +2893,7 @@
+@@ -2796,6 +2900,7 @@
  	}
  
  	//AICWFDBG(LOGDEBUG, "fdrv %s enter \r\n", __func__);
@@ -265,7 +272,7 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
      rwnx_wakeup_lock(sdiodev->rwnx_hw->ws_irqrx);
  
  
-@@ -2855,6 +2953,8 @@
+@@ -2855,6 +2960,8 @@
              sdio_err("ret=%d, intstatus=%x\r\n",ret, intstatus);
              return;
          } while (1);
@@ -539,7 +546,21 @@ diff -ruN a/aic8800_fdrv/rwnx_cmds.c b/aic8800_fdrv/rwnx_cmds.c
  /**
   *
   */
-@@ -248,7 +249,11 @@
+@@ -141,8 +142,11 @@
+ #endif
+ 	if(cmd->e2a_msg != NULL) {
+ 		do {
+-			if(cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED)
+-				break;
++			if (cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED) {	/* (was: break, and then an unlock of what was not locked) */
++				printk(KERN_CRIT"cmd queue crashed\n");
++				cmd->result = -EPIPE;
++				return -EPIPE;
++			}
+ 			spin_lock_bh(&cmd_mgr->lock);
+ 			empty = list_empty(&cmd_mgr->cmds);
+ 			if(!empty) {
+@@ -248,7 +252,11 @@
  		}
  		#else
  		unsigned long tout = msecs_to_jiffies(RWNX_80211_CMD_TIMEOUT_MS * cmd_mgr->queue_sz);

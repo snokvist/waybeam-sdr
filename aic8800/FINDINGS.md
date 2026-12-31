@@ -18,13 +18,35 @@ radxa-pkg/aic8800 dd2afa18bc with the patch. Default clock governors.
   2950 interrupts and 5900 switches a second, its thread at 6 %. The program reads the packets where the driver received them
   (`mmap`): 5.3 % before, 3.5 % now; 4.1 % with `rec` to /dev/null, which unpacks to 8 bits (NEON). 20 s with the four processes
   copying memory: 0 lost. A stream right after another, 10 of 10 (1.6 s each): 0 lost, and none began with the last one's packets,
-  which had happened: a packet carries its stream's number now.
+  which had happened: a packet carries its stream's number now. (Later the board ran more of its own programs: 3.7 % with
+  `cpu.sh 5 sleep 8`, and 17.3 % with the stream, the driver's thread at 6.3 % and the program at 3.5 % as before.)
 - **A stop takes about 20 ms, 0.6 s before.** The driver sends the chip one message past the commands' queue (a "write memory", which
   this firmware answers and does not do on SDIO: its handler at 0x15276c); the program sees bit 0x100 of the SDIO part's status
   (0x4024001c) and ends, and the firmware takes the message after. Which bit: by sending one and looking; 0x400, which the
   handler's code suggested first, is not it. The chip sent for 3.02 s in a `test` of 3 s (3.31 s before), `test 5660 1.6` ten times
-  took 19.2 s, all whole. Nobody reading for 0.2 s still ends the program, and the driver falls back to that if packets go on
-  100 ms after it asked (seen to work, with the wrong bit).
+  took 19.1 s, all whole. Nobody reading for 0.2 s still ends the program, and the driver falls back to that if packets go on
+  100 ms after it asked (seen to work, with the wrong bit). The driver's receiving thread gives the bus away while it sleeps, and
+  for 0.1 ms when another waits and there is no time to sleep: at the double rate the message never got the bus without that.
+- **The double rate with busy cores is a matter of memory traffic, not of CPU** (`test 5660 20 --half`, 906 million samples; the
+  old build and this one by turns in the same minutes):
+
+  | four processes that | old build, lost | this one, lost |
+  |---|---|---|
+  | nothing (idle; 10 s) | 0 (but it began with two packets of the stream before) | 0 |
+  | count in a loop (`spin.py`: no memory traffic) | 0 | 0 |
+  | copy 8 MB to and fro between two buffers they keep | 224 million | 218 million |
+  | copy 8 MB into new memory each time (the load used before) | 231 and 233 million | 223, 226, 228 and 229 million |
+
+  So a quarter is lost whenever four cores fill the memory bus, with any transport: at that rate both builds read packet after
+  packet without a pause, and the chip drops what the host does not take (`dropped`), the driver's ring nothing. Guessed: the
+  SDIO host's own DMA waits for the bus. At 22.64 MS/s the same loads lose nothing.
+- **Tried and left out.** Packets of 92 blocks (half the transfers): the chip never answered the start (guessed: its SDIO part
+  takes no length of 0x8000 or more; 61 blocks would fit, not tried). Reading a packet that the chip said it had, without asking
+  first: one read failed at a stop, the chip hung, and the kernel fell over. A read that fails must never happen.
+- **A chip that hangs took the kernel with it, through the vendor's driver**: after "cmd timed-out" its `cmd_mgr_queue()` unlocks
+  a lock it does not hold ("BUG: spinlock already unlocked", then "scheduling while atomic", once an oops). The patch mends that
+  line: the next command fails with EPIPE, and `sdr-up.sh` brings the chip back. Seen twice before the fix; not provoked again
+  after it.
 - **90 s** (`test 5660 90`): 88434 packets, 0 lost.
 - **Watchdogs: nothing to feed** (AVATAR-SBC-VRX had to feed two on the USB build). Read from the firmware: it has one timer
   module, for 0x40103000 here (the word at 0x1822d0 is 1; else 0x40104000), started at 0x134a98 with 16 s from the settings at

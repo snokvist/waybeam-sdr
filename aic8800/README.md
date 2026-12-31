@@ -9,9 +9,10 @@ Measured on one board, an Eachine ground, 2026-12-31 ([FINDINGS.md](FINDINGS.md)
 | | |
 |---|---|
 | Rate | the carrier / 250: 22.64 MS/s at 5660 MHz; or twice that |
-| Gaps | none at 22.64 MS/s, also with all four cores busy (18 s); at 45.28 none on an idle board (10 s), a third lost on a busy one |
+| Gaps | none at 22.64 MS/s, also with all four cores busy (20 s, 90 s idle); at 45.28 none on an idle board or with four cores computing (20 s), a quarter lost while four processes copy memory |
+| CPU | 14 % of one core at 22.64 MS/s (1.8 GHz): the driver 6, the program 3.5, the rest interrupts |
 | Band | about +-10 MHz before the converter's samples are thinned out |
-| Tuning | the Wi-Fi channels the driver allows; a new one is a new start, about 1 s |
+| Tuning | the Wi-Fi channels the driver allows; a new one is a new start, about 0.3 s |
 | Gain | the chip's own |
 
 While it receives there is no Wi-Fi. Nothing installed is changed, and a restart brings the Wi-Fi back in any case.
@@ -37,7 +38,8 @@ driver received it, 4+4 bits and no copy; `read()` the same as 8-bit I Q.
 - The Wi-Fi receiver can record what it hears into the chip's RAM, a ring of 128 KiB. The CPU reads the half that the recorder does
   not have.
 - `firmware/stream.c` runs on the chip's Cortex-M4 in place of a debug command's answer: it takes the halves by turns, packs them
-  and sends them over SDIO. The Wi-Fi firmware stands still meanwhile, and goes on when the host stops reading.
+  and sends them over SDIO. The Wi-Fi firmware stands still meanwhile, and goes on when the host sends a message (the stop) or
+  stops reading.
 - `driver/aic8800-sdr.patch` for the vendor's driver: `/dev/aiciq` gives the packets, `/dev/aicsdr` the chip's memory. The driver
   sleeps until the next packet is due and receives it into a ring that the program maps.
 - **One firmware build only** (SDK V4.0 of 2025-04-10; `tools/firmware.sha256`): the program's place in memory and its hook belong to it.
