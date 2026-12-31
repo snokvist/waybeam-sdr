@@ -960,17 +960,18 @@ One unit, desktop, USB 3 and USB 2 alike (`wsdr_probe shipbench`, 200 reps each)
   reset. It asks after every tune too, and before a run that needs none, so a reset during a tune that fails in
   nothing, while stopped or as a settings change ends a run no longer leaves the sleep on: tuned again, and not counted
   as a fault. (One in the wait for a grid slot is found at the next step.) MEASURED on an 8812BU here at 40 MS/s,
-  USBDEVFS_RESET under the stream, one run each: four 1.5 s apart, 4 restarts, 4 port resets, holes 0.16 s; six with
+  USBDEVFS_RESET under the stream, one run each: four with 1.5 s between them, 4 restarts, 4 port resets, holes 0.16 s; six with
   70 ms from the end of one to the next, 6 and 6, 2 drops; twenty in a sweep on the grid (100 ms steps), 14 and 14,
   the other six outside a run (16 and 4 in an earlier one, with 2 drops). The bits were clear after each series,
-  0 stale banks, no re-open. Without resets: no restart, no drop. What the question costs a sweep step was not to be seen: holes of
-  48-49 ms (median) with it, 48-50 ms without, two runs each.
+  0 stale banks, no re-open. Without resets: no restart, no drop. What the question costs a step was not to be seen,
+  two runs each way: a sweep on the grid (FastRetune) took 100 of 100 steps with 24.5 ms dead in each (median), main
+  24.1 and 24.6; a retune by `set()` left holes of 48-49 ms, main 48-50.
 - **Where the bits come back without a reset** (fpvDROID: a Galaxy S24 Ultra with an Archer T4U v3, 27 ms after they
   were cleared) they tell nothing. Set again after a tune and after the one made for it, they are taken for this
   host's way: `ignore_port_resets` ends the count until the next open. With the bits set by hand every 5 ms, two
   resets gave 2 restarts, 1 port reset and one line in the log. Two real resets in two tunes in a row look the same,
   and then cost the count, not the refusal. The other limit: a host that takes longer to set them than the tune
-  takes is not found out. It then tunes twice at each change of channel, and a plain fault counts as a port reset
+  takes is not found out. It then tunes once more at each change of channel, settings or start, and a plain fault counts as a port reset
   (simulated, 27 ms against a tune of 6).
 - **The sleep refused after the session too, if the caller asks** (`OpenOpts::link_awake`, `Receiver::keep_link_awake`;
   off by default). From before the bring-up on, until a port reset or a replug. For a computer whose idle adapter falls
