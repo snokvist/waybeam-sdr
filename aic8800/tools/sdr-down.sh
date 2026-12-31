@@ -4,6 +4,7 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/chip.sh"
+board_ok || exit 1
 chip_off || exit 1
 udev_on
 chip_on || exit 1

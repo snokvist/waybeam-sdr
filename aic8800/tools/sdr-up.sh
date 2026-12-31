@@ -13,6 +13,7 @@ for ko in aic8800_bsp aic8800_fdrv; do
 done
 (cd "$dir/firmware" && sha256sum -c "$here/firmware.sha256" > /dev/null 2>&1) || { echo "$dir/firmware is not complete: fetch-firmware.sh"; exit 1; }
 
+board_ok || exit 1
 service stop
 udev_off
 chip_off || exit 1

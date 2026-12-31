@@ -5,16 +5,19 @@ B=/sys/bus/platform/drivers/dwmmc_rockchip HOST=fe2c0000.mmc	# RK3566: Radxa Zer
 
 ifname() { for n in /sys/bus/sdio/drivers/aicwf_sdio/*/net/* /sys/class/ieee80211/*/device/net/*; do [ -e "$n" ] && [ "$(basename "$(readlink -f "$n/device/driver")")" = aicwf_sdio ] && basename "$n" && return; done; true; }
 
-chip_off() {
+board_ok() {	# before anything is changed
 	[ -e /sys/bus/platform/devices/$HOST ] || { echo "no $HOST: this knows the RK3566 boards with an AIC8800D80 only"; return 1; }
+	# Not somebody's disk: on other boards the same address is the SD card's
+	for x in /sys/bus/platform/devices/$HOST/mmc_host/mmc*/mmc*/block; do [ ! -e "$x" ] || { echo "$HOST has a disk on it, not an AIC8800D80: wrong board"; return 1; }; done
+}
+
+chip_off() {
 	for _ in 1 2 3; do
 		grep -q '^aic8800_fdrv ' /proc/modules && timeout 15 rmmod aic8800_fdrv 2>/dev/null
 		grep -q '^aic8800_bsp ' /proc/modules && timeout 15 rmmod aic8800_bsp 2>/dev/null
 		grep -q '^aic8800_' /proc/modules || break
 		sleep 1
 	done
-	# Not somebody's disk: on other boards the same address is the SD card's
-	for x in /sys/bus/platform/devices/$HOST/mmc_host/mmc*/mmc*/block; do [ ! -e "$x" ] || { echo "$HOST has a disk on it, not an AIC8800D80: wrong board"; return 1; }; done
 	# Never off with the driver still there: that hangs the kernel (henkwiedig)
 	! grep -q '^aic8800_' /proc/modules || { echo "the Wi-Fi driver does not unload: end the program that receives, if there is one, or restart the board"; return 1; }
 	[ ! -e /sys/bus/sdio/drivers/aicwf_sdio ] || { echo "the Wi-Fi driver is part of this kernel: it cannot be replaced"; return 1; }

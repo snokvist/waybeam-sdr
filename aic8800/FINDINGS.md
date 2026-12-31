@@ -413,5 +413,14 @@ ask again: the command had been sent, nothing was waiting, and the second one wa
   `--gain 12 --gain-hop 48:500` at 20 MS/s gives 5811 banks at the one and 6944 at the other. So the run "with one that changes twice a
   second" of the night before had one gain all the time.
 - A second program is told at once that the chip is in use. It waited inside the driver for the first one's stream to end.
-- 120 stops after these changes: none lost. 40 MS/s through `Receiver` (`--rate 3`, 4 s): whole on an idle board; with four processes
-  copying memory 273 to 377 breaks, the same with the driver and the program from before the changes.
+- 120 stops after these changes: none lost.
+- **`Receiver` under load** (`--freq 5745e6`, 3 s each; load: four processes copying memory; breaks of one packet or more, two runs). Idle: none
+  at any rate. The breaks at 10 MS/s are the same with the driver and the program from before the changes. Why at 10 and 5: a guess is that the
+  halving, in the program's own thread, gets too little of a core; not looked into.
+
+  | `--rate` | samples to the program | breaks, loaded |
+  |---|---|---|
+  | 1 | 40 MS/s | 254, 306 |
+  | 2 | 20 MS/s | 0, 0 |
+  | 3 | 10 MS/s | 159, 200 |
+  | 4 | 5 MS/s | 9, 5 (some 15 % of the samples came) |
