@@ -1,7 +1,7 @@
 diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 --- a/aic8800_fdrv/aic_sdr.c
 +++ b/aic8800_fdrv/aic_sdr.c
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,236 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * /dev/aicsdr: the chip's memory for waybeam-sdr's receiver (aic8800/). The file position is the address, whole words only.
@@ -24,8 +24,23 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +#define AICSDR_BLOCK 256	/* bytes a message; the command takes up to 1024 */
 +#define AICSDR_SPARE 0x17407c	/* the last word of the results of aic8800/firmware/stream.c: unused */
 +
++/*
++ * us of rest after a stream. A command that arrives some 0.3 to 0.7 ms after a stream's end is lost, about every second one: sent, never
++ * answered, and the chip goes on as if nothing had been. Sooner or later than that none was. Why is not known.
++ */
++#define AICSDR_REST 5000
++
 +static DEFINE_MUTEX(aicsdr_lock);
 +static bool aicsdr_calling;	/* in AICSDR_CALL: a stream runs, or is about to */
++
++/*
++ * No "sleep" to the chip from the call to its answer: its program does not handle that bit, and takes the "wake" that would follow for a
++ * word of its own. (By reading. It is not what lost the commands after a stop: see AICSDR_REST.)
++ */
++bool aicsdr_busy(void)
++{
++	return READ_ONCE(aicsdr_calling);
++}
 +
 +static struct rwnx_hw *aicsdr_hw(void)
 +{
@@ -43,7 +58,12 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +
 +	if (!hw)
 +		return -ENODEV;
-+	if (rwnx_send_dbg_mem_read_req(hw, addr, &c) || c.memaddr != addr)
++	if (rwnx_send_dbg_mem_read_req(hw, addr, &c))
++		return -EIO;
++	if (c.memaddr == AICSDR_SPARE && addr != AICSDR_SPARE)	/* the answer to aicsdr_again() */
++		if (rwnx_send_dbg_mem_read_req(hw, addr, &c))
++			return -EIO;
++	if (c.memaddr != addr)
 +		return -EIO;
 +	*v = c.memdata;
 +	return 0;
@@ -100,6 +120,7 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +}
 +
 +bool aiciq_alive(void);
++int aicwf_sdio_readb(struct aic_sdio_dev *sdiodev, uint regaddr, u8 *val);
 +
 +/*
 + * Bytes for the chip's program while it streams: not messages, which end a stream, but writes to the SDIO function's
@@ -144,6 +165,7 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +		return -ERESTARTSYS;
 +	WRITE_ONCE(aicsdr_calling, true);
 +	r = aicsdr_word(v, &v);
++	usleep_range(AICSDR_REST, AICSDR_REST + 500);
 +	WRITE_ONCE(aicsdr_calling, false);
 +	mutex_unlock(&aicsdr_lock);
 +	return r ? r : put_user(v, (u32 __user *)arg);
@@ -170,6 +192,35 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +	aicwf_set_cmd_tx(d, m, sizeof(struct lmac_msg) + m->param_len);
 +}
 +
++/*
++ * A command of this device that had no answer (seen after a stream's stop: AICSDR_REST): says what the bus and the chip show, and
++ * asks for a word again. True: worth waiting for once more.
++ */
++bool aicsdr_again(u16 id)
++{
++	struct aic_sdio_dev *d = g_rwnx_plat ? g_rwnx_plat->sdiodev : NULL;
++	u32 b[(sizeof(struct lmac_msg) + sizeof(struct dbg_mem_read_req) + 3) / 4] = { 0 };
++	struct lmac_msg *m = (struct lmac_msg *)b;
++	u8 st = 0, wake = 0, pend = 0, flow = 0, en = 0;
++
++	if (!aicsdr_hw() || !mutex_is_locked(&aicsdr_lock) || id != DBG_MEM_READ_REQ)
++		return false;
++	aicwf_sdio_readb(d, d->sdio_reg.misc_int_status_reg, &st);
++	aicwf_sdio_readb(d, d->sdio_reg.wakeup_reg, &wake);
++	aicwf_sdio_readb(d, d->sdio_reg.sleep_reg, &pend);
++	aicwf_sdio_readb(d, d->sdio_reg.flow_ctrl_reg, &flow);
++	aicwf_sdio_readb(d, d->sdio_reg.intr_config_reg, &en);
++	printk(KERN_CRIT "aicsdr: no answer: status %02x, to chip %02x, pending %02x, flow %u, enabled %02x; to send %d, sent %d, host %s, rx waiting %d\n",
++	       st, wake, pend, flow, en, d->tx_priv->cmd_txstate, d->tx_priv->cmd_tx_succ, d->state ? "awake" : "asleep", atomic_read(&d->rx_priv->rx_cnt));
++	m->id = DBG_MEM_READ_REQ;
++	m->dest_id = TASK_DBG;
++	m->src_id = DRV_TASK_ID;
++	m->param_len = sizeof(struct dbg_mem_read_req);
++	((struct dbg_mem_read_req *)m->param)->memaddr = AICSDR_SPARE;
++	aicwf_set_cmd_tx(d, m, sizeof(struct lmac_msg) + m->param_len);
++	return true;
++}
++
 +static const struct file_operations aicsdr_fops = {
 +	.owner = THIS_MODULE, .read = aicsdr_read, .write = aicsdr_write, .unlocked_ioctl = aicsdr_ioctl, .llseek = default_llseek,
 +};
@@ -190,7 +241,24 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 --- a/aic8800_fdrv/aicwf_sdio.c
 +++ b/aic8800_fdrv/aicwf_sdio.c
-@@ -2776,6 +2776,108 @@
+@@ -1338,6 +1338,7 @@
+ 	return ret;
+ }
+ 
++bool aicsdr_busy(void);
+ int aicwf_sdio_sleep_allow(struct aic_sdio_dev *sdiodev)
+ {
+ 	int ret = 0;
+@@ -1358,7 +1359,7 @@
+ 	sdio_info("sleep: %d, %d\n", sdiodev->state, scanning);
+ 	if (sdiodev->state == SDIO_ACTIVE_ST  && !scanning && !rwnx_hw->is_p2p_alive \
+ 		&& !rwnx_hw->is_p2p_connected && (int)(atomic_read(&sdiodev->tx_priv->tx_pktcnt) <= 0) \
+-		&& (sdiodev->tx_priv->cmd_txstate == false) && (int)(atomic_read(&sdiodev->rx_priv->rx_cnt) == 0)) {
++		&& (sdiodev->tx_priv->cmd_txstate == false) && (int)(atomic_read(&sdiodev->rx_priv->rx_cnt) == 0) && !aicsdr_busy()) {
+ 		AICWFDBG(LOGSDPWRC, "%s s\n", __func__);
+ 		if (sdiodev->chipid == PRODUCT_ID_AIC8800D80 || sdiodev->chipid == PRODUCT_ID_AIC8800D80X2) {
+ 			if (aicwf_sdio_writeb(sdiodev, sdiodev->sdio_reg.wakeup_reg, 0x02) < 0) {
+@@ -2776,6 +2777,108 @@
  
  #define SDIO_OTHER_INTERRUPT (0x1ul << 7)
  
@@ -204,8 +272,8 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 +void aiciq_check_stop(void);
 +bool aiciq_stopping(void);
 +u8 *aiciq_slot(void);
-+void aiciq_slot_done(const u8 *p);
-+#define AICIQ_BLOCKS 46
++void aiciq_slot_done(const u8 *p, bool more);
++#define AICIQ_BLOCKS 61
 +enum { AICIQ_NUMBER = 1, AICIQ_WHOLE = 4, AICIQ_CYCLES = 5 };	/* words of a packet's header: aic8800/firmware/stream.c */
 +static unsigned long aiciq_fast, aiciq_polls, aiciq_enter;	/* packets, questions for one, times this began */
 +module_param(aiciq_fast, ulong, 0644);
@@ -259,7 +327,7 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 +			/* the next one: a packet's time (in cycles of 240 MHz) after this one was asked for; at once if the chip has it */
 +			h = (const u32 *)p;
 +			next = h[AICIQ_WHOLE] - h[AICIQ_NUMBER] > 1 ? 0 : ktime_add_ns(asked, (u64)h[AICIQ_CYCLES] * 25 / 6);
-+			aiciq_slot_done(p);
++			aiciq_slot_done(p, !next);
 +			aiciq_fast++;
 +			last = ktime_get();
 +			if (!fifo) {
@@ -299,7 +367,7 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
  void aicwf_sdio_hal_irqhandler(struct sdio_func *func)
  {
  	struct aicwf_bus *bus_if = dev_get_drvdata(&func->dev);
-@@ -2796,6 +2898,7 @@
+@@ -2796,6 +2899,7 @@
  	}
  
  	//AICWFDBG(LOGDEBUG, "fdrv %s enter \r\n", __func__);
@@ -307,7 +375,7 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
      rwnx_wakeup_lock(sdiodev->rwnx_hw->ws_irqrx);
  
  
-@@ -2855,6 +2958,8 @@
+@@ -2855,6 +2959,8 @@
              sdio_err("ret=%d, intstatus=%x\r\n",ret, intstatus);
              return;
          } while (1);
@@ -319,7 +387,7 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 --- a/aic8800_fdrv/aicwf_txrxif.c
 +++ b/aic8800_fdrv/aicwf_txrxif.c
-@@ -281,6 +281,204 @@
+@@ -281,6 +281,206 @@
  #endif
  #endif
  
@@ -331,7 +399,7 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +#include <linux/miscdevice.h>
 +#include <linux/mm.h>
 +#include <linux/poll.h>
-+#define AICIQ_PKT 23552
++#define AICIQ_PKT 31232
 +#define AICIQ_N 64
 +#define AICIQ_ORDER get_order(AICIQ_PKT)
 +#define AICIQ_SLOT (PAGE_SIZE << AICIQ_ORDER)
@@ -502,7 +570,8 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +	return aiciq_buf[aiciq_full(aiciq_w) ? AICIQ_N : aiciq_w % AICIQ_N];
 +}
 +
-+void aiciq_slot_done(const u8 *p)
++/* more: the chip has further packets already. Then the reader is woken for every fourth: a wake costs time that the bus needs */
++void aiciq_slot_done(const u8 *p, bool more)
 +{
 +	WRITE_ONCE(aiciq_last, jiffies);
 +	if (p == aiciq_buf[AICIQ_N]) {
@@ -512,7 +581,8 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +	}
 +	WRITE_ONCE(aiciq_began, true);
 +	smp_store_release(&aiciq_w, aiciq_w + 1);
-+	wake_up_interruptible(&aiciq_wq);
++	if (!more || !(aiciq_w & 3))
++		wake_up_interruptible(&aiciq_wq);
 +}
 +
 +/* a stream's packet that came the normal way, through the driver's receive thread: nobody had the device open */
@@ -524,7 +594,7 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
  int aicwf_process_rxframes(struct aicwf_rx_priv *rx_priv)
  {
  #ifdef AICWF_SDIO_SUPPORT
-@@ -313,6 +511,11 @@
+@@ -313,6 +513,11 @@
  			data = buffer->read;
  			pkt_len = (*data | (*(data + 1) << 8));
  
@@ -536,7 +606,7 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
  			if ((data[2] & SDIO_TYPE_CFG) != SDIO_TYPE_CFG) { // type : data
  				aggr_len = pkt_len + RX_HWHRD_LEN;
  
-@@ -386,6 +589,10 @@
+@@ -386,6 +591,10 @@
  			data = skb->data;
  			pkt_len = (*skb->data | (*(skb->data + 1) << 8));
  
@@ -561,15 +631,24 @@ diff -ruN a/aic8800_fdrv/Makefile b/aic8800_fdrv/Makefile
 diff -ruN a/aic8800_fdrv/rwnx_cmds.c b/aic8800_fdrv/rwnx_cmds.c
 --- a/aic8800_fdrv/rwnx_cmds.c
 +++ b/aic8800_fdrv/rwnx_cmds.c
-@@ -24,6 +24,7 @@
+@@ -24,6 +24,8 @@
  #else
  #include "aicwf_usb.h"
  #endif
 +bool aiciq_alive(void);
++bool aicsdr_again(u16 id);
  /**
   *
   */
-@@ -141,8 +142,11 @@
+@@ -134,6 +136,7 @@
+ #endif
+ 	bool defer_push = false;
+ 	u8_l empty = 0;
++	u16 id;
+ 
+ 	//RWNX_DBG(RWNX_FN_ENTRY_STR);
+ #ifdef CREATE_TRACE_POINTS
+@@ -141,8 +144,11 @@
  #endif
  	if(cmd->e2a_msg != NULL) {
  		do {
@@ -583,7 +662,15 @@ diff -ruN a/aic8800_fdrv/rwnx_cmds.c b/aic8800_fdrv/rwnx_cmds.c
  			spin_lock_bh(&cmd_mgr->lock);
  			empty = list_empty(&cmd_mgr->cmds);
  			if(!empty) {
-@@ -248,7 +252,11 @@
+@@ -220,6 +226,7 @@
+ 	}
+ 
+ 	spin_unlock_bh(&cmd_mgr->lock);
++	id = cmd->a2e_msg->id;
+ 	if (!defer_push) {
+ 		//printk("queue:id=%x, param_len=%u\n",cmd->a2e_msg->id, cmd->a2e_msg->param_len);
+ 		#ifdef AICWF_SDIO_SUPPORT
+@@ -248,7 +255,15 @@
  		}
  		#else
  		unsigned long tout = msecs_to_jiffies(RWNX_80211_CMD_TIMEOUT_MS * cmd_mgr->queue_sz);
@@ -592,6 +679,10 @@ diff -ruN a/aic8800_fdrv/rwnx_cmds.c b/aic8800_fdrv/rwnx_cmds.c
 +
 +		while (!left && aiciq_alive())
 +			left = wait_for_completion_timeout(&cmd->complete, HZ);
++		if (!left && aicsdr_again(id)) {
++			left = wait_for_completion_timeout(&cmd->complete, 2 * HZ);
++			printk(KERN_CRIT "aicsdr: asked again: %s\n", left ? "answered" : "nothing");
++		}
 +		if (!left) {
  			printk(KERN_CRIT"cmd timed-out\n");
  			#ifdef AICWF_SDIO_SUPPORT

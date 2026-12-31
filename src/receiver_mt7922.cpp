@@ -794,6 +794,8 @@ void Receiver::mt_worker() {
 }
 
 double Receiver::applied_gain_db(const RxSettings &s) const {
+  if (_caps.pid == kPidAic8800)
+    return s.agc ? -1 : 6.0 * (aic_gain(s.gain_db) - 6);
   if (s.agc)
     return -1;
   if (_mt)
@@ -814,6 +816,8 @@ void Receiver::tx_null(double, double, double) { throw std::runtime_error("tx: M
 long Receiver::tx_write(const int16_t *, size_t, long) { return -1; }
 TxResult Receiver::tx_stop() { return {}; }
 double Receiver::applied_gain_db(const RxSettings &s) const {
+  if (_caps.pid == kPidAic8800)
+    return s.agc ? -1 : 6.0 * (aic_gain(s.gain_db) - 6);
   return s.agc ? -1 : gain_of(igi_for(s.gain_db, _caps.cu), _caps.cu);
 }
 

@@ -8,12 +8,12 @@
 // comes when the host sends a message (any: it stays for the firmware to take after), or has taken no packet for about 200 ms, or
 // when the MAC did not come back from a tune.
 //
-// A packet, 23552 bytes (BLOCKS): 16 words of header (H_...), 23040 samples of 4+4 bits, the rest unused.
+// A packet, 31232 bytes (BLOCKS): 16 words of header (H_...), 30976 samples of 4+4 bits, the rest unused.
 //
 // The host's words while it streams (word()) are not messages (a message ends the stream): the host writes them to the SDIO
 // function's register 2, whose bits show at SD + 0x120 here until taken. Only bits 0, 2 and 3 are used: bit 1 is the driver's own, and
 // bits 4 and up do not arrive (measured). The three make 1..7: 1..6 is a digit of base 6 plus one, the most significant of five
-// first; 7 after them: tune to that many MHz.
+// first; 7 after them: tune to that many MHz, or, a number under 256, that gain (gain()).
 typedef unsigned int u32;
 typedef volatile u32 v32;
 #define R(a) (*(v32 *)(a))
@@ -30,18 +30,21 @@ typedef volatile u32 v32;
 // A packet's header: SDIO's own word; the packet's number; its first sample / 256 (also over packets that were dropped, so a gap has
 // its length); ID; how many packets were whole when the host was offered this one (more than NUMBER + 1: it is behind); a packet's
 // time in cycles; the MHz its samples were taken at (0: the host did not say); how often the stream was tuned so far
-enum { H_SDIO, H_NUMBER, H_CHUNK, H_ID, H_WHOLE, H_CYCLES, H_MHZ, H_TUNED, H_WORDS = 16 };
-// PAR; RATE 0x60: 1/4, 0x40: 1/2 of the source's; CYCLES.FRACTION: a half of the ring; PROBE 2: tune to MHZ and no more
-enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_FRACTION, P_COUNT, P_PROBE, P_MHZ };
+enum { H_SDIO, H_NUMBER, H_CHUNK, H_ID, H_WHOLE, H_CYCLES, H_MHZ, H_TUNED, H_GAIN, H_WORDS = 16 };
+// PAR; RATE 0x60: 20 MS/s, 0x40: 40; CYCLES: a half of the ring lasts; PROBE 2: tune to MHZ and no more
+enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_COUNT, P_PROBE, P_MHZ, P_GAIN };
+// What the recorder runs on, the low bits here: 0, the receiver's own clock, with samples in two's complement; 80 MS/s, of which RATE takes
+// every fourth or second, at any frequency. (2, the converter's clock: the carrier / 62.5 or / 58.75, offset binary: FINDINGS)
+#define CLOCK R(0x4034202c)
 #define CTL R(0x40342004)
 #define SD 0x40240000
 #define SD_MESSAGE 0x100 // in SD + 0x1c: the host has sent one (seen by sending one; the firmware takes it on this bit, at 0x13415c)
-#define BLOCKS 46 // of 512 bytes in a packet; also in the driver and in aic8800.h (kPacket)
+#define BLOCKS 61 // of 512 bytes in a packet, the most under 0x8000 bytes; also in the driver and in aic8800.h (kPacket)
 #define SLOT (BLOCKS * 512)
-#define PARTS (BLOCKS / 46 * 90) // of 256 samples in a packet; a half of the ring has 64
-#define NS (8 * 46 / BLOCKS) // packets that can wait: two pieces of the pool, 0x17000 bytes each
+#define PARTS ((SLOT - 64) / 256) // of 256 samples in a packet; a half of the ring has 64
+#define NS 6 // packets that can wait, three in each of two pieces of the pool, 0x17000 bytes each
 #define RUN 8 // parts packed between two looks at the host (service(), word()): a look costs more than its code shows
-#define slot(i) ((u32 *)(((i) & NS / 2 ? 0x1c4000 : 0x1a8000) + ((i) & (NS / 2 - 1)) * SLOT))
+#define slot(i) ((u32 *)(((i) % NS < NS / 2 ? 0x1a8000 : 0x1c4000) + (i) % (NS / 2) * SLOT))
 static struct { u32 fill, iss, done, t, maxs, maxq; } g;
 
 // The firmware's own
@@ -60,10 +63,27 @@ struct chan { unsigned char band, type; unsigned short prim, centre1, centre2; s
 #define TUNE_WAIT 1000  // in a stream: with the 200 us for the recorder and some 150 us of phy_set_channel (measured) that is 1.4 ms at
                         // most after the host's last byte, and the driver keeps the bus to itself for 2 ms from then (aicsdr_tell())
 #define TUNE_ALONE 10000 // the host waits for the answer; the driver's sleep thread writes to the chip 30 ms after the last traffic
-__attribute__((optimize("Os"), noinline)) static u32 tune(u32 mhz, u32 wait) {
+// The receive gain. The firmware's table has five groups of 16 entries (five words of RF settings each), two groups for 2.4 GHz
+// and three for the three parts of 5 GHz; the AGC picks the entry, from the least gain (0) to the most (15). e < 16: that entry
+// of each group in all 16 places of the group, so that whatever the AGC picks is the same gain. Else: the firmware's own table
+// again, automatic. By the firmware's loader (0x1237dc), with the MAC idle.
+#define load_gain ((void (*)(u32, u32, u32, const u32 *))0x1237dd)
+__attribute__((optimize("Os"), noinline)) static void gain(u32 e) {
+  const u32 *const *const p = (const u32 *const *)0x16e6d8; // the firmware's pointers to its 5 GHz groups, the last first
+  const u32 *const t[5] = {(const u32 *)0x16e458, (const u32 *)0x16e598, p[2], p[1], p[0]};
+  u32 *const w = (u32 *)0x174400, g, i; // (80 words between RES and PAR: not on the firmware's stack)
+  for (g = 0; g < 5; g++) {
+    for (i = 0; i < 80; i++)
+      w[i] = t[g][e < 16 ? 5 * e + i % 5 : i];
+    load_gain(0, 16 * g, 16, w);
+  }
+}
+
+// `e`: gain() of it after the tune, which may have loaded the firmware's table again; 256: no
+__attribute__((optimize("Os"), noinline)) static u32 tune(u32 mhz, u32 e, u32 wait) {
   const struct chan c = {mhz > 4000, 0, (unsigned short)mhz, (unsigned short)mhz, 0, (signed char)ENV[8], 0};
   const u32 st = STATE & 15, t = US;
-  u32 e = 0, t2;
+  u32 err = 0, t2;
   if (mhz < 2350 || mhz > 6150 || (mhz > 2850 && mhz < 4850)) // where the synthesizer locks, less some 30 MHz at each end (FINDINGS)
     return 1;
   STATE = 0; // what its hal_machw_idle_req() (0x14d874) writes; the timer that one sets is not needed
@@ -71,10 +91,12 @@ __attribute__((optimize("Os"), noinline)) static u32 tune(u32 mhz, u32 wait) {
     ;
   RES[13] = US - t;
   if (STATE & 15)
-    e = 2;
+    err = 2;
   else {
     NEST++;
     phy_set_channel(&c, 0);
+    if (e != 256)
+      gain(e);
     NEST--;
     RES[14] = US - t;
   }
@@ -84,19 +106,7 @@ __attribute__((optimize("Os"), noinline)) static u32 tune(u32 mhz, u32 wait) {
     ;
   R(0x40328070) = 4; // the MAC's "idle" interrupt: the firmware did not ask for it
   RES[15] = US - t;
-  return e ? e : (STATE & 15) != st ? 3 : 0;
-}
-
-// A half of the ring in cycles of CY, whole and fraction: the sample clock is made from the carrier, / 250 at 5 GHz, / 235 at 2.4 GHz
-__attribute__((optimize("Os"), noinline)) static void halfring(u32 mhz, u32 rate, u32 *whole, u32 *fraction) {
-  const u32 n = 16384 * (rate == 0x40 ? 120 : 240) * (mhz > 4000 ? 250 : 235);
-  u32 r = n % mhz, f = 0, i;
-  for (i = 0; i < 32; i++) {
-    r <<= 1, f <<= 1;
-    if (r >= mhz)
-      r -= mhz, f |= 1;
-  }
-  *whole = n / mhz, *fraction = f;
+  return err ? err : (STATE & 15) != st ? 3 : 0;
 }
 
 // What the host wrote to register 2, if anything. 4: tune to *acc MHz. The driver's own bit is left for the firmware
@@ -143,17 +153,19 @@ static u32 service(void) {
   return st;
 }
 
-// Samples from p to end (64 at a time) -> as many bytes: the 12-bit values clipped to +-512, in steps of 64, offset binary 0..15.
-// A word from the top nibble down: I0 I2 I1 I3 Q0 Q2 Q1 Q3. 8 samples: one load of 8 words, 22 instructions to merge, clip and
-// pack them, two single stores: with one store of both words it was 3 % slower on the chip. pack_test.py checks the bytes.
+// Samples from p to end (64 at a time) -> as many bytes: the 12-bit values (signed) clipped to +-512, in steps of 64, offset binary 0..15.
+// A word from the top nibble down: I0 I2 I1 I3 Q0 Q2 Q1 Q3. A ring word is two signed 16-bit halves, I and Q with 4 bits of
+// nothing below each, so ssat16 clips both at once, to 14 bits; the level is then bits 10..13, in two's complement: that is
+// set right for 4 samples at once at the end. 8 samples: a load of 8 words (10 cycles), 24 instructions, two single stores
+// (2 cycles each; two together or one of both words cost more). All instructions 4 bytes long: with 2-byte ones among
+// them it took a cycle more. pack_test.py checks the bytes; FINDINGS.md has what was measured on the chip.
 __attribute__((naked, noipa)) static void pack(const u32 *p, u32 *o, const u32 *end) {
   __asm__ volatile(
-      ".macro pr a b\n lsrs \\b,\\b,#8\n sel \\a,\\a,\\b\n uqadd8 \\a,\\a,r10\n uqsub8 \\a,\\a,r11\n.endm\n"
-      ".macro qd o a b c d\n pr \\a \\b\n pr \\c \\d\n eor \\a,\\a,\\c,lsr #4\n and \\a,r12,\\a,lsl #2\n eor \\o,\\a,\\c,lsr #2\n.endm\n"
-      "push {r2,r4-r11,lr}\n mov r8,r0\n mov r9,r1\n mov r10,#0xa0000\n msr APSR_g,r10\n mov r10,#0x60606060\n mov r11,#0xc0c0c0c0\n"
-      " mov r12,#0xf0f0f0f0\n .balign 4\n"
-      "1:\n .set k,0\n.rept 8\n ldmia r8!,{r0-r7}\n .if k\n str lr,[r9,#8*k-4]\n .endif\n qd r0 r0 r1 r2 r3\n str r0,[r9,#8*k]\n qd lr r4 r5 r6 r7\n .set k,k+1\n.endr\n"
-      " str lr,[r9,#60]\n add r9,r9,#64\n ldr r0,[sp]\n cmp r8,r0\n bne 1b\n pop {r2,r4-r11,pc}\n");
+      ".macro pr a b\n ssat16 \\a,#14,\\a\n ssat16 \\b,#14,\\b\n lsr.w \\b,\\b,#8\n sel \\a,\\a,\\b\n.endm\n"
+      ".macro qd o a b c d\n pr \\a \\b\n pr \\c \\d\n eor \\a,\\a,\\c,lsr #4\n and \\a,r12,\\a,lsl #2\n eor \\o,\\a,\\c,lsr #2\n eor \\o,\\o,#0x88888888\n.endm\n"
+      "push {r2,r4-r11,lr}\n mov r8,r0\n mov r9,r1\n mov r12,#0xa0000\n msr APSR_g,r12\n mov r12,#0xf0f0f0f0\n .balign 4\n"
+      "1:\n .set k,0\n.rept 8\n ldmia.w r8!,{r0-r7}\n .if k\n str.w lr,[r9,#8*k-4]\n .endif\n qd r0 r0 r1 r2 r3\n str.w r0,[r9,#8*k]\n qd lr r4 r5 r6 r7\n .set k,k+1\n.endr\n"
+      " str.w lr,[r9,#60]\n add r9,r9,#64\n ldr r0,[sp]\n cmp r8,r0\n bne 1b\n pop {r2,r4-r11,pc}\n");
 }
 
 // How fast does the recorder run? It records for P_CYCLES << k cycles and says how far it got in the ring: RES[8 + k] the cycles, RES[16 + k]
@@ -161,10 +173,10 @@ __attribute__((naked, noipa)) static void pack(const u32 *p, u32 *o, const u32 *
 static void __attribute__((noinline)) probe(void) {
   u32 m, k, t;
   __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(m));
-  const u32 w0 = R(0x40330800), s0 = R(0x40342000), s1 = R(0x4034202c), rate = PAR[P_RATE];
+  const u32 w0 = R(0x40330800), s0 = R(0x40342000), s1 = CLOCK, rate = PAR[P_RATE];
   if (PAR[P_WIDTH] != 0xffffffff)
     R(0x40330800) = PAR[P_WIDTH];
-  R(0x4034202c) = (s1 & ~0x8fu) | 2;
+  CLOCK = s1 & ~0x8fu;
   R(0x40342000) = PAR[P_SOURCE];
   t = US;
   while (US - t < 2000)
@@ -183,18 +195,18 @@ static void __attribute__((noinline)) probe(void) {
     CTL = 0;
   }
   R(0x40342000) = s0;
-  R(0x4034202c) = s1;
+  CLOCK = s1;
   R(0x40330800) = w0;
   RES[0] = 0x600d;
   __asm__ volatile("msr primask, %0" ::"r"(m));
 }
 
 static void run(void) {
-  u32 m, i, j, n = 0, k, t, fr = 0, late = 0, drop = 0, part = 0, skip = 0, chunk = 0, mx = 0, why = 0, s0, s1, w0, t1;
+  u32 m, i, j, n = 0, k, t, late = 0, drop = 0, part = 0, skip = 0, chunk = 0, mx = 0, why = 0, s0, s1, w0, t1;
   u32 base, run, hop = 0, sum = 0, halves = 0, taken = 0, heard;
   u32 *o = 0;
-  u32 cycles = PAR[P_CYCLES], fraction = PAR[P_FRACTION], mhz = PAR[P_MHZ], tuned = 0, refused = 0, acc = 0;
-  const u32 rate = PAR[P_RATE], count = PAR[P_COUNT], id = ID;
+  u32 mhz = PAR[P_MHZ], tuned = 0, refused = 0, acc = 0, fixed = PAR[P_GAIN];
+  const u32 rate = PAR[P_RATE], cycles = PAR[P_CYCLES], count = PAR[P_COUNT], id = ID;
   __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(m));
   for (i = 0; i < 32; i++)
     RES[i] = 0;
@@ -213,8 +225,8 @@ static void run(void) {
   if (PAR[P_WIDTH] != 0xffffffff)
     R(0x40330800) = PAR[P_WIDTH];
   s0 = R(0x40342000);
-  s1 = R(0x4034202c);
-  R(0x4034202c) = (s1 & ~0x8fu) | 2;
+  s1 = CLOCK;
+  CLOCK = s1 & ~0x8fu;
   R(0x40342000) = PAR[P_SOURCE];
   t = US;
   while (US - t < 2000)
@@ -223,13 +235,10 @@ static void run(void) {
 again: // the recorder from the ring's start, a packet from its start
   CTL = 0x301 | rate;
   t = CY;
-  fr = part = 0;
+  part = 0;
   base = chunk;
   for (k = 1;; k++) {
     t += cycles;
-    fr += fraction;
-    if (fr < fraction)
-      t++;
     if ((int)(CY - t) > 0) { // the recorder came to the half that it had not been given back yet: what it holds now is not known
       late++;
       goto lost;
@@ -267,6 +276,7 @@ again: // the recorder from the ring's start, a packet from its start
           o[H_CYCLES] = cycles * PARTS / 64;
           o[H_MHZ] = mhz;
           o[H_TUNED] = tuned;
+          o[H_GAIN] = fixed | (R(0x4033b200) & 0xff) << 8; // and what the AGC last chose, dB
           o += H_WORDS;
         }
       }
@@ -311,17 +321,20 @@ again: // the recorder from the ring's start, a packet from its start
     while ((R(0x40342228) >> 31) && CY - t < 48000)
       ;
     CTL = 0;
-    if (hop) { // the recorder stands still meanwhile: its clock is the carrier's. The next packet is the first of the new frequency and says so
+    if (hop) { // the recorder stands still meanwhile. The next packet is the first of the new frequency and says so
       hop = 0;
-      if ((RES[12] = tune(acc, TUNE_WAIT)) == 3) {
+      // a number under 256 is a gain (gain()), where the receiver is; a frequency keeps a fixed gain
+      const u32 f = acc < 256 ? mhz : acc;
+      if ((RES[12] = tune(f, acc < 256 ? acc : fixed < 16 ? fixed : 256, TUNE_WAIT)) == 3) {
         why = 3; // the MAC is not as it was: no stream on that
         goto out;
       }
       if (RES[12])
         refused++;
       else {
-        mhz = acc, tuned++;
-        halfring(mhz, rate, &cycles, &fraction);
+        if (acc < 256)
+          fixed = acc;
+        mhz = f, tuned++;
         w0 = R(0x40330800); // the firmware writes the width there with every channel
         if (PAR[P_WIDTH] != 0xffffffff)
           R(0x40330800) = PAR[P_WIDTH];
@@ -342,7 +355,7 @@ out:
     ;
   CTL = 0;
   R(0x40342000) = s0;
-  R(0x4034202c) = s1;
+  CLOCK = s1;
   R(0x40330800) = w0;
   if (why)
     g.fill = g.iss; // what the host was not offered yet is of no use to it
@@ -373,7 +386,7 @@ __attribute__((section(".entry"), used)) int entry(int id, u32 *p, int d, int s)
     if (PAR[P_PROBE] == 2) {
       u32 m;
       __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(m));
-      RES[12] = tune(PAR[P_MHZ], TUNE_ALONE);
+      RES[12] = tune(PAR[P_MHZ], PAR[P_GAIN], TUNE_ALONE);
       RES[0] = 0x600d;
       __asm__ volatile("msr primask, %0" ::"r"(m));
     } else if (PAR[P_PROBE])

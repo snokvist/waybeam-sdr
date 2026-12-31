@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 # Offline check of pack() in stream.c: its machine code, run in an emulator (Python's unicorn: pip install unicorn), against the
-# plain meaning of the format, for every value of a sample's top byte, random words and several lengths. Also counts its loop
-# as cycles of a Cortex-M4 (1 an instruction, 1 + n for a load or store of n words, 3 for the branch back): a count, not the
-# time on the chip, which the tool prints after every stream ("a half packed in ... us").
+# plain meaning of the format: for every value of a sample's top byte with nothing, all ones and anything in the bits below
+# it and in its neighbour, for random words and several lengths. Also counts its loop as this chip was found to take it
+# (FINDINGS.md): an instruction 1 cycle, a load of n words n + 2, a single store 2, the branch back 3. A count: the time on
+# the chip is what the tool prints after every stream ("a half packed in ... us").
 #   pack_test.py [stream.elf]      (without: builds stream.c with build.sh, which then also writes src/aic8800_fw.h anew)
 import os, random, struct, subprocess, sys, tempfile
 
@@ -26,8 +27,8 @@ sym = {l.split()[2]: int(l.split()[0], 16) for l in subprocess.run([C + "nm", el
 BASE, RING, OUT, STACK, BACK = 0x171000, 0x100000, 0x1a8000, 0x200000, 0x300000
 
 
-def nibble(byte):  # the top 8 of a sample's 12 bits, offset binary: clipped to +-512 of +-2048, in steps of 64
-    return min(max((byte - 0x60) >> 2, 0), 15)
+def nibble(byte):  # the top 8 of a sample's 12 bits, two's complement: clipped to +-512 of +-2048, in steps of 64
+    return min(max(((byte ^ 0x80) - 0x60) >> 2, 0), 15)
 
 
 def plain(words):
@@ -60,16 +61,18 @@ def cycles():  # of the loop, for 8 samples
     ops = [l.split("\t", 1)[1] for l in lines if "\t" in l]
     first = next(i for i, o in enumerate(ops) if o.startswith("ldmia"))
     last = next(i for i, o in enumerate(ops) if o.startswith("bne"))
-    n = sum(1 + o.count("r") + o.count("sl") + o.count("fp") - 1 if o.startswith(("ldmia", "stmia")) else 1 for o in ops[first:last]) + 3
+    n = sum(o.count("r") + o.count("sl") + o.count("fp") + 1 if o.startswith(("ldmia", "stmia")) else 2 if o.startswith("str") else 1 for o in ops[first:last]) + 3
     return n / sum(o.startswith("ldmia") for o in ops[first:last])
 
 
 random.seed(1)
 bad = 0
 every = [b << 24 | (255 - b) << 8 | random.getrandbits(8) << 16 | random.getrandbits(8) for b in range(256)]  # the low bits are not to matter
-for words in (every, [random.getrandbits(32) for _ in range(64)], [random.getrandbits(32) for _ in range(8 * 256)], [0xffffffff] * 64, [0] * 64):
+low = [x for b in range(256) for x in (b << 24, b << 24 | 0xffffff, b << 8, b << 8 | 0xffff00ff, b << 24 | b << 8 | 0xff00ff, (b << 24 | b << 8) ^ 0x8000ffff)]
+low += [0] * (-len(low) % 64)
+for words in (every, low, [random.getrandbits(32) for _ in range(64)], [random.getrandbits(32) for _ in range(8 * 256)], [0xffffffff] * 64, [0] * 64):
     if run(words) != plain(words):
         bad += 1
         print(f"FAIL: {len(words)} samples")
-print(f"pack: {'ok' if not bad else str(bad) + ' wrong'}; {cycles():.1f} cycles for 8 samples by count (the chip takes some 6 more: FINDINGS.md)")
+print(f"pack: {'ok' if not bad else str(bad) + ' wrong'}; {cycles():.1f} cycles for 8 samples by count")
 sys.exit(1 if bad else 0)

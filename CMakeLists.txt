@@ -91,7 +91,9 @@ add_library(wsdrcore STATIC src/rtlreg.cpp src/session.cpp src/la88xx.cpp src/cp
             src/vtx.cpp src/ntsc_compose.cpp)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(wsdrcore PRIVATE src/cyw43.cpp) # the CYW43439 on SDIO (cypress/)
-  target_sources(wsdrcore PRIVATE src/aic8800.cpp) # the AIC8800D80 on SDIO (aic8800/)
+  target_sources(wsdrcore PRIVATE src/aic8800.cpp src/receiver_aic8800.cpp) # the AIC8800D80 on SDIO (aic8800/)
+else()
+  target_sources(wsdrcore PRIVATE src/receiver_no_aic8800.cpp)
 endif()
 target_include_directories(wsdrcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src ${DEVOURER_DIR}/examples/common
                            ${WSDR_FW_OUT})

@@ -697,6 +697,8 @@ public:
         v.emplace_back(b.lo * 1e6, b.hi * 1e6);
       return v;
     }
+    if (_caps.pid == kPidAic8800)
+      return {SoapySDR::Range(2.350e9, 2.850e9), SoapySDR::Range(4.850e9, 6.150e9)};
     if (_caps.pid == kPid8812eu) // no 2.4 GHz front end on the 8812EU board (it tunes there, but streams the ADC floor)
       return {SoapySDR::Range(5.080e9, 6.165e9)};
     return {SoapySDR::Range(2.400e9, 2.500e9), SoapySDR::Range(5.080e9, 6.165e9)};
@@ -1017,6 +1019,9 @@ SoapySDR::KwargsList find_wsdr(const SoapySDR::Kwargs &args) {
     if (fits(args, k))
       out.push_back(k);
   };
+  if (const SoapySDR::Kwargs k{{"driver", "wsdr"}, {"label", "AIC8800D80 :: SDIO, receiver mode"}, {"pid", "0x0082"}, {"serial", "AIC8800D80"}};
+      ::access("/dev/aiciq", F_OK) == 0 && !args.count("bus") && !args.count("port") && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == kPidAic8800) && fits(args, k))
+    out.push_back(k);
   const uint16_t card = mt_card_pid();
   if (card && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == card))
     add(card, " :: PCIe, SDR mode");

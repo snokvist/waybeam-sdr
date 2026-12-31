@@ -28,7 +28,7 @@ The evidence is under [`evidence/`](evidence/), and the details are in [FINDINGS
 | MT7921 `14c3:7961`⁵ | MT7921 | PCIe | 2.5 – 20⁶ and 40 MS/s (A + B), 80 MS/s (A or B) | – | A + B |
 | CYW43439 (the Cardputer Zero's own Wi-Fi)⁶ | CYW43439 | SDIO | 5 MS/s, 8 bits, hops at a given sample | – | 1 |
 | MT7921AU `0e8d:7961`⁷ | MT7921 | USB 3 | 2.5 – 40 MS/s (A + B), 80 MS/s (A or B) | – | A + B |
-| AIC8800D80 (a Radxa Zero 3W's own Wi-Fi)⁸ | AIC8800D80 | SDIO | the carrier / 250: 19.4 – 24.6 MS/s at 4850 – 6150 MHz, / 235 at 2350 – 2850 MHz (10 – 12; twice that too), 4 bits, hops in a running stream | – | 1 |
+| AIC8800D80 (a Radxa Zero 3W's own Wi-Fi)⁸ | AIC8800D80 | SDIO | 20 or 40 MS/s at 2350 – 2850 and 4850 – 6150 MHz, 4 bits, hops in a running stream | – | 1 |
 
 ¹ The efuse on this 8812CU board disables USB 3.
 The 8812EU runs the 8822C code unchanged (same firmware entry stub, LA ring, C2H map and streamer; 20 s
@@ -60,7 +60,7 @@ of one channel does it by itself) halves the bus and CPU load. The Soapy module 
 Not in a PC whose PCIe card is in SDR mode or on `vfio-pci`, unless `bus`, `port` or an fd picks it; one at a time in a program; receive only. The kernel's `mt7921u` is taken off the adapter and gets it back
 at the end. Both chains at 40 MS/s, or one at 80, are 320 MB/s, and about 326 is the most that came: a slower host or a shared hub may lose samples, and `RxSettings::one_chain` halves it at 40 MS/s too. Measured on one adapter, an EDUP AX3000 (Linux): 20 s of 320 MB/s without a loss, and analog video from both without the
 zero runs of FINDINGS.
-⁸ Through a class of its own too (`src/aic8800.h`), not `Receiver` or the Soapy module yet: [`aic8800/`](aic8800/README.md).
+⁸ Through `wsdr::Receiver` (`--pid 0x0082`, 40 to 2.5 MS/s) and the Soapy module, or a class of its own (`src/aic8800.h`): [`aic8800/`](aic8800/README.md).
 
 Below 20 MS/s the 8812BU tunes a 10 MHz channel (10 MS/s) or a 5 MHz one (5 and 2.5 MS/s): the channel
 width is the anti-alias filter, 4.8 dB lower floor than the 20 MHz channel folded down (FINDINGS

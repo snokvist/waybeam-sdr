@@ -16,8 +16,10 @@ int main(int argc, char **argv) {
   std::vector<std::string> a;
   for (int i = 1; i < argc; i++) {
     const std::string s = argv[i];
-    if (s == "--half")
-      c.half = true;
+    if (s == "--fast")
+      c.fast = true;
+    else if (s == "--gain" && i + 1 < argc)
+      c.gain = static_cast<unsigned>(std::atoi(argv[++i]));
     else if (s == "--source" && i + 1 < argc)
       c.source = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 16));
     else if (s == "--width" && i + 1 < argc)
@@ -30,14 +32,14 @@ int main(int argc, char **argv) {
                          "wsdr_aic8800 rec MHZ SECONDS FILE [MHZ2]  I/Q, signed 8 bits; MHZ2: a hop to it at half time (says where)\n"
                          "wsdr_aic8800 rate MHZ                measures the sample rate\n"
                          "wsdr_aic8800 hop MHZ MHZ2 [SECONDS]  one stream, by turns on the two, 0.2 s each\n"
-                         "  --half: twice the samples   --source HEX   --width HEX (aic8800/README.md)\n");
+                         "  --fast: 40 MS/s, not 20   --gain 0..15: fixed, the least to the most (MHZ2 under 256: the same)   --source HEX   --width HEX (aic8800/README.md)\n");
     return 2;
   }
   c.mhz = std::atof(a[1].c_str());
   try {
     wsdr::Aic8800Rx rx;
     if (a[0] == "rate") {
-      for (const double m : rx.measure(c, rx.rate_of(c.mhz, c.half)).msps)
+      for (const double m : rx.measure(c).msps)
         std::printf("%.5f ", m);
       std::printf("MS/s\n");
       return 0;
@@ -108,8 +110,8 @@ int main(int argc, char **argv) {
         first = last;
       if (!test && a.size() > 4 && !hopped && std::chrono::duration<double>(last - t0).count() >= sec / 2)
         hopped = 1, std::printf("hop asked at block %llu: %s\n", static_cast<unsigned long long>(got - 1), rx.hop_now(std::atof(a[4].c_str())) ? "told" : "NOT TOLD");
-      if (hopped == 1 && b.mhz == std::lround(std::atof(a[4].c_str())))
-        hopped = 2, std::printf("first block at %u MHz: block %llu of the file, %llu samples after the last one's end\n", b.mhz,
+      if (hopped == 1 && b.tuned)
+        hopped = 2, std::printf("first block at %u MHz, gain %u: block %llu of the file, %llu samples after the last one's end\n", b.mhz, b.gain,
                                 static_cast<unsigned long long>(got - 1), static_cast<unsigned long long>(b.sample - next));
       if (b.sample != next)
         gaps++, lost += b.sample - next;
@@ -124,11 +126,12 @@ int main(int argc, char **argv) {
     const auto s = rx.stop();
     const double dt = std::chrono::duration<double>(last - first).count();
     std::printf("%llu packets, %.3f MS/s (asked: %.3f); lost %llu samples in %llu gaps", static_cast<unsigned long long>(got),
-                dt > 0 ? static_cast<double>((got - 1) * rx.kPacket + lost) / dt / 1e6 : 0, rx.rate() / 1e6, static_cast<unsigned long long>(lost), static_cast<unsigned long long>(gaps));
+                dt > 0 ? static_cast<double>((got - 1) * rx.kPacket + lost) / dt / 1e6 : 0, rx.rate_of(c.fast) / 1e6, static_cast<unsigned long long>(lost), static_cast<unsigned long long>(gaps));
     if (test)
       std::printf(", %llu packets wrong", static_cast<unsigned long long>(wrong));
-    std::printf("\nchip: %u packets in %.2f s, dropped %u, late %u, a half packed in %.0f us (%.0f at worst; it lasts %.0f), %u of 8 waited, sent in %.0f us at worst; %s\n",
-                s.packets, s.seconds, s.dropped, s.late, s.half_us, s.worst_us, 16384e6 / rx.rate(), s.queue, s.worst_send_us,
+    std::printf("; gain %u, AGC %u dB", b.gain, b.agc);
+    std::printf("\nchip: %u packets in %.2f s, dropped %u, late %u, a half packed in %.0f us (%.0f at worst; it lasts %.0f), %u of 6 waited, sent in %.0f us at worst; %s\n",
+                s.packets, s.seconds, s.dropped, s.late, s.half_us, s.worst_us, 16384e6 / rx.rate_of(c.fast), s.queue, s.worst_send_us,
                 s.end == 2 ? "ended when told" : s.end == 3 ? "ENDED: THE MAC DID NOT COME BACK FROM A HOP" : "ENDED BECAUSE NOBODY READ FOR 0.2 s");
     return got && !lost && !wrong ? 0 : 1;
   } catch (const std::exception &e) {

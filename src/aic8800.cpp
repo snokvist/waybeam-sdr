@@ -33,7 +33,7 @@ constexpr uint32_t kFilter = 0x40320060; // 0: no Wi-Fi frames, which would land
 constexpr double kClock = 240e6;
 constexpr uint32_t kId = 0x1748fc; // a number of ours that the chip puts into every packet of the stream
 constexpr size_t kHeader = 64, kSlot = 32768, kSlots = 64; // a packet's header (its words: stream.c); the driver's ring
-enum { H_NUMBER = 1, H_CHUNK, H_ID, H_MHZ = 6, H_TUNED };
+enum { H_NUMBER = 1, H_CHUNK, H_ID, H_MHZ = 6, H_TUNED, H_GAIN };
 constexpr unsigned long kCall = _IOWR('a', 1, uint32_t), kTell = _IOW('a', 2, uint64_t);
 
 // What `iw` takes: the driver's list of Wi-Fi channels. For those the firmware changes channel by itself
@@ -134,7 +134,7 @@ void Aic8800Rx::prepare(const Aic8800Config &c) {
   // The rest of the way by the program: the firmware's own change of channel, for any MHz. Also for a channel of the list: after
   // a hop the chip is elsewhere than the driver thinks, and "set freq" to where the driver thinks it is does nothing (measured)
   {
-    const uint32_t par[9] = {0, 0, 0, 0, 0, 0, 0, 2, static_cast<uint32_t>(mhz)}, filter = get(kFilter);
+    const uint32_t par[9] = {0, 0, 0, 0, 0, 0, 2, static_cast<uint32_t>(mhz), c.gain < 16 ? c.gain : 255}, filter = get(kFilter);
     put(kFilter, 0); // no Wi-Fi frames on their way to the host while the chip's clocks change
     std::this_thread::sleep_for(std::chrono::milliseconds(5)); // and those on their way are there
     call(par, 9);
@@ -157,11 +157,14 @@ void Aic8800Rx::call(const uint32_t *par, size_t words) {
     throw std::runtime_error("no answer from the chip's program");
 }
 
-bool Aic8800Rx::hop_now(double mhz) {
-  if (!_running || !_began)
+bool Aic8800Rx::hop_now(double mhz) { return tell(static_cast<unsigned>(std::lround(mhz))); }
+bool Aic8800Rx::set_gain(unsigned gain) { return tell(gain < 16 ? gain : 255); }
+
+// A number for the running stream's program: under 256 a gain, else MHz
+bool Aic8800Rx::tell(unsigned m) {
+  if (!_running || !_began || m >= 7776)
     return false;
-  // five digits of base 6, the first first, each as 1..6 in bits 3, 2 and 0 of a byte; then 7 the same way: tune (stream.c)
-  unsigned m = static_cast<unsigned>(std::lround(mhz)) % 7776;
+  // five digits of base 6, the first first, each as 1..6 in bits 3, 2 and 0 of a byte; then 7 the same way: do it (stream.c)
   uint64_t w = 13;
   for (int i = 0; i < 5; i++, m /= 6) {
     const unsigned v = m % 6 + 1;
@@ -173,11 +176,8 @@ bool Aic8800Rx::hop_now(double mhz) {
 void Aic8800Rx::start(const Aic8800Config &c) {
   stop();
   prepare(c);
-  _fs = rate_of(c.mhz, c.half); // the converter's clock is made from the carrier (measured: measure())
-  const double cycles = 16384 * kClock / _fs;
-  const uint32_t whole = static_cast<uint32_t>(cycles), par[9] = {0xffffffff, c.width, c.source, c.half ? 0x40u : 0x60u, whole,
-                                                                   static_cast<uint32_t>((cycles - whole) * 4294967296.0), c.count ? 1u : 0u, 0,
-                                                                   static_cast<uint32_t>(std::lround(c.mhz))};
+  const uint32_t par[9] = {0xffffffff, c.width, c.source, c.fast ? 0x40u : 0x60u, static_cast<uint32_t>(16384 * kClock / rate_of(c.fast)), c.count ? 1u : 0u, 0,
+                           static_cast<uint32_t>(std::lround(c.mhz)), c.gain < 16 ? c.gain : 255};
   put(kPar, par, sizeof par);
   _id = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
   put(kId, _id);
@@ -199,7 +199,7 @@ void Aic8800Rx::start(const Aic8800Config &c) {
 
 const uint8_t *Aic8800Rx::next(Block &b) {
   const uint8_t *p = nullptr;
-  uint32_t h[8];
+  uint32_t h[9];
   do { // a packet of the stream before this one can still come: not ours
     uint32_t slot = 0;
     pollfd f{_iq, POLLIN, 0};
@@ -213,6 +213,7 @@ const uint8_t *Aic8800Rx::next(Block &b) {
   _blocks += h[H_CHUNK] - _last; // (the chip's number of it has 32 bits of 256 samples)
   _last = h[H_CHUNK];
   b.packet = h[H_NUMBER], b.sample = _blocks * 256, b.mhz = h[H_MHZ], b.tuned = h[H_TUNED];
+  b.gain = static_cast<uint8_t>(h[H_GAIN]), b.agc = static_cast<uint8_t>(h[H_GAIN] >> 8);
   _began = true;
   return p + kHeader;
 }
@@ -247,10 +248,11 @@ Aic8800Rx::Stats Aic8800Rx::stop() {
   return s;
 }
 
-Aic8800Rx::Rate Aic8800Rx::measure(const Aic8800Config &c, double fs) {
+Aic8800Rx::Rate Aic8800Rx::measure(const Aic8800Config &c) {
   stop();
   prepare(c);
-  const uint32_t par[8] = {0, c.width, c.source, c.half ? 0x40u : 0x60u, 60000, 0, 0, 1};
+  const uint32_t par[7] = {0, c.width, c.source, c.fast ? 0x40u : 0x60u, 60000, 0, 1};
+  double fs = rate_of(c.fast);
   put(kPar, par, sizeof par);
   put(kRes, 0u);
   _filter = get(kFilter);
