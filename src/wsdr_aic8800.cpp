@@ -48,14 +48,14 @@ int main(int argc, char **argv) {
     c.count = test;
     rx.start(c);
     std::vector<int8_t> iq(2 * rx.kPacket);
-    std::vector<uint8_t> raw(rx.kPacket);
     wsdr::Aic8800Rx::Block b;
     uint64_t next = 0, lost = 0, wrong = 0, got = 0, gaps = 0;
     int idle = 0;
     const auto t0 = std::chrono::steady_clock::now();
     auto first = t0, last = t0;
     while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < sec && idle < 10) {
-      if (!rx.read(b, test ? nullptr : iq.data(), test ? raw.data() : nullptr)) {
+      const uint8_t *raw = test ? rx.next(b) : nullptr;
+      if (!(test ? raw != nullptr : rx.read(b, iq.data()))) {
         idle++;
         continue;
       }
@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
       if (b.sample != next)
         gaps++, lost += b.sample - next;
       next = b.sample + rx.kPacket;
-      if (test && !wsdr::aic8800_count_ok(raw.data(), b.sample))
+      if (test && !wsdr::aic8800_count_ok(raw, b.sample))
         wrong++;
       if (f && std::fwrite(iq.data(), 1, iq.size(), f) != iq.size())
         throw std::runtime_error(a[3] + ": disk full?");

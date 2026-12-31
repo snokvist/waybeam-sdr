@@ -1,6 +1,6 @@
 diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
---- a/aic8800_fdrv/aic_sdr.c	1970-01-01 01:00:00.000000000 +0100
-+++ b/aic8800_fdrv/aic_sdr.c	2026-12-31 19:17:45.709454759 +0100
+--- a/aic8800_fdrv/aic_sdr.c
++++ b/aic8800_fdrv/aic_sdr.c
 @@ -0,0 +1,123 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
@@ -126,29 +126,28 @@ diff -ruN a/aic8800_fdrv/aic_sdr.c b/aic8800_fdrv/aic_sdr.c
 +	aicsdr_reg = false;
 +}
 diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
---- a/aic8800_fdrv/aicwf_sdio.c	2026-12-31 19:17:45.700867422 +0100
-+++ b/aic8800_fdrv/aicwf_sdio.c	2026-12-31 19:17:45.710426843 +0100
-@@ -2776,6 +2776,109 @@
+--- a/aic8800_fdrv/aicwf_sdio.c
++++ b/aic8800_fdrv/aicwf_sdio.c
+@@ -2776,6 +2776,103 @@
  
  #define SDIO_OTHER_INTERRUPT (0x1ul << 7)
  
 +/*
 + * IQ stream: the normal way takes one interrupt, two thread switches and two copies per packet, about 190 us
-+ * in which the bus is idle. While stream packets arrive, stay here and fetch them back to back into the buffers
-+ * of /dev/aiciq. Leaves when the stream pauses or ends, or when somebody else wants the bus.
++ * in which the bus is idle. While stream packets arrive, stay here and fetch them into the buffers of /dev/aiciq,
++ * asleep in between: a packet says how long one takes, and whether the chip had more of them already.
++ * Leaves when the stream pauses or ends, or when somebody else wants the bus.
 + */
 +void aiciq_check_stop(void);
 +bool aiciq_stopping(void);
 +u8 *aiciq_slot(void);
 +void aiciq_slot_done(const u8 *p);
 +#define AICIQ_BLOCKS 46
-+static unsigned long aiciq_fast, aiciq_polls, aiciq_enter, aiciq_read_us, aiciq_gap_us, aiciq_gap_max;
++enum { AICIQ_NUMBER = 1, AICIQ_WHOLE = 4, AICIQ_CYCLES = 5 };	/* words of a packet's header: aic8800/firmware/stream.c */
++static unsigned long aiciq_fast, aiciq_polls, aiciq_enter;	/* packets, questions for one, times this began */
 +module_param(aiciq_fast, ulong, 0644);
 +module_param(aiciq_polls, ulong, 0644);
 +module_param(aiciq_enter, ulong, 0644);
-+module_param(aiciq_read_us, ulong, 0644);
-+module_param(aiciq_gap_us, ulong, 0644);
-+module_param(aiciq_gap_max, ulong, 0644);
 +static bool aiciq_direct = true;
 +module_param(aiciq_direct, bool, 0644);
 +
@@ -179,24 +178,14 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 +static u8 aiciq_direct_rx(struct aic_sdio_dev *sdiodev, u8 st)
 +{
 +	struct mmc_host *host = sdiodev->func->card->host;
-+	ktime_t t = ktime_get(), t0;
-+	bool fifo = false, first = true;
-+	int tries = 0;
-+	unsigned long d;
++	ktime_t asked = ktime_get(), last = asked, next;
++	bool fifo = false;
++	const u32 *h;
 +	u8 *p;
 +
++	aiciq_enter++;
 +	while (1) {
 +		if (st == AICIQ_BLOCKS && (p = aiciq_slot())) {
-+			t0 = ktime_get();
-+			if (first)
-+				aiciq_enter++;
-+			else {
-+				d = ktime_us_delta(t0, t);
-+				aiciq_gap_us += d;
-+				if (d > aiciq_gap_max)
-+					aiciq_gap_max = d;
-+			}
-+			first = false;
 +			st = 0;
 +			if (sdio_readsb(sdiodev->func, p, sdiodev->sdio_reg.rd_fifo_addr, AICIQ_BLOCKS * SDIOWIFI_FUNC_BLOCKSIZE)) {
 +				sdio_err("stream read failed\n");
@@ -206,29 +195,34 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 +				aiciq_other(sdiodev, p);
 +				break;
 +			}
++			/* the next one: a packet's time (in cycles of 240 MHz) after this one was asked for; at once if the chip has it */
++			h = (const u32 *)p;
++			next = h[AICIQ_WHOLE] - h[AICIQ_NUMBER] > 1 ? 0 : ktime_add_ns(asked, (u64)h[AICIQ_CYCLES] * 25 / 6);
 +			aiciq_slot_done(p);
-+			tries = 0;
-+			t = ktime_get();
-+			aiciq_read_us += ktime_us_delta(t, t0);
 +			aiciq_fast++;
++			last = ktime_get();
 +			if (!fifo) {
 +				sched_set_fifo(current);
 +				fifo = true;
 +			}
 +		} else if (st) {
 +			break;
++		} else {	/* asked too early: from now on that much later */
++			next = ktime_add_us(ktime_get(), 30);
 +		}
 +		if (aiciq_stopping() || waitqueue_active(&host->wq) || sdiodev->bus_if->state == BUS_DOWN_ST ||
-+		    ktime_us_delta(ktime_get(), t) > 20000)
++		    ktime_us_delta(ktime_get(), last) > 20000)
 +			break;
++		if (next) {
++			set_current_state(TASK_IDLE);
++			schedule_hrtimeout(&next, HRTIMER_MODE_ABS);
++		}
++		asked = ktime_get();
 +		aiciq_polls++;
 +		if (aicwf_sdio_readb(sdiodev, sdiodev->sdio_reg.misc_int_status_reg, &st)) {
 +			st = 0;
 +			break;
 +		}
-+		if (!st)
-+			if (++tries > 2)	/* the next packet is usually there at once when the chip is behind */
-+				usleep_range(10, 20);
 +	}
 +	if (fifo)
 +		sched_set_normal(current, 0);
@@ -238,7 +232,7 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
  void aicwf_sdio_hal_irqhandler(struct sdio_func *func)
  {
  	struct aicwf_bus *bus_if = dev_get_drvdata(&func->dev);
-@@ -2796,6 +2899,7 @@
+@@ -2796,6 +2893,7 @@
  	}
  
  	//AICWFDBG(LOGDEBUG, "fdrv %s enter \r\n", __func__);
@@ -246,7 +240,7 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
      rwnx_wakeup_lock(sdiodev->rwnx_hw->ws_irqrx);
  
  
-@@ -2855,6 +2959,8 @@
+@@ -2855,6 +2953,8 @@
              sdio_err("ret=%d, intstatus=%x\r\n",ret, intstatus);
              return;
          } while (1);
@@ -256,32 +250,43 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
              u8 int_pending;
              ret = aicwf_sdio_readb(sdiodev, sdiodev->sdio_reg.sleep_reg, &int_pending);
 diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
---- a/aic8800_fdrv/aicwf_txrxif.c	2026-12-31 19:17:45.700976443 +0100
-+++ b/aic8800_fdrv/aicwf_txrxif.c	2026-12-31 19:17:45.711511815 +0100
-@@ -281,6 +281,174 @@
+--- a/aic8800_fdrv/aicwf_txrxif.c
++++ b/aic8800_fdrv/aicwf_txrxif.c
+@@ -281,6 +281,198 @@
  #endif
  #endif
  
-+/* IQ stream packets (type 0x1f): read whole packets from /dev/aiciq, write "stop" to end the stream */
++/*
++ * IQ stream packets (type 0x1f), /dev/aiciq: mmap() gives the ring they are received into, AICIQ_N slots of AICIQ_SLOT bytes;
++ * read() of 4 bytes waits for the next packet and gives its slot's number, which stays untouched until the read after.
++ * Any write ends the stream, as closing does.
++ */
 +#include <linux/miscdevice.h>
++#include <linux/mm.h>
 +#include <linux/poll.h>
-+#include <linux/vmalloc.h>
 +#define AICIQ_PKT 23552
 +#define AICIQ_N 64
-+static u8 *aiciq_buf[AICIQ_N + 1];	/* pages the SDIO controller can write to; the last one takes packets nobody wants */
 +#define AICIQ_ORDER get_order(AICIQ_PKT)
-+static unsigned int aiciq_w, aiciq_r, aiciq_lost;
++#define AICIQ_SLOT (PAGE_SIZE << AICIQ_ORDER)
++static u8 *aiciq_buf[AICIQ_N + 1];	/* pages the SDIO controller can write to; the last one takes packets nobody wants */
++static unsigned int aiciq_w, aiciq_r, aiciq_lost;	/* packets received, and handed out: the last of those is still the reader's */
 +static unsigned long aiciq_last;
 +static bool aiciq_open_flag;
 +static atomic_t aiciq_stop = ATOMIC_INIT(0);
 +static DECLARE_WAIT_QUEUE_HEAD(aiciq_wq);
 +module_param(aiciq_lost, uint, 0644);
 +
++static bool aiciq_full(unsigned int w)
++{
++	return w - smp_load_acquire(&aiciq_r) >= AICIQ_N - 1;
++}
++
 +static ssize_t aiciq_read(struct file *f, char __user *b, size_t n, loff_t *o)
 +{
 +	unsigned int r = aiciq_r;
++	u32 slot = r % AICIQ_N;
 +
-+	if (n < AICIQ_PKT)
++	if (n != sizeof(slot))
 +		return -EINVAL;
 +	if (r == smp_load_acquire(&aiciq_w)) {
 +		if (f->f_flags & O_NONBLOCK)
@@ -289,10 +294,23 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +		if (wait_event_interruptible(aiciq_wq, r != smp_load_acquire(&aiciq_w)))
 +			return -ERESTARTSYS;
 +	}
-+	if (copy_to_user(b, aiciq_buf[r % AICIQ_N], AICIQ_PKT))
++	if (put_user(slot, (u32 __user *)b))
 +		return -EFAULT;
 +	smp_store_release(&aiciq_r, r + 1);
-+	return AICIQ_PKT;
++	return sizeof(slot);
++}
++
++static int aiciq_mmap(struct file *f, struct vm_area_struct *v)
++{
++	unsigned long i;
++
++	if (v->vm_pgoff || v->vm_end - v->vm_start != AICIQ_N * AICIQ_SLOT || (v->vm_flags & VM_WRITE))
++		return -EINVAL;
++	v->vm_flags &= ~VM_MAYWRITE;
++	for (i = 0; i < AICIQ_N; i++)
++		if (remap_pfn_range(v, v->vm_start + i * AICIQ_SLOT, virt_to_phys(aiciq_buf[i]) >> PAGE_SHIFT, AICIQ_SLOT, v->vm_page_prot))
++			return -EAGAIN;
++	return 0;
 +}
 +
 +static ssize_t aiciq_write(struct file *f, const char __user *b, size_t n, loff_t *o)
@@ -331,7 +349,7 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +}
 +
 +static const struct file_operations aiciq_fops = {
-+	.owner = THIS_MODULE, .open = aiciq_open, .release = aiciq_release,
++	.owner = THIS_MODULE, .open = aiciq_open, .release = aiciq_release, .mmap = aiciq_mmap,
 +	.read = aiciq_read, .write = aiciq_write, .poll = aiciq_poll, .llseek = noop_llseek,
 +};
 +static struct miscdevice aiciq_dev = { .minor = MISC_DYNAMIC_MINOR, .name = "aiciq", .fops = &aiciq_fops };
@@ -354,7 +372,7 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +
 +	aiciq_last = jiffies - 60 * HZ;
 +	for (i = 0; i <= AICIQ_N; i++) {
-+		aiciq_buf[i] = (u8 *)__get_free_pages(GFP_KERNEL, AICIQ_ORDER);
++		aiciq_buf[i] = (u8 *)__get_free_pages(GFP_KERNEL | __GFP_ZERO, AICIQ_ORDER);
 +		if (!aiciq_buf[i]) {
 +			aiciq_free();
 +			return;
@@ -389,7 +407,7 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +{
 +	if (!aiciq_reg || !time_before(jiffies, READ_ONCE(aiciq_last) + HZ / 10 + 1))
 +		return NULL;
-+	if (!smp_load_acquire(&aiciq_open_flag) || aiciq_w - smp_load_acquire(&aiciq_r) >= AICIQ_N)
++	if (!smp_load_acquire(&aiciq_open_flag) || aiciq_full(aiciq_w))
 +		return aiciq_buf[AICIQ_N];
 +	return aiciq_buf[aiciq_w % AICIQ_N];
 +}
@@ -419,7 +437,7 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
 +	if (!aiciq_reg || n < AICIQ_PKT)
 +		return;
 +	if (smp_load_acquire(&aiciq_open_flag)) {
-+		if (w - smp_load_acquire(&aiciq_r) >= AICIQ_N) {
++		if (aiciq_full(w)) {
 +			aiciq_lost++;
 +		} else {
 +			memcpy(aiciq_buf[w % AICIQ_N], p, AICIQ_PKT);
@@ -433,7 +451,7 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
  int aicwf_process_rxframes(struct aicwf_rx_priv *rx_priv)
  {
  #ifdef AICWF_SDIO_SUPPORT
-@@ -313,6 +481,11 @@
+@@ -313,6 +505,11 @@
  			data = buffer->read;
  			pkt_len = (*data | (*(data + 1) << 8));
  
@@ -445,7 +463,7 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
  			if ((data[2] & SDIO_TYPE_CFG) != SDIO_TYPE_CFG) { // type : data
  				aggr_len = pkt_len + RX_HWHRD_LEN;
  
-@@ -386,6 +559,10 @@
+@@ -386,6 +583,10 @@
  			data = skb->data;
  			pkt_len = (*skb->data | (*(skb->data + 1) << 8));
  
@@ -457,8 +475,8 @@ diff -ruN a/aic8800_fdrv/aicwf_txrxif.c b/aic8800_fdrv/aicwf_txrxif.c
  				aggr_len = pkt_len + RX_HWHRD_LEN;
  
 diff -ruN a/aic8800_fdrv/Makefile b/aic8800_fdrv/Makefile
---- a/aic8800_fdrv/Makefile	2026-12-31 19:17:45.700508189 +0100
-+++ b/aic8800_fdrv/Makefile	2026-12-31 19:17:45.714316701 +0100
+--- a/aic8800_fdrv/Makefile
++++ b/aic8800_fdrv/Makefile
 @@ -197,6 +197,7 @@
  $(MODULE_NAME)-$(CONFIG_RWNX_MUMIMO_TX)   += rwnx_mu_group.o
  $(MODULE_NAME)-$(CONFIG_SDIO_SUPPORT)     += sdio_host.o
@@ -468,8 +486,8 @@ diff -ruN a/aic8800_fdrv/Makefile b/aic8800_fdrv/Makefile
  $(MODULE_NAME)-$(CONFIG_FILTER_TCP_ACK)   += aicwf_tcp_ack.o
  $(MODULE_NAME)-$(CONFIG_SDIO_BT)   += aic_btsdio.o
 diff -ruN a/aic8800_fdrv/rwnx_cmds.c b/aic8800_fdrv/rwnx_cmds.c
---- a/aic8800_fdrv/rwnx_cmds.c	2026-12-31 19:17:45.701423498 +0100
-+++ b/aic8800_fdrv/rwnx_cmds.c	2026-12-31 19:17:45.712448493 +0100
+--- a/aic8800_fdrv/rwnx_cmds.c
++++ b/aic8800_fdrv/rwnx_cmds.c
 @@ -24,6 +24,7 @@
  #else
  #include "aicwf_usb.h"
@@ -492,8 +510,8 @@ diff -ruN a/aic8800_fdrv/rwnx_cmds.c b/aic8800_fdrv/rwnx_cmds.c
  			#ifdef AICWF_SDIO_SUPPORT
  			ret = aicwf_sdio_writeb(sdiodev, sdiodev->sdio_reg.wakeup_reg, 2);
 diff -ruN a/aic8800_fdrv/rwnx_main.c b/aic8800_fdrv/rwnx_main.c
---- a/aic8800_fdrv/rwnx_main.c	2026-12-31 19:17:45.701781278 +0100
-+++ b/aic8800_fdrv/rwnx_main.c	2026-12-31 19:17:45.713582055 +0100
+--- a/aic8800_fdrv/rwnx_main.c
++++ b/aic8800_fdrv/rwnx_main.c
 @@ -5980,6 +5980,10 @@
  	complete(&hostif_register_done);
  }

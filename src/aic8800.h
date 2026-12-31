@@ -49,24 +49,28 @@ public:
 
   void start(const Aic8800Config &c); // throws std::runtime_error
   double rate() const { return _fs; } // samples a second
-  // I Q I Q, signed 8 bits, one packet (2 * kPacket bytes), waiting up to 0.2 s; false: none came. The driver holds 64 packets, so
-  // read on a thread of its own. `raw`: as they came, 4+4 bits or the count, kPacket bytes.
-  bool read(Block &b, int8_t *iq, uint8_t *raw = nullptr);
+  // The next packet, waiting up to 0.2 s for it; nullptr: none came. It is where the driver received it, no copy: kPacket bytes,
+  // 4+4 bits (unpack()) or the count, good until the call after. The driver holds 64 packets, so read on a thread of its own.
+  const uint8_t *next(Block &b);
+  bool read(Block &b, int8_t *iq); // the same, as I Q I Q, signed 8 bits: 2 * kPacket bytes
+  static void unpack(const uint8_t *raw, int8_t *iq, size_t samples = kPacket); // samples: fours
   Stats stop();
   Rate measure(const Aic8800Config &c, double fs); // not while it streams; fs: about what is expected
 
 private:
   int _mem = -1, _iq = -1;
+  const uint8_t *_ring = nullptr; // the driver's, of /dev/aiciq
   std::thread _call; // sits in the chip's answer, which comes at the stream's end
   double _fs = 0;
   bool _running = false;
-  uint32_t _filter = 0, _last = 0;
+  uint32_t _filter = 0, _last = 0, _id = 0;
   uint64_t _blocks = 0;
 
   uint32_t get(uint32_t addr);
   void put(uint32_t addr, const void *data, size_t bytes);
   void put(uint32_t addr, uint32_t v) { put(addr, &v, 4); }
   void prepare(const Aic8800Config &c);
+  void leave();
   void release();
 };
 

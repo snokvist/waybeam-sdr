@@ -25,10 +25,12 @@ On the board, as root, with `wsdr_aic8800`, the scripts of `tools/`, the two mod
 ./sdr-up.sh                              # Wi-Fi off, receiver on; about 7 s
 ./wsdr_aic8800 test 5660 10              # is the stream whole?
 ./wsdr_aic8800 rec 5660 2 x.cs8          # MHz, seconds, file
+./cpu.sh 5 ./wsdr_aic8800 test 5660 8    # what does it cost the CPU?
 ./sdr-down.sh                            # Wi-Fi again
 ```
 
-In a program: `wsdr::Aic8800Rx` (`src/aic8800.h`, in `wsdrcore`), not behind `wsdr::Receiver` yet.
+In a program: `wsdr::Aic8800Rx` (`src/aic8800.h`, in `wsdrcore`), not behind `wsdr::Receiver` yet. `next()` gives a packet where the
+driver received it, 4+4 bits and no copy; `read()` the same as 8-bit I Q.
 
 ## How it works
 
@@ -36,7 +38,8 @@ In a program: `wsdr::Aic8800Rx` (`src/aic8800.h`, in `wsdrcore`), not behind `ws
   not have.
 - `firmware/stream.c` runs on the chip's Cortex-M4 in place of a debug command's answer: it takes the halves by turns, packs them
   and sends them over SDIO. The Wi-Fi firmware stands still meanwhile, and goes on when the host stops reading.
-- `driver/aic8800-sdr.patch` for the vendor's driver: `/dev/aiciq` gives the packets, `/dev/aicsdr` the chip's memory.
+- `driver/aic8800-sdr.patch` for the vendor's driver: `/dev/aiciq` gives the packets, `/dev/aicsdr` the chip's memory. The driver
+  sleeps until the next packet is due and receives it into a ring that the program maps.
 - **One firmware build only** (SDK V4.0 of 2025-04-10; `tools/firmware.sha256`): the program's place in memory and its hook belong to it.
   The March 2026 build is larger and lies where the program goes. AICSemi's firmware is not in this repo; `sdr-up.sh` has the driver
   load it from beside itself.

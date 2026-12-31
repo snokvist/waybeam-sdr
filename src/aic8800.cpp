@@ -16,8 +16,13 @@
 #include <poll.h>
 #include <spawn.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
 
 #include "aic8800_fw.h"
 
@@ -30,7 +35,9 @@ constexpr uint32_t kCode = 0x171000, kRes = 0x174000, kPar = 0x174800, kMagic = 
 constexpr uint32_t kVersion = 0x12001c, kHook = 0x152984, kOrig = 0x152519; // the "read memory" command's handler
 constexpr uint32_t kFilter = 0x40320060; // 0: no Wi-Fi frames, which would land in the ring and crash the firmware
 constexpr double kClock = 240e6;
-constexpr size_t kBytes = 23552; // of a packet
+constexpr uint32_t kId = 0x1748fc; // a number of ours that the chip puts into every packet of the stream
+constexpr size_t kHeader = 64, kSlot = 32768, kSlots = 64; // a packet's header (its words: stream.c); the driver's ring
+enum { H_NUMBER = 1, H_CHUNK, H_ID };
 constexpr unsigned long kCall = _IOWR('a', 1, uint32_t);
 
 void run(std::vector<std::string> a) {
@@ -60,23 +67,30 @@ std::string interface() {
   return name;
 }
 
+} // namespace
+
 // Two samples a 16-bit half would be simplest; it is a word of four: from the top nibble down I0 I2 I1 I3 Q0 Q2 Q1 Q3, 0..15 for -15..15
-void unpack(const uint8_t *raw, int8_t *iq) {
-  static const auto lut = [] {
-    std::array<int8_t, 16> t{};
-    for (int i = 0; i < 16; i++)
-      t[static_cast<size_t>(i)] = static_cast<int8_t>(8 * (2 * i - 15));
-    return t;
-  }();
-  for (size_t i = 0; i < Aic8800Rx::kPacket; i += 4, raw += 4, iq += 8) {
+void Aic8800Rx::unpack(const uint8_t *raw, int8_t *iq, size_t samples) {
+  size_t i = 0;
+#ifdef __aarch64__
+  static const uint8_t order[32] = {3, 1, 2, 0, 19, 17, 18, 16, 7, 5, 6, 4, 23, 21, 22, 20, 11, 9, 10, 8, 27, 25, 26, 24, 15, 13, 14, 12, 31, 29, 30, 28};
+  const uint8x16_t o0 = vld1q_u8(order), o1 = vld1q_u8(order + 16), top = vdupq_n_u8(0xf0), mid = vdupq_n_u8(120);
+  for (; i + 16 <= samples; i += 16) { // a nibble n is 16 n - 120: the top ones in place, the low ones shifted up
+    const uint8x16_t v = vld1q_u8(raw + i);
+    const uint8x16x2_t t = {{vsubq_u8(vandq_u8(v, top), mid), vsubq_u8(vshlq_n_u8(v, 4), mid)}};
+    vst1q_u8(reinterpret_cast<uint8_t *>(iq) + 2 * i, vqtbl2q_u8(t, o0));
+    vst1q_u8(reinterpret_cast<uint8_t *>(iq) + 2 * i + 16, vqtbl2q_u8(t, o1));
+  }
+#endif
+  const auto s8 = [](unsigned n) { return static_cast<int8_t>(16 * static_cast<int>(n) - 120); };
+  for (raw += i, iq += 2 * i; i + 4 <= samples; i += 4, raw += 4, iq += 8) {
     const uint8_t q13 = raw[0], q02 = raw[1], i13 = raw[2], i02 = raw[3];
-    iq[0] = lut[i02 >> 4], iq[1] = lut[q02 >> 4];
-    iq[2] = lut[i13 >> 4], iq[3] = lut[q13 >> 4];
-    iq[4] = lut[i02 & 15], iq[5] = lut[q02 & 15];
-    iq[6] = lut[i13 & 15], iq[7] = lut[q13 & 15];
+    iq[0] = s8(i02 >> 4), iq[1] = s8(q02 >> 4);
+    iq[2] = s8(i13 >> 4), iq[3] = s8(q13 >> 4);
+    iq[4] = s8(i02 & 15), iq[5] = s8(q02 & 15);
+    iq[6] = s8(i13 & 15), iq[7] = s8(q13 & 15);
   }
 }
-} // namespace
 
 bool Aic8800Rx::present() { return ::access("/dev/aicsdr", F_OK) == 0 && ::access("/dev/aiciq", F_OK) == 0; }
 
@@ -88,12 +102,20 @@ Aic8800Rx::~Aic8800Rx() {
   release();
 }
 
-void Aic8800Rx::release() {
+void Aic8800Rx::leave() {
+  if (_ring)
+    ::munmap(const_cast<uint8_t *>(_ring), kSlot * kSlots);
+  _ring = nullptr;
   if (_iq >= 0)
     ::close(_iq);
+  _iq = -1;
+}
+
+void Aic8800Rx::release() {
+  leave();
   if (_mem >= 0)
     ::close(_mem);
-  _iq = _mem = -1;
+  _mem = -1;
 }
 
 uint32_t Aic8800Rx::get(uint32_t addr) {
@@ -136,8 +158,14 @@ void Aic8800Rx::start(const Aic8800Config &c) {
   const uint32_t whole = static_cast<uint32_t>(cycles), par[8] = {0xffffffff, c.width, c.source, c.half ? 0x40u : 0x60u, whole,
                                                                    static_cast<uint32_t>((cycles - whole) * 4294967296.0), c.count ? 1u : 0u, 0};
   put(kPar, par, sizeof par);
+  _id = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+  put(kId, _id);
   if ((_iq = ::open("/dev/aiciq", O_RDWR | O_CLOEXEC)) < 0)
     throw std::runtime_error(std::string("/dev/aiciq: ") + std::strerror(errno));
+  if (void *m = ::mmap(nullptr, kSlot * kSlots, PROT_READ, MAP_SHARED, _iq, 0); m != MAP_FAILED)
+    _ring = static_cast<const uint8_t *>(m);
+  else
+    throw std::runtime_error(std::string("/dev/aiciq: no ring (an older driver than this?): ") + std::strerror(errno));
   _filter = get(kFilter);
   put(kFilter, 0);
   put(kHook, kCode | 1);
@@ -148,23 +176,30 @@ void Aic8800Rx::start(const Aic8800Config &c) {
   });
 }
 
-bool Aic8800Rx::read(Block &b, int8_t *iq, uint8_t *raw) {
-  alignas(64) uint8_t p[kBytes];
-  pollfd f{_iq, POLLIN, 0};
-  if (::poll(&f, 1, 200) <= 0)
-    return false;
-  if (::read(_iq, p, sizeof p) != static_cast<ssize_t>(sizeof p))
-    throw std::runtime_error(std::string("/dev/aiciq: ") + std::strerror(errno));
-  uint32_t t[2];
-  std::memcpy(t, p + 4 + kPacket, sizeof t);
-  _blocks += t[1] - _last; // (the chip's number of it has 32 bits of 256 samples)
-  _last = t[1];
-  b.packet = t[0], b.sample = _blocks * 256;
+const uint8_t *Aic8800Rx::next(Block &b) {
+  const uint8_t *p = nullptr;
+  uint32_t h[4];
+  do { // a packet of the stream before this one can still come: not ours
+    uint32_t slot = 0;
+    pollfd f{_iq, POLLIN, 0};
+    if (_iq < 0 || ::poll(&f, 1, 200) <= 0)
+      return nullptr;
+    if (::read(_iq, &slot, sizeof slot) != static_cast<ssize_t>(sizeof slot) || slot >= kSlots)
+      throw std::runtime_error(std::string("/dev/aiciq: ") + std::strerror(errno));
+    p = _ring + slot * kSlot;
+    std::memcpy(h, p, sizeof h);
+  } while (h[H_ID] != _id);
+  _blocks += h[H_CHUNK] - _last; // (the chip's number of it has 32 bits of 256 samples)
+  _last = h[H_CHUNK];
+  b.packet = h[H_NUMBER], b.sample = _blocks * 256;
+  return p + kHeader;
+}
+
+bool Aic8800Rx::read(Block &b, int8_t *iq) {
+  const uint8_t *raw = next(b);
   if (raw)
-    std::memcpy(raw, p + 4, kPacket);
-  if (iq)
-    unpack(p + 4, iq);
-  return true;
+    unpack(raw, iq);
+  return raw;
 }
 
 Aic8800Rx::Stats Aic8800Rx::stop() {
@@ -174,8 +209,7 @@ Aic8800Rx::Stats Aic8800Rx::stop() {
   _running = false;
   if (::write(_iq, "stop", 4) < 0) {
   }
-  ::close(_iq); // the driver takes no more packets for a while; the program sees that and ends
-  _iq = -1;
+  leave(); // the driver takes no more packets for a while; the program sees that and ends
   _call.join();
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
   if (get(kRes) != 0x600d)

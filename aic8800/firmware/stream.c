@@ -7,8 +7,7 @@
 // It sits on the "read memory" command and starts when that is asked for the address MAGIC; interrupts are off until the end, which
 // comes when the host has taken no packet for about 200 ms.
 //
-// A packet, 23552 bytes (46 SDIO blocks): a header word, 23040 samples of 4+4 bits, two words: the packet's number, and its first
-// sample / 256 (also over packets that were dropped, so a gap has its length).
+// A packet, 23552 bytes (46 SDIO blocks): 16 words of header (H_...), 23040 samples of 4+4 bits, the rest unused.
 typedef unsigned int u32;
 typedef volatile u32 v32;
 #define R(a) (*(v32 *)(a))
@@ -20,7 +19,12 @@ typedef volatile u32 v32;
 #define RES ((v32 *)0x174000)
 #define PAR ((v32 *)0x174800)
 #define DESC ((v32 *)0x174900)
+#define ID R(0x1748fc) // from the host: goes into every packet, which tells a stream's packets from the one's before
 #define ORIG 0x152519 // the command's own handler
+// A packet's header: SDIO's own word; the packet's number; its first sample / 256 (also over packets that were dropped, so a gap has
+// its length); ID; how many packets were whole when the host was offered this one (more than NUMBER + 1: it is behind); a packet's
+// time in cycles
+enum { H_SDIO, H_NUMBER, H_CHUNK, H_ID, H_WHOLE, H_CYCLES, H_WORDS = 16 };
 enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_FRACTION, P_COUNT, P_PROBE }; // PAR; RATE 0x60: 1/4, 0x40: 1/2 of the source's; CYCLES.FRACTION: a half of the ring
 #define CTL R(0x40342004)
 #define SD 0x40240000
@@ -43,6 +47,7 @@ static void service(void) {
   if (g.fill == g.iss)
     return;
   DESC[0] = slots[g.iss % NS];
+  ((u32 *)DESC[0])[H_WHOLE] = g.fill;
   DESC[1] = 0;
   DESC[2] = 0x80000000 + SLOT;
   g.iss++;
@@ -103,7 +108,7 @@ static void __attribute__((noinline)) probe(void) {
 static void run(void) {
   u32 m, i, j, n = 0, k, t, fr = 0, late = 0, drop = 0, row = 0, part = 0, skip = 0, chunk = 0, mx = 0, why = 0, s0, s1, w0, t1;
   u32 *o = 0;
-  const u32 rate = PAR[P_RATE], cycles = PAR[P_CYCLES], fraction = PAR[P_FRACTION], count = PAR[P_COUNT];
+  const u32 rate = PAR[P_RATE], cycles = PAR[P_CYCLES], fraction = PAR[P_FRACTION], count = PAR[P_COUNT], id = ID;
   __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(m));
   for (i = 0; i < 32; i++)
     RES[i] = 0;
@@ -157,9 +162,11 @@ static void run(void) {
         } else {
           row = 0;
           o = (u32 *)slots[g.fill % NS];
-          o[0] = 0x1f5bfc;
-          o[5762] = chunk;
-          o++;
+          o[H_SDIO] = 0x1f5bfc;
+          o[H_CHUNK] = chunk;
+          o[H_ID] = id;
+          o[H_CYCLES] = cycles / 32 * 45; // 90 of the 64 parts of a half
+          o += H_WORDS;
         }
       }
       if (!skip) {
@@ -173,7 +180,7 @@ static void run(void) {
       if (++part == 90) {
         part = 0;
         if (!skip) {
-          ((u32 *)slots[g.fill % NS])[5761] = g.fill;
+          ((u32 *)slots[g.fill % NS])[H_NUMBER] = g.fill;
           g.fill++;
           if (g.fill == PAR[P_PACKETS])
             goto out;
