@@ -238,6 +238,8 @@ struct RxStatus {
   bool gapped = false;   // the current run is gapped (BankMeta::gapped)
   double ship_max_us = 0; // the current run's slowest bank to ship (BankInfo::ship_us)
   unsigned start_retries = 0; // stream starts repeated because the first packet never came (issue #2)
+  uint64_t port_resets = 0; // faults that came with a reset of the USB port (Session::port_reset; 8812BU on USB 3): the
+                         // host's or the link's doing, not the rate's. Counted with the restart, and tuned again after
   uint64_t reopens = 0;  // in-place re-opens after restarts kept failing
   // grid sweep steps whose first bank came after their slot had ended (restart slower than the slot's
   // listening time): dropped, the next slot taken; a count that keeps rising means a period too short
@@ -269,6 +271,8 @@ public:
   // The fastest rate the next opens may stream continuously (e.g. 2.5e6 for a host known to carry no more),
   // over what the link measures: faster ones are gapped. 0 (the default): what the link measures.
   void limit_continuous(double fs) { _limit_fs = fs; }
+  // The next opens refuse the USB 3 link's sleep for good (OpenOpts::link_awake), not for the session only.
+  void keep_link_awake(bool on) { _link_awake = on; }
   bool is_open() const { return _open; }
   RxCaps caps() const { return _caps; }
 
@@ -435,6 +439,7 @@ private:
   RxStatus _st;
   int _hw_channel = 0, _hw_width = 20;
   double _limit_fs = 0;
+  bool _link_awake = false; // keep_link_awake()
   std::vector<double> _sweep; // under _m: the sweep's centres (empty: none)
   double _dwell_s = 0, _gap_s = 0;
   SweepGrid _grid;

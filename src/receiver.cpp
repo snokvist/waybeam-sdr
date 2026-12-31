@@ -252,6 +252,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int bus, const std:
   o.channel = p.channel;
   o.offset = p.offset;
   o.thermal_track = false; // no host register traffic while streaming
+  o.link_awake = _link_awake;
   auto s = std::make_unique<Session>(_log);
   try {
     s->open(o);
@@ -515,6 +516,20 @@ void Receiver::worker() {
   uint32_t fault_cfg = 0;    // the settings generation of the run that faulted
   unsigned short_depth = 0; // the last shortfall of posted transfers reported
   bool stall_seen = false;  // a run of this worker met the RX-DMA stall (StreamCfg::rxdma_pulse_us, below)
+  bool retune = false;      // the port was reset: the tune that follows is made for that
+  // After a fault, with the chip answering: it may have been the kernel resetting the USB port, after which the chip
+  // accepts link sleep again (Session::allow_link_sleep). A re-open refuses it too; the restarts and retunes in place
+  // are why it is here. The reset may have cost a register write as well: tune again.
+  const auto after_port_reset = [&] {
+    try {
+      if (!_s->refuse_link_sleep())
+        return false;
+    } catch (const UsbError &) { // (it has failed again: the next run finds out)
+      return false;
+    }
+    _hw_channel = 0;
+    return retune = true;
+  };
   const auto open_anew = [&](const char *after) { // in place; false: it failed, and the state says so
     const std::string failed = std::string("re-open after ") + after + " failed: ";
     set_state(RxState::Opening);
@@ -606,6 +621,9 @@ void Receiver::worker() {
         _hw_channel = ch;
         _hw_width = width;
       }
+      if (retune && _s->port_reset()) // still, or again: more likely this host's way than a second reset
+        _s->ignore_port_resets();
+      retune = false;
     } catch (const std::exception &e) {
       _hw_channel = 0; // devourer may have half-programmed the new channel: tune again next time
       if (!_s->reg().alive()) {
@@ -618,6 +636,10 @@ void Receiver::worker() {
         break;
       }
       set_state(RxState::Error, std::string("retune to channel ") + std::to_string(ch) + " failed: " + e.what());
+      if (after_port_reset()) {
+        std::lock_guard<std::mutex> l(_m);
+        _st.port_resets++;
+      }
       after_fault = _warm = false;
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
       continue;
@@ -750,10 +772,6 @@ void Receiver::worker() {
     };
     StreamStats ss;
     try {
-      // The fault may have been the kernel resetting the USB port, after which the chip accepts link sleep again
-      // (Session::allow_link_sleep). A re-open refuses it too; the restarts and retunes in place are why it is here.
-      if (consecutive_faults > 0)
-        _s->allow_link_sleep(false);
       ss = run_stream(*_s, _caps.cu, c, on_bank, &_restart);
     } catch (const std::exception &e) {
       ss.error = e.what();
@@ -800,9 +818,13 @@ void Receiver::worker() {
       gave_up = RxGaveUp::StreamFailing;
       why = "stream keeps failing: " + ss.error;
     }
+    const bool reset = next != RxState::Lost && after_port_reset();
+    if (reset)
+      why += " (the USB port was reset)";
     {
       std::lock_guard<std::mutex> l(_m);
       _st.restarts++;
+      _st.port_resets += reset;
       _st.state = next;
       _st.gave_up = gave_up;
       _st.error = why;

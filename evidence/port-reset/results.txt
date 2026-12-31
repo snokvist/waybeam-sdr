@@ -1,0 +1,6 @@
+2026-12-31, RTL8812BU at 2-1 (USB 3), 40 MS/s, 5.5 GHz, receive only, one run a case (run.sh)
+
+plain   8 s: 39.81 MS/s, 0 restarts, 0 port resets, 0 drops, 0 stale; 0xFF08 after the session 0x19
+awake   8 s, --link-awake: the same; 0xFF08 after the session 0x01
+resets 14 s, four USBDEVFS_RESETs 1.5 s apart: 38.06 MS/s, 4 restarts, 4 port resets, 0 drops, 0 stale; 0xFF08 0x01 before each and after the last
+self   12 s, the bits set by hand every 5 ms for 7 s, two resets in it: 38.82 MS/s, 2 restarts, 1 port reset, one line "port resets are not told apart"

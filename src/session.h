@@ -41,6 +41,8 @@ inline constexpr UsbAlias kUsbAliases[] = {
     {0x2357, 0x0115, kPid8812bu}, // TP-Link Archer T4U v3 (tested in gilankpam/kepyur)
     {0x2357, 0x012d, kPid8812bu}, // TP-Link Archer T3U (the same chip; not yet tested)
     {0x2357, 0x0116, kPid8812bu}, // TP-Link Archer T5U Plus (Linux's rtw88_8822bu takes this id; not yet tested)
+    {0x0411, 0x03d0, kPid8812bu}, // Buffalo WI-U3-866DHP (as the T5U Plus; tried in gilankpam/kepyur, by fpvDROID's word)
+    {0x0b05, 0x19aa, kPid8812bu}, // ASUS USB-AC58 (as the T5U Plus)
 };
 
 // The Realtek pid a USB descriptor stands for: its own pid under 0bda, an alias's, else 0.
@@ -68,6 +70,9 @@ struct OpenOpts {
   int offset = 1;     // devourer ChannelOffset at 40/80 MHz (where the centre sits from the primary; 1: above)
   bool reset = true;  // libusb_reset_device before claim (devourer default)
   bool thermal_track = true; // devourer's ~2 s RF thermal tick; off for timing-critical probes
+  bool link_awake = false; // 8822B on USB 3: the link's sleep refused from before the bring-up on, and after the session too
+                      // (Session::allow_link_sleep). For a computer whose port or hub loses the idle adapter; a phone
+                      // pays for it from its battery for as long as the adapter is plugged in.
   int sys_fd = -1;    // >= 0: an already-open usbfs fd (Android UsbDeviceConnection.getFileDescriptor()),
                       // wrapped with libusb_wrap_sys_device instead of scanning the bus (bus/port unused; the
                       // device must still match vid/pid; no USB reset, whatever `reset` says). The caller keeps the
@@ -107,16 +112,28 @@ public:
   // 3.8 dB once seen came from a live-hop replica, not from FastRetune); the level settles within about
   // 2 ms of a hop. The 8822C/E path is not measured: Receiver uses this on the 8822B only.
   void hop(int channel, int bw, int offset);
-  // USB 3 link sleep (U1 / U2) on a SuperSpeed 8822B: refused by open(), allowed again by the destructor. A reset of
-  // the USB port allows it too, so the Receiver refuses it again after a fault. Nothing on other chips or at USB 2.
-  // Only between stream runs; throws UsbError.
+  // USB 3 link sleep (U1 / U2) on a SuperSpeed 8822B: refused by open(), allowed again by the destructor (unless
+  // OpenOpts::link_awake). A reset of the USB port allows it too, so the Receiver refuses it again after a fault.
+  // Nothing on other chips or at USB 2. Only between stream runs; throws UsbError.
   void allow_link_sleep(bool allow);
+  // Whether the USB port was reset since the sleep was last refused: a reset sets the bits that refusing it clears, also on
+  // hosts that never ask for the sleep. allow_link_sleep() of either kind wipes that out: ask first, or use
+  // refuse_link_sleep(). False where nothing is known: other chips, USB 2, after ignore_port_resets(). One register
+  // read; only between stream runs; throws UsbError.
+  bool port_reset();
+  // After a fault: refuse the sleep again. Returns port_reset() as it was; the next hop() is then a full tune.
+  bool refuse_link_sleep();
+  // The bits come back here without a reset (fpvDROID saw it on a Galaxy S24 Ultra with an Archer T4U v3, 27 ms after they
+  // were cleared): port_reset() is false from now on in this session. The sleep is refused as before.
+  void ignore_port_resets();
 
 private:
   Logger_t _log;
   devourer::DeviceSession _s;
   std::unique_ptr<Reg> _reg;
   bool _ss = false;
+  bool _link_awake = false; // as opened (OpenOpts::link_awake)
+  bool _resets_told = false; // 0xFF08 tells of port resets (port_reset())
   std::string _chip;
   std::string _mac;
   int _bw = -1, _offset = -1; // as last tuned (-1: unknown, after a tune that failed part-way)

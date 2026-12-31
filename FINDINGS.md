@@ -954,6 +954,19 @@ One unit, desktop, USB 3 and USB 2 alike (`wsdr_probe shipbench`, 200 reps each)
   0.12-0.16 s either way. This xHC never asks for sleep, so there was nothing stale to gain here; fpvDROID saw
   ~600 stale banks in runs of five resets on an LG G7+ with the bits left set, 0-1 with them cleared. Not covered: a
   reset during a retune that fails nothing (no fault, so nothing is refused again until the next one).
+- **A port reset told from a bad stream** (2026-12-31, after fpvDROID's patch; `evidence/port-reset/`). The two bits
+  that a reset sets are read before they are cleared (`Session::port_reset`, `refuse_link_sleep`): the Receiver
+  counts such faults (`RxStatus::port_resets`) and tunes again in full, since a register write may be lost with the
+  reset. MEASURED on an 8812BU here at 40 MS/s: four USBDEVFS_RESETs under the stream, 4 restarts, 4 port resets, the
+  bits clear after each, 0 stale banks. Where the bits come back without a reset (fpvDROID: a Galaxy S24 Ultra with an
+  Archer T4U v3, 27 ms after they were cleared) they tell nothing, and `ignore_port_resets` ends the count for the
+  session: with the bits set by hand every 5 ms, two resets gave 2 restarts, 1 port reset and one line in the log.
+- **The sleep refused for good, if the caller asks** (`OpenOpts::link_awake`, `Receiver::keep_link_awake`; off by
+  default). From before the bring-up on, and after the session. For a computer whose idle adapter falls off the bus:
+  fpvDROID saw that behind two hubs of a Windows 11 PC, 90 to 120 times a minute, 1 opening of 31 through and 40 of
+  44 with the sleep refused. Here only the bits were looked at, 0xFF08 after a session: 0x19 by default, 0x01 with
+  it. This PC's port never asks for sleep, so the gain is fpvDROID's measurement, not ours. A phone pays for it from its battery
+  (above).
 - **Not the RX-DMA stall.** With U1 flapping (before the change) there was no stall in 120 s at 20 MS/s or at
   5 MS/s on a port that does not stall. Not run: the 8822C and the 8812EU (the register is not checked there, so
   they are left alone).
