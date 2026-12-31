@@ -65,7 +65,7 @@ radxa-pkg/aic8800 dd2afa18bc with the patch. Default clock governors.
 
 Not tried: a picture, weak signals, gain by hand, long runs.
 
-## Tuning past the driver's channel list (2026-12-31: any MHz of 5605 to 5950 and hops in a stream work; two earlier ways brought the chip or the board down)
+## Tuning past the driver's channel list (2026-12-31: any MHz of 5000 to 5950 and hops in a stream work; two earlier ways brought the chip or the board down)
 
 Read from the firmware (`fmacfw_8800d80_u02.bin`, loaded at 0x120000; how sure in brackets):
 
@@ -174,6 +174,16 @@ host around it needed 356 to 368 us for a half, which lasts 351 us at that rate.
   the interrupt work received the next one into the same slot. Now only the interrupt work writes the ring, from the first
   packet on. 10 starts of 10 whole at each rate.
 
-Not tried: another part of the band than 5605 to 5950 MHz by the program (2.4 GHz and the two lower 5 GHz parts only through `iw`
-and its listed channels), a crossing between parts (what hung the chip), a channel with Wi-Fi traffic (how long the MAC then
-needs to come to rest: 0 to 1 us here, a stream waits 1 ms at most and then refuses), the limits above 5950, the gain.
+The two lower parts of 5 GHz (5000 to 5334, 5335 to 5604) behave the same, measured with the merged build:
+
+- `wsdr_aic8800 rate` at 5180, 5250, 5300, 5310, 5334, 5335, 5400, 5500, 5560 and 5604: MHz / 250 at each (20.72000 to 22.41600
+  MS/s).
+- `wsdr_aic8800 hop 5180 5320 2`, `hop 5340 5600 2`, and over the places where the synthesizer's reference changes, `hop 5260 5280 2`
+  and `hop 5640 5660 2`: 9 of 9 hops seen in each, no packet wrong, nothing lost elsewhere, tuned in 0.14 to 0.15 ms.
+- Right place: a Wi-Fi camera on channel 60 (5300 MHz, 20 MHz wide, on all the time) fills -8.86 to +8.88 MHz from 5300; from
+  5308 its upper edge is at +0.89 MHz, from 5292 its lower edge at -1 (`wsdr_aic8800 rec MHZ 0.4 FILE`, average spectra). After a
+  hop onto it (`rec 5200 0.8 FILE 5300`) the first 100 blocks show the same -8.86 to +8.88.
+- With that camera's traffic on the channel the MAC still came to rest in 1 us.
+
+Not tried: 2.4 GHz by the program (only through `iw` and its listed channels), a crossing between parts (what hung the chip),
+the limits below 5000 and above 5950, the gain.
