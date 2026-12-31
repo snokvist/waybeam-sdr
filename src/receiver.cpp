@@ -291,7 +291,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int bus, const std:
   _caps.gain_max = gain_max(cu);
   _hw_channel = centre;
   _hw_width = o.bw;
-  _warm = false;
+  _warm = _retune = false;
   _gen = g_gen_max.load(); // (the first run is numbered above every earlier one)
   _s = std::move(s);
   // USB 2: the fastest rate whose bank period holds the time a bank takes to ship on this link, as a short
@@ -516,7 +516,6 @@ void Receiver::worker() {
   uint32_t fault_cfg = 0;    // the settings generation of the run that faulted
   unsigned short_depth = 0; // the last shortfall of posted transfers reported
   bool stall_seen = false;  // a run of this worker met the RX-DMA stall (StreamCfg::rxdma_pulse_us, below)
-  bool retune = false;        // the port was reset: tune again, the channel being the same (_hw_channel stays: reopen() takes it)
   bool reset_counted = false; // the last fault is in _st.port_resets
   // After a fault, with the chip answering: it may have been the kernel resetting the USB port, after which the chip
   // accepts link sleep again (Session::allow_link_sleep). A re-open refuses it too; the restarts and retunes in place
@@ -527,7 +526,7 @@ void Receiver::worker() {
       reset_counted = _s->refuse_link_sleep();
     } catch (const UsbError &) { // (it has failed again: asked once more before the next tune)
     }
-    retune |= reset_counted;
+    _retune |= reset_counted;
     return reset_counted;
   };
   const auto open_anew = [&](const char *after) { // in place; false: it failed, and the state says so
@@ -612,15 +611,18 @@ void Receiver::worker() {
     const double fs = rate_of(cur.rate_sel);
     const double centre = centre_of(ch);
     try {
-      if (consecutive_faults > 0 && _s->refuse_link_sleep()) { // (again, or not found out at the fault)
-        retune = true;
-        if (!reset_counted) {
+      // Asked before a run too: the port may have been reset while stopped, or as a settings change ended the last run.
+      // (Not where a tune follows anyway and nothing failed: it is asked after that one.) After a fault it is counted, if
+      // the fault was not: found this late, last_fault does not say so, and it may have come after the fault.
+      if ((consecutive_faults > 0 || (ch == _hw_channel && width == _hw_width)) && _s->refuse_link_sleep()) {
+        _retune = true;
+        if (consecutive_faults > 0 && !reset_counted) {
           std::lock_guard<std::mutex> l(_m);
           _st.port_resets++;
+          reset_counted = true;
         }
-        reset_counted = true;
       }
-      if (retune || ch != _hw_channel || width != _hw_width) {
+      if (_retune || ch != _hw_channel || width != _hw_width) {
         const Primary p = primary_for(ch, width);
         if (step >= 0 && !_caps.cu && _hw_channel) // a sweep step on the 8822B: FastRetune where it applies (not from a channel that is not known)
           _s->hop(p.channel, width, p.offset);
@@ -635,7 +637,7 @@ void Receiver::worker() {
         }
         _hw_channel = ch;
         _hw_width = width;
-        retune = false;
+        _retune = false;
       }
     } catch (const std::exception &e) {
       _hw_channel = 0; // devourer may have half-programmed the new channel: tune again next time

@@ -441,6 +441,8 @@ private:
   int _hw_channel = 0, _hw_width = 20;
   double _limit_fs = 0;
   bool _link_awake = false; // keep_link_awake()
+  bool _retune = false; // (worker; kept from one worker to the next) the USB port was reset: tune again though the channel is
+                        // the same (_hw_channel stays: reopen() takes it)
   std::vector<double> _sweep; // under _m: the sweep's centres (empty: none)
   double _dwell_s = 0, _gap_s = 0;
   SweepGrid _grid;
