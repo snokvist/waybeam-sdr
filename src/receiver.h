@@ -39,6 +39,7 @@
 namespace wsdr {
 
 struct MtCard; // mt_card.h
+class Aic8800Rx; // aic8800.h
 
 // kPid8812bu/cu/eu, jaguar3_pid() and the OEM alias table: session.h
 
@@ -363,6 +364,8 @@ public:
     if (mt_pid(_caps.pid) ? !(_caps.folds20 && s.rate_sel == 2 && !mt_one_chain(s))
                           : s.rate_sel != 4 || (_caps.cu && (_caps.min_rate_sel > 4 || channel_for(s.freq, 80) < 7)))
       s.folds = false;
+    if (_caps.pid == kPidAic8800)
+      s.folds = false;
     s.rate_sel = std::clamp(s.rate_sel, lowest_rate_sel(s), _caps.max_rate_sel);
     s.gain_db = std::clamp(s.gain_db, 0.0, _caps.gain_max);
     return s;
@@ -403,6 +406,7 @@ public:
   static int igi_for(double db, bool cu);
   static double gain_step(bool cu) { return cu ? 1.0 : 0.95; }
   static double gain_of(int igi, bool cu) { return (0x50 - igi) * gain_step(cu); } // the gain an IGI gives
+  static unsigned aic_gain(double db) { return 6 + static_cast<unsigned>(std::lround(std::clamp(db, 0.0, 54.0) / 6)); } // AIC8800D80: Aic8800Config::gain, 6..15 (below 6 it hears next to nothing)
   static double gain_max(bool cu) { return gain_of(0x1C, cu); }
 
 private:
@@ -413,7 +417,10 @@ private:
   OpenOpts _oo; // as opened (bus/port of the device that came up), for reopen()
   // The stream run for these settings follows _live_igi (StreamCfg::live_igi).
   // Not in a sweep: a step's banks keep one gain, as a set() restarts the step. Not on the 8812EU: not tried.
+  // Nor on the AIC8800D80: its worker takes another gain in the stream as it does a hop, by the change of settings.
   bool live_gain(const RxSettings &x, bool sweeping) const {
+    if (_aic)
+      return false;
     if (_mt)
       return _mt_live && !x.agc && !sweeping && x.rate_sel >= _caps.fastest(x);
     return _caps.pid != kPid8812eu && !x.agc && x.rate_sel >= _caps.fastest(x) && !sweeping;
@@ -425,6 +432,10 @@ private:
   void mt_opened();
   void mt_worker();
   std::unique_ptr<MtCard> _mt;
+  // AIC8800D80 (receiver_aic8800.cpp): tuned to whole MHz, not to the 5 MHz raster
+  void aic_open();
+  void aic_worker();
+  std::unique_ptr<Aic8800Rx> _aic;
   bool _mt_vfio = false; // a PCIe card without the kernel module
 
   Logger_t _log;

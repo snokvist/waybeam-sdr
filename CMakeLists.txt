@@ -91,6 +91,9 @@ add_library(wsdrcore STATIC src/rtlreg.cpp src/session.cpp src/la88xx.cpp src/cp
             src/vtx.cpp src/ntsc_compose.cpp)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(wsdrcore PRIVATE src/cyw43.cpp) # the CYW43439 on SDIO (cypress/)
+  target_sources(wsdrcore PRIVATE src/aic8800.cpp src/receiver_aic8800.cpp) # the AIC8800D80 on SDIO (aic8800/)
+else()
+  target_sources(wsdrcore PRIVATE src/receiver_no_aic8800.cpp)
 endif()
 target_include_directories(wsdrcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src ${DEVOURER_DIR}/examples/common
                            ${WSDR_FW_OUT})
@@ -170,11 +173,16 @@ add_executable(gain_track_test src/gain_track_test.cpp) # offline: which gain a 
 target_include_directories(gain_track_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_executable(mt_words_test src/mt_words_test.cpp) # offline: the MediaTek cards' words into banks
 target_include_directories(mt_words_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_executable(aic8800_unpack_test src/aic8800_unpack_test.cpp) # offline: the AIC8800D80's 4+4 bits to 8-bit I Q
+target_include_directories(aic8800_unpack_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_executable(iqdsp_test src/iqdsp_test.cpp)
 target_link_libraries(iqdsp_test iqdsp)
 
 add_executable(wsdr_cyw43 src/wsdr_cyw43.cpp) # the CYW43439: record, test the stream (cypress/)
 target_link_libraries(wsdr_cyw43 wsdrcore Threads::Threads)
+
+add_executable(wsdr_aic8800 src/wsdr_aic8800.cpp) # the AIC8800D80: record, test the stream (aic8800/)
+target_link_libraries(wsdr_aic8800 wsdrcore Threads::Threads)
 
 add_executable(wsdr_tcp src/wsdr_tcp.cpp)
 target_link_libraries(wsdr_tcp wsdrcore iqdsp Threads::Threads)

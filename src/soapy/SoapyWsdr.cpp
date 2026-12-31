@@ -339,6 +339,8 @@ public:
   SoapySDR::Kwargs getHardwareInfo() const override {
     if (mt())
       return {{"chip", _caps.chip}, {"link", link()}, {"path", "chain 0 (ch 0), chain 1 (ch 1); both at once up to 40 MS/s"}};
+    if (aic())
+      return {{"chip", _caps.chip}, {"link", link()}, {"path", "one antenna"}};
     return {{"chip", _caps.chip}, {"link", link()},
             {"path", std::string("A (ch 0), B (ch 1)") + (_caps.cu ? "" : "; B leads A by ~146 ns")},
             {"source", "LA ring, C2H bank streamer"}};
@@ -697,6 +699,8 @@ public:
         v.emplace_back(b.lo * 1e6, b.hi * 1e6);
       return v;
     }
+    if (_caps.pid == kPidAic8800)
+      return {SoapySDR::Range(2.350e9, 2.850e9), SoapySDR::Range(4.850e9, 6.150e9)};
     if (_caps.pid == kPid8812eu) // no 2.4 GHz front end on the 8812EU board (it tunes there, but streams the ADC floor)
       return {SoapySDR::Range(5.080e9, 6.165e9)};
     return {SoapySDR::Range(2.400e9, 2.500e9), SoapySDR::Range(5.080e9, 6.165e9)};
@@ -876,7 +880,8 @@ private:
                    : r.end == 7 ? "; the transmitter went off" : r.end == 0 ? "; the card failed and may still transmit: close the program, or run sdr-down.sh with the kernel module" : "; cut off");
     return failed ? SOAPY_SDR_STREAM_ERROR : lost ? SOAPY_SDR_UNDERFLOW : 0;
   }
-  const char *link() const { return mt() ? "PCIe" : _caps.superspeed ? "USB 3" : "USB 2"; }
+  const char *link() const { return mt() ? "PCIe" : aic() ? "SDIO" : _caps.superspeed ? "USB 3" : "USB 2"; }
+  bool aic() const { return _caps.pid == kPidAic8800; }
   size_t nch() const { return static_cast<size_t>(_caps.paths); } // A and B (8812BU: LA dma_type 4)
 
   // The Receiver applies a change between stream runs, or while streaming when the hardware stays as
@@ -897,7 +902,7 @@ private:
     _rx.set(s);
     const RxSettings n = _rx.settings(); // (as the hardware takes it)
     const double fs = Receiver::rate_of(n.rate_sel), shift = n.freq - Receiver::centre_for(n, _caps.cu, mt());
-    if (std::abs(shift) > 0.05 * fs && (n.freq != _warned.freq || n.rate_sel != _warned.rate_sel ||
+    if (!aic() && std::abs(shift) > 0.05 * fs && (n.freq != _warned.freq || n.rate_sel != _warned.rate_sel ||
                                         Receiver::centre_for(n, _caps.cu, mt()) != Receiver::centre_for(_warned, _caps.cu, mt())))
       SoapySDR::logf(SOAPY_SDR_WARNING, "wsdr: %.3f MHz is %.0f kHz from the nearest centre; the band edge on that "
                      "side is aliased%s", n.freq / 1e6, shift / 1e3,
@@ -1017,6 +1022,9 @@ SoapySDR::KwargsList find_wsdr(const SoapySDR::Kwargs &args) {
     if (fits(args, k))
       out.push_back(k);
   };
+  if (const SoapySDR::Kwargs k{{"driver", "wsdr"}, {"label", "AIC8800D80 :: SDIO, receiver mode"}, {"pid", "0x0082"}, {"serial", "AIC8800D80"}};
+      ::access("/dev/aiciq", F_OK) == 0 && !args.count("bus") && !args.count("port") && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == kPidAic8800) && fits(args, k))
+    out.push_back(k);
   const uint16_t card = mt_card_pid();
   if (card && (!args.count("pid") || std::stoul(args.at("pid"), nullptr, 0) == card))
     add(card, " :: PCIe, SDR mode");

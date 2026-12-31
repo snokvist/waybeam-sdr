@@ -1,0 +1,426 @@
+# AIC8800D80: findings
+
+One Radxa Zero 3W (in an Eachine ground), 2026-12-31: chip rev 7, SDIO at 148.5 MHz x 4 bits, kernel 6.1.84 (Radxa's), the driver of
+radxa-pkg/aic8800 dd2afa18bc with the patch. Default clock governors.
+
+- **20.0000 or 40.0000 MS/s at any frequency** (`wsdr_aic8800 rate 5658`, `--fast rate 2437`): the recorder on the receiver's own clock.
+  Found last, so most of what follows was measured on the converter's clock: next section.
+- **Packets have 61 blocks (30976 samples) now, had 46 (23040)**: measurements below that name 46 blocks, 8 places or 23040 samples are from
+  before. At 40 MS/s beside four memory copiers that took the loss from 13 to 15 % to next to nothing: "Larger packets".
+- **The stream** (`test`: numbers in place of samples, so the way from the chip to the program, not the recorder): 22.64 MS/s: 0 lost in
+  10 s idle and in 18 s with four processes copying memory. 45.28 MS/s: 0 lost in 10 s idle; 206 of 815 million samples with those
+  processes. "late 0" in all: the chip kept up with its ring. Without henkwiedig's kernel patch (SDIO work at high priority). 8 of 8
+  restarts whole.
+- **CPU** (`tools/cpu.sh 5 ./wsdr_aic8800 test 5660 8`: all the time the four cores were not idle, in % of one, clock held at 1.8 GHz,
+  22.64 MS/s): **68 % at first, 15 % now.** At first the driver asked the chip for a packet every 10 to 20 us, 22 times a packet,
+  each an interrupt and two thread switches: 24,000 interrupts and 42,000 switches a second, its thread at 46 %. Now a packet says
+  how long one takes and whether the chip had more already, and the driver sleeps until the next is due: one question a packet,
+  2950 interrupts and 5900 switches a second, its thread at 6 %. The program reads the packets where the driver received them
+  (`mmap`): 5.3 % before, 3.5 % now; 4.1 % with `rec` to /dev/null, which unpacks to 8 bits (NEON). 20 s with the four processes
+  copying memory: 0 lost. A stream right after another, 10 of 10 (1.6 s each): 0 lost, and none began with the last one's packets,
+  which had happened: a packet carries its stream's number now. (Later the board ran more of its own programs: 3.7 % with
+  `cpu.sh 5 sleep 8`, and 17.3 % with the stream, the driver's thread at 6.3 % and the program at 3.5 % as before.)
+- **A stop takes about 20 ms, 0.6 s before.** The driver sends the chip one message past the commands' queue (a "write memory", which
+  this firmware answers and does not do on SDIO: its handler at 0x15276c); the program sees bit 0x100 of the SDIO part's status
+  (0x4024001c) and ends, and the firmware takes the message after. Which bit: by sending one and looking; 0x400, which the
+  handler's code suggested first, is not it. The chip sent for 3.02 s in a `test` of 3 s (3.31 s before), `test 5660 1.6` ten times
+  took 19.1 s, all whole. Nobody reading for 0.2 s still ends the program, and the driver falls back to that if packets go on
+  100 ms after it asked (seen to work, with the wrong bit). The driver's receiving thread gives the bus away while it sleeps, and
+  for 0.1 ms when another waits and there is no time to sleep: at the double rate the message never got the bus without that.
+- **The double rate with busy cores is a matter of memory traffic, not of CPU** (`test 5660 20 --half`, 906 million samples; the
+  old build and this one by turns in the same minutes):
+
+  | four processes that | old build, lost | this one, lost |
+  |---|---|---|
+  | nothing (idle; 10 s) | 0 (but it began with two packets of the stream before) | 0 |
+  | count in a loop (`spin.py`: no memory traffic) | 0 | 0 |
+  | copy 8 MB to and fro between two buffers they keep | 224 million | 218 million |
+  | copy 8 MB into new memory each time (the load used before) | 231 and 233 million | 223, 226, 228 and 229 million |
+
+  So a quarter is lost whenever four cores fill the memory bus, with any transport: at that rate both builds read packet after
+  packet without a pause, and the chip drops what the host does not take (`dropped`), the driver's ring nothing. Guessed: the
+  SDIO host's own DMA waits for the bus. At 22.64 MS/s the same loads lose nothing.
+- **Tried and left out.** Packets of 92 blocks (half the transfers): the chip never answered the start (guessed: its SDIO part
+  takes no length of 0x8000 or more; 61 blocks, just under it, work: see "Larger packets"). Reading a packet that the chip said it had, without asking
+  first: one read failed at a stop, the chip hung, and the kernel fell over. A read that fails must never happen.
+- **A chip that hangs took the kernel with it, through the vendor's driver**: after "cmd timed-out" its `cmd_mgr_queue()` unlocks
+  a lock it does not hold ("BUG: spinlock already unlocked", then "scheduling while atomic", once an oops). The patch mends that
+  line: the next command fails (EIO), and `sdr-up.sh` brings the chip back. Seen twice before the fix; not provoked again
+  after it.
+- **90 s** (`test 5660 90`): 88434 packets, 0 lost.
+- **Watchdogs: nothing to feed** (AVATAR-SBC-VRX had to feed two on the USB build). Read from the firmware: it has one timer
+  module, for 0x40103000 here (the word at 0x1822d0 is 1; else 0x40104000), started at 0x134a98 with 16 s from the settings at
+  0x16fb48. The main loop (0x1368a0) stops it for good unless byte 3 of those settings is set (0x134b24 clears bit 1 of its control
+  word; the same call pauses it before every sleep) and feeds it only then; it sets that byte only for interface type 2 (byte
+  0x16fb94). Read from the chip while it was Wi-Fi: byte 3 is 0 and the type 1; 0x40103000: load and value 0x80000, standing
+  still, control 1. **0x40104000 does count down**, 32768 a second from about 1220 s at power-on, control 2, which nothing in the
+  firmware touches; the reset switches of both (0x4050014c, set by the firmware only if byte 6 of the settings is 1) read 0, and
+  its interrupt is not enabled. So it runs out 20 minutes after every power-on in normal Wi-Fi use too, and it counts on during a
+  stream (seen over the 90 s). A stream of 21 minutes over that moment, past the 1220 s: 1288290 packets of real samples at
+  5843 MHz, 0 lost, late 0.
+- **Switch:** Wi-Fi and back 10 times of 10, some 10 s a round. udev loads the installed driver as the chip appears: a blacklist in
+  /run, and `udevadm control --reload`, or it is not seen in time.
+- **What is heard:** a 9 MHz wide digital signal at 5300 MHz, and one at 5760 MHz seen from three centres at its right place, with no
+  mirror image: I, Q and their order are right. The noise falls by about 14 dB from the middle to 23 MHz off.
+
+A picture: 1.6 s of an analog transmitter nearby (5843 MHz, PAL, 23.372 MS/s, resampled to 20 MS/s), decoded on a PC with
+fpvDROID's decoder: 76 pictures, 98 % of the lines in sync. A long run: 21 minutes of real samples at 5843 MHz, 0 lost.
+
+Not tried: weak signals and range, gain by hand, a decoder on the board itself.
+
+## The clock the samples are taken with (2026-12-31, late evening)
+
+The low nibble of 0x4034202c chooses the recorder's clock. The firmware's own test dump (0x124830) sets 2 for "adc in" (source
+`f00010`) and 0 for the taps behind the rate converter (`f10010` and on). This program used 2 at first.
+
+- **2, the converter's clock: the carrier / 250 at 5 GHz, / 235 at 2.4 GHz** (22.64000 MS/s at 5660 MHz, twice that with rate 0x40), samples in
+  offset binary. The divider is a field of its own: 0x40344070 bits 13 to 21, 25 at 5 GHz and 47 at 2.4 (0x121848, 0x121580); the rate is
+  the carrier / (10 x divider) at 5 GHz, / (5 x divider) with rate 0x40. Measured at 5658 MHz with the field changed as the firmware does it (one
+  store, MAC idle), over 8 lengths of time: 47 and 0x40: 24.0766, 42 and 0x40: 26.9429, 24 and 0x60: 23.5750 MS/s, all as
+  calculated. A stream with 42 (27.8 MS/s at 5843 MHz): whole, also with four processes copying memory. Not in the program: a way to 27 MS/s if
+  40 is once too much for the host.
+- **0, the receiver's own clock: 80 MS/s, every fourth or second taken: 20.0000 and 40.0000 MS/s**, the same at 5658, 5843 and 2437 MHz, from
+  all five taps (`f10010`, `11f10010`, `22f10010`, `33f10010`, `44f10010`). In use now. The samples are in **two's complement**: taken for offset
+  binary they are at both ends of the scale, which looked like "over full scale" here for a day.
+- **As good as the converter's**: a PAL transmitter nearby (5843 MHz), 0.3 s each, 4 bits: noise floor -56.6 dB against -56.8, envelope
+  0.11 to 0.15 of its mean in both. 1.6 s at each rate, decoded on a PC by fpvDROID's decoder with no conversion of the rate: 76
+  pictures each, 98 and 97 % of the lines in sync. AVATAR-SBC-VRX saw full-scale spikes from one of three moments of the start: none in 24 starts at 20
+  and 12 at 40 MS/s. Its samples 6.25 ns late were not looked for.
+- `pack()` turns the sign bit for it: 361 us a half in place of 327. A half lasts 819 us at 20 MS/s, 410 at 40.
+- 20 MS/s with four processes copying memory: 0 lost in 6 s. 40: 0 lost in 6 s idle, 43 million of 280 million samples lost with them (7 s): the memory traffic, as below.
+
+## Tuning past the driver's channel list (2026-12-31: any MHz of 2350 to 2850 and 4850 to 6150, and hops in a stream; two earlier ways brought the chip or the board down)
+
+Read from the firmware (`fmacfw_8800d80_u02.bin`, loaded at 0x120000; how sure in brackets):
+
+- `0x12321c` is `phy_set_channel(struct mac_chan_op *, index)`, `0x1226e0` the `phy_hw_set_channel` under it, which takes the frequency in MHz
+  as a number, no channel list (sure: its name is in the image, and the handler of MM_SET_CHANNEL_REQ, message 0x10, calls it).
+- The synthesizer: `0x40342010` = MHz / (1.25 x ref) x 2^22, ref = 280 or 320 (a clock of 40 MHz x 7 or x 8, chosen by the frequency: x 8 at
+  5270..5320 and 5550..5650 MHz); `0x4034201c` bits 13..29 = MHz / 2.5; `0x40342184` bit 0 starts it (likely: the values read back fit).
+  The step is 83 or 95 Hz, so finer than 1 MHz is there for direct writes.
+- The firmware changes a channel only with the MAC idle (`0x40320038`, next state in bits 4..7, current in 0..3; `0x14d874` asks for idle).
+- Receive gain tables: `0x1237dc(0, start, count, words)` copies 5 words an entry to `0x40346000 + 32 x start`, `(1, ...)` 3 words to
+  `0x40346c00 + 16 x start`; 5 GHz loads start 32, 48, 64 from the pointers at `0x16e6d8` (likely; nothing of it tried).
+
+Measured, by a call of `0x12321c` from a program on the chip, MAC active, after `iw ... set freq 5660`:
+
+- **5645, 5658, 5843 and 5945 MHz: tuned in 0.15 ms**, and the measured rate follows: 22.58000, 22.63200, 23.37200, 23.78000 MS/s, the carrier / 250
+  each. (5658 and 5843 are refused by `iw`.)
+- **2.4 GHz: the rate is the carrier / 235**: 10.3702 MS/s at 2437 MHz, where the firmware stands after `sdr-up.sh`.
+- **5180 MHz from 5945 that way: the call took 66 ms and the chip no longer answered on SDIO.** The driver's command timeout then tripped
+  two kernel warnings of its own ("spinlock already unlocked", "scheduling while atomic"); `sdr-up.sh` brought the chip back. Why is not
+  known: the firmware does this with the MAC idle, and below 5604 MHz other gain tables are loaded.
+- **MM_SET_CHANNEL_REQ sent to the firmware from the chip program (2437 to 5843 MHz, straight after `sdr-up.sh`): the board vanished from
+  the network** 0.2 ms after the call's answer and did not come back by itself (6 minutes). Why is not known.
+
+What the firmware's own change of channel does, read from its code after the two failures (`iw ... set freq` on a monitor
+interface: ME_CONFIG_MONITOR_REQ at `0x155980` sends the MM task message 0x3b, handled at `0x149758` under the wrapper `0x14497c`):
+
+- The wrapper takes such a message only with the MAC idle: active, it notes the MAC's state, asks for idle (`0x14d874`), and the message
+  waits for the "idle" interrupt (bit 2 at `0x4032806c`, acknowledged at `0x40328070`). After the handler it writes the old state back.
+  My direct calls left this out. The message of the second failure went through it.
+- The handler empties the receive queue, calls `phy_set_channel`, sets the transmit power. Nothing else.
+- Inside `phy_set_channel`, by the frequency: at 5 GHz three parts, to 5334, to 5604 and above; on entering another one `0x123870` loads
+  three other receive gain tables, and for that switches the tables' memory over (`0x40344094`). 5180 from 5945 did this with the
+  receiver running, the four that worked stayed in one part. Likely the cause of the first failure: AVATAR-SBC-VRX reports the same
+  of a gain table written while the recorder runs. Not shown.
+- The second failure is not explained by the firmware's code: by the reading above the message was handled as any other. Its change went
+  from 2.4 to 5 GHz, with clocks switched over (`0x40509000`), and the host was writing to the chip at that moment, which after `iw` it
+  does not do for some ms. Whether the chip disturbed the bus and the host's controller then hung, or which driver build was loaded,
+  is not known.
+- The firmware's "interrupts off" (`0x14fce8`; the same lines in over a hundred places) counts its depth at `0x1822d8` and turns them ON at depth 0, also where
+  they were off before: a program that has them off must raise that count around any call into the firmware.
+
+Built from that, and measured on the board the same evening (an analog VTX on 5843 MHz, PAL): `tune()` in `stream.c` makes the
+MAC idle by the same register, calls `phy_set_channel`, puts the state back (at first only within the part of the band the firmware was in; since the measurements further down, anywhere).
+`Aic8800Rx` does it at every start, after `iw` has gone to a listed channel of the band, and `hop_now()` in a running stream. A packet's header says its MHz and how many tunes came before it.
+
+- Right place: the VTX's peak is at -1.35 MHz from 5843, at +6.64 from 5835 and at -8.35 from 5850 (`wsdr_aic8800 rec MHZ 1 FILE`,
+  4096-point spectra of each); the rate is carrier/250 at each (`wsdr_aic8800 rate 5658`, `5843`, `5945`: 22.63200, 23.37200,
+  23.78000 MS/s).
+- In a stream (`wsdr_aic8800 hop 5745 5843 3`): 14 hops asked, 14 seen, no packet wrong, nothing lost elsewhere. The chip: MAC idle
+  in 0 to 1 us, tuned after 0.14 to 0.15 ms, a hole of 17335 samples (0.75 ms: the recorder's stop and start, the tune, the
+  arithmetic) between the last sample of the old frequency and the first of the new one. From the asking to the first block of
+  the new frequency in the host: 8.3 ms on average, 9.3 at worst. Most of that is the host's: six bytes, each a write of its own
+  and 0.1 ms, then 2 ms in which the driver keeps the bus (nothing over SDIO while the chip's clocks change: a caution, not a
+  measured need), then a block of 1 ms to fill and fetch.
+- Settled at once: in a recording with a hop onto the VTX (`wsdr_aic8800 rec 5745 1 FILE 5843`) the first sample of the first
+  block after it has the level and the frequency of those a block later (level 57 of 127 from sample 0, frequency within the
+  video's own 1 MHz of swing), with 10 us of wait after `phy_set_channel` as with 1000. So what the synthesizer needs is inside
+  the 0.15 ms of that call.
+- The host's words: the SDIO function's register 2 ("interrupt to device"), whose bits the program reads at `0x40240120` (the
+  firmware's handler at `0x134054`, status bit 13). Bits 0, 2 and 3 stay there until the program takes them, bit 4 does NOT
+  arrive (measured: a first build with bit 4 as "a digit" saw 3, 7, 7, 6, 7, 3 and refused), bit 1 is the driver's own (its sleep
+  thread writes it). So five digits of base 6 as 1..6 and a 7 for "tune", a byte each.
+- After a hop the driver still thinks the chip is on the channel it set: `iw set freq` to that one does nothing, and a new stream
+  there would be on the hop's frequency with the wrong one in its headers (measured: the tune took 2 us, the signal stood where it
+  was). Hence the tune at every start.
+- A message would be the wider way (a word of chip memory each), and messages do arrive while the program runs (status bit 0x100,
+  what came at `0x402401a4` and `0x402401ac`); but taking one away from the firmware needs its receive queue handed back by hand
+  (`0x40240148`, a free list at `0x40240150`), which I could not make sure of by reading. So a message stays "the stream ends".
+
+## The double rate, and a chip that is late (2026-12-31, late evening)
+
+With real samples `--half` had never been whole, in any build: `wsdr_aic8800 --half rec 5843 2 FILE` gave 45.68 of 46.74 MS/s with
+"lost 0 samples in 0 gaps" while the chip counted itself late in nearly every half (5766 times in 2 s) and up to 47 ms behind,
+where its ring holds 0.7 ms. Count streams (`--half test`) looked whole: they did not pack, and `pack()` with the looks at the
+host around it needed 356 to 368 us for a half, which lasts 351 us at that rate.
+
+- **Late shows now, at either rate.** The recorder gets its half of the ring back when the other one is packed. If that is after
+  the recorder came to it, what the ring holds is not known: the program starts the recorder anew, as for a hop, drops the packet
+  it had begun and puts the next one's sample number where the recorder would be by the clock. So `Block::sample` has a gap, the
+  tool's "lost ... in ... gaps" and its exit status say it, and `Stats::late` counts them. Seen with a build that was late in
+  every half: no packet at all, late 282 times in 0.2 s.
+- **Such a stream could not be stopped** (the command timed out, 21:15): with no packet ever sent the driver sent no stop, and the
+  chip's "nobody reads" counted dropped packets, of which there were none. Now the chip ends when the host has taken no packet for
+  0.2 s, whether there were any: that stream ends by itself, the tool is back in 2.4 s.
+- **`test` packs too**: a count stream is a real one with a number in place of the first four of every 256 samples, so its time
+  on the chip is a real stream's (336 us a half against 333) and what it proves holds for samples. (All words numbered took half
+  as long again.)
+- **`pack()`**, the same bytes (`firmware/pack_test.py`: its machine code in an emulator against the plain meaning, every value of
+  a sample's top byte; and old against new on 51200 random samples): the loop unrolled 8 times in place of 16, with the end in a
+  register and one mask in place of two; the looks at the host (`service()`, `word()`) every 8 parts in place of every one, and
+  the status read once. A half was packed in 333 us on average, 340 at worst, where it was 356 to 368. Then the two words of 8
+  samples stored each by a single `str` as soon as it is made, in place of one `stmia` of both: **324 us on average, 328 at
+  worst** (330 in a `test`). The program was 3396 bytes then, where it had been 4036 of 4096 (3728 with what came later).
+- **Where the time goes** (cycles of 0x4032011c): `pack()` alone on a half with the recorder stopped: 77873 = 324.5 us = 38.0 for 8
+  samples, against 34.5 by count (9 for the load of 8 words, 22 to merge, clip and pack them, 3 for the store of 2 words, the
+  loop). With the recorder running: 326.5 us at the normal rate, 327.4 at the double one, so it does not wait for the recorder.
+  All the rest of a half is 8 us: a read of the SDIO part's status costs about 5 cycles more than one of RAM, the clocks
+  about 12, `service()` 39, `word()` 21. The same 64 words into other RAM, 256 times: again some 4 cycles more for 8 samples
+  than counted.
+- **Three ways to pack, and what that counter counts** (each twice, the same to the tick; a half, recorder stopped): as above
+  77874 ticks, 324.5 us; with the samples in r0 to r7 and 16-bit shifts, 48 bytes less: 78901, 328.8 us, slower; that with
+  the two single stores: **75827, 315.9 us**, 2.6 % less, and in a stream 3.5 % less at worst, which is what decides at the
+  double rate: taken. A loop with 16 more instructions takes 0.938 ticks more for each, 16-bit `adds` and 32-bit `uqadd8`
+  alike: the CPU's clock is 16/15 of that counter's (256 MHz if the counter's is 240, which the sample rates say). So in the
+  CPU's own cycles the loop takes 39.5 for 8 samples against 33.8 by count: the 6 too many are not the clock's, and not found.
+- **250 us a half is out of reach with these bytes**: to clip exactly takes 22 instructions for 8 samples, plus the transfers
+  (a search by hand through the saturating and packing instructions of this CPU, not a proof), which is 288 us by count and
+  316 on the chip. Less would mean other bytes: not tried, the normal rate is the standard and has half its time to spare.
+- **The double rate with real samples** (`--half rec 5843 30 /dev/null`, 46.74 MS/s), with the one store: idle 60853 packets,
+  0 lost, late 0, a half packed in 334 us, 340 at worst, of 351; `--half test`: 3 x 10 s whole, and 20 s with four processes
+  counting. With the two stores, 10 s each of `rec` and `test`: **0 lost, late 0, 325 us, 328 and 330 at worst, of 351: 6 % of
+  margin.** With four processes copying memory: late 0, but a quarter lost (249 of 934 million samples in 20 s, 10807 packets
+  that the host did not take in time: the memory traffic above; 122 of 467 million in 10 s with the two stores). The normal
+  rate with the same copiers: whole. Hops in a stream as before (`hop 5843 5700 3`: 14 of 14, 6.5 ms each, nothing lost elsewhere).
+- **The start at the double rate lost a packet, by the driver** (found by `test`: one gap, one packet wrong, in every run): the
+  first packets of a stream went through the driver's receive thread, and two that waited there were copied into the ring while
+  the interrupt work received the next one into the same slot. Now only the interrupt work writes the ring, from the first
+  packet on. 10 starts of 10 whole at each rate.
+
+Later the same evening, with sample numbers that also count what the recorder had taken and nobody got: `hop 5745 5843 3`, 14 of 14 hops,
+a hole of 21175 samples on average (0.9 ms), 6.5 ms from the asking to the first block, 7.5 at worst. The shorter holes above are most likely
+the same ones, counted without that.
+
+The two lower parts of 5 GHz (5000 to 5334, 5335 to 5604) behave the same, measured with the merged build:
+
+- `wsdr_aic8800 rate` at 5180, 5250, 5300, 5310, 5334, 5335, 5400, 5500, 5560 and 5604: MHz / 250 at each (20.72000 to 22.41600
+  MS/s).
+- `wsdr_aic8800 hop 5180 5320 2`, `hop 5340 5600 2`, and over the places where the synthesizer's reference changes, `hop 5260 5280 2`
+  and `hop 5640 5660 2`: 9 of 9 hops seen in each, no packet wrong, nothing lost elsewhere, tuned in 0.14 to 0.15 ms.
+- Right place: a Wi-Fi camera on channel 60 (5300 MHz, 20 MHz wide, on all the time) fills -8.86 to +8.88 MHz from 5300; from
+  5308 its upper edge is at +0.89 MHz, from 5292 its lower edge at -1 (`wsdr_aic8800 rec MHZ 0.4 FILE`, average spectra). After a
+  hop onto it (`rec 5200 0.8 FILE 5300`) the first 100 blocks show the same -8.86 to +8.88.
+- With that camera's traffic on the channel the MAC still came to rest in 1 us.
+
+Across the parts of 5 GHz the program tunes as well as within one, with the MAC idle as the firmware has it then; so the first
+hang (above) was the swap of the gain tables under a running MAC, or interrupts let in by the firmware's "on again":
+
+- Tune only, each frequency first reached by `iw` and then by the program from another part (5745 to 5500, 5500 to 5300, 5300 to
+  5843, 5945 to 5180, 5180 to 5600, 5600 to 5745): answered in 0.17 to 0.20 ms each; the RF block's registers the firmware's code
+  names (32 at `0x40344000`, the synthesizer's, the resampler's) are the same in both ways, the level of 0.3 s of samples as well
+  (41 and 40 of 127 at 5500, 33 and 31 at 5600, 29 and 29 at 5745), the rate is MHz / 250, a count stream after it is whole.
+- In a stream: `wsdr_aic8800 hop 5745 5500 2`, `hop 5500 5300 2`, `hop 5180 5945 2`, `hop 5250 5945 2`: 9 of 9 seen in each, tuned
+  in 0.18 ms. A hop from 5843 onto the camera on 5300 shows it from the first block, at -8.86 to +8.88 MHz.
+- On channel 36 with other people's Wi-Fi the MAC needed 6 and 106 us to come to rest, and once more than the 1 ms a stream
+  waits: that hop was refused (`Stats::refused`, error 2) and the stream went on where it was. A frame on the air can last 5 ms.
+
+2.4 GHz, within the band:
+
+- `wsdr_aic8800 rate` at 2400, 2412, 2425, 2437, 2450, 2462 and 2500: MHz / 235 at each (10.21275 MS/s at 2400, 10.63831 at
+  2500), to the fifth digit after some seconds; the single seconds scatter more there than at 5 GHz (10.618 to 10.649).
+- `hop 2412 2472 2` and `hop 2400 2500 2`: 9 of 9 seen, tuned in 0.13 ms.
+- Right place: a steady narrow line on the air shows at 2429.931, 2429.936 and 2429.933 MHz from 2437, 2422 and 2425
+  (`wsdr_aic8800 --half rec MHZ 0.3 FILE`, average spectra of 4096 points).
+- `iw` refuses 2484 (channel 14) here: the program goes there from 2437 like to any other frequency.
+
+From one band into the other, by the program as well:
+
+- Tune only (5745 to 2437, 2437 to 5300, 5300 to 2462, 2462 to 5843): answered in 0.13 ms towards 2.4 GHz and 0.18 to 0.20 towards
+  5 GHz; the same registers as by `iw` again, the rate is that of the new band (MHz / 235 or / 250), a count stream after is whole.
+- In a stream: `wsdr_aic8800 hop 5745 2437 2`, `hop 2462 5300 2`, `hop 2350 6150 2`: 9 of 9 seen in each. After a hop from 2437 the
+  camera on 5300 stands at -8.88 to +8.88 MHz, and from 5308 its upper edge at +0.89; after one from 5745 to 2433 the line of
+  2429.93 MHz is at 2429.934. The blocks after such a hop come at the other band's rate: `Block::mhz` says which.
+
+How far the synthesizer goes (one chip, at room temperature): the rate follows the carrier exactly while it locks, and says where
+the carrier stands when it does not. Tuned by a test build without limits, 20 MHz apart at the ends:
+
+| | locked from | to | beyond |
+|---|---|---|---|
+| 2.4 GHz band's path | 2320 | 2900 | at 2300 the carrier stays at 2313, at 3000 at 2906 |
+| 5 GHz band's path | 4820 | 6200 | at 4800 it stays at 4812, at 6220 at 6199 |
+
+`tune()` and `Aic8800Rx` take 2350 to 2850 and 4850 to 6150 MHz: some 30 MHz inside that at each end. The firmware's code has no
+table indexed by the frequency on this path (read: it chooses by thresholds, 2427 and 2442 or 2452 at 2.4 GHz, 5254, 5334, 5489,
+5574, 5604, 5654 and 5734 at 5 GHz, and the outermost choice holds beyond). No signal was there to look at outside the Wi-Fi
+bands: how well the board's front end receives there is not known, only that the receiver is tuned there.
+
+## Gain (2026-12-31)
+
+Read, with nothing written (30 reads 5 ms apart at each place): `0x4033b200` is what the AGC last chose, in dB: 50 with the
+camera on 5300 MHz, 90 on empty channels. `0x4033b20c` is a level in dBm as a signed byte: -47 there, -95 on the empty ones. Five
+RF registers move with it (`0x40344018`, `20`, `24`, `28`, `58`).
+
+Read from the firmware: its receive gain table has five groups of 16 entries, five words of RF settings each: two groups for
+2.4 GHz (`0x16e458`, `0x16e598`) and three for the three parts of 5 GHz (pointers at `0x16e6d8`, the last first). Its loader
+`0x1237dc(0, first entry, count, words)` puts them into the chip (at `0x40346000`, 32 bytes an entry; it takes a hardware lock at
+`0x40035248` and switches the table between the AGC and the CPU by `0x40344094`). A second table of three words an entry
+(`0x40346c00`) is made anew for each frequency: left alone.
+
+A fixed gain is entry N of each group in all 16 places of that group, by that loader, in `tune()` with the MAC idle and the
+recorder stopped: whatever the AGC picks is then the same gain. Automatic is the firmware's table again. Measured:
+
+- No hang in some 80 changes: at a start (`wsdr_aic8800 --gain N rec 5300 0.1 FILE`, N = 0..15 and back), in a stream
+  (`rec 5300 0.6 FILE 8`: a number under 256 in the place of MHZ2 is a gain), on 5300, 5600, 5745 and 2484 MHz.
+- The camera's bursts on 5300, median of the strongest tenth of stretches of 256 samples, in dB of full scale: -21.8 at 6, -13.6
+  at 7, -7.6 at 8, -3.6 at 9 (12 % of the samples clip there), flat on top from 11; under 6 nothing but the least code (-24.0).
+  The noise of an empty channel: -23.3, -16.1 and -10.9 at 13, 14 and 15 on 5600; -23.6, -20.5, -12.0 on 5745; at 2484 it comes
+  up from 11. So 4 to 8 dB a step where a step can be seen, not even. The AGC's own scale is 90 dB for the 16, 6 dB a step.
+- Automatic for comparison: bursts at -5.9 and the quiet between them at -13.6 (the AGC goes up between bursts); at 8 fixed the
+  bursts are at -7.6 and the quiet at the least code.
+- A fixed gain stays over hops, also into another part or band, where the firmware loads its table again (`tune()` puts it
+  back): `--gain 8 rec 5745 0.4 FILE 5300` and `--gain 8 rec 2437 0.4 FILE 5300` show bursts at -7.7 and the quiet at -24.0 after.
+- With a fixed gain the AGC still chooses, to no effect, and its dB (`Block::agc`) says nothing then.
+
+The samples have 4 + 4 bits, 24 dB from the least code to full scale: one signal shows three or four steps, no more. The steps
+0 to 5 and 10 to 12 are not measured: that takes a steady signal at several known levels.
+
+Not tried: a tune while the host fetches packets (the driver keeps the bus for 2 ms after it asks: with that gone and
+the chip waiting for the MAC while it goes on streaming, a hop would be faster and never refused).
+
+## pack() for two's complement samples, and what the chip's instructions cost (2026-12-31, night)
+
+On the receiver's own clock the samples are two's complement. The first `pack()` for that turned them into the old form (one
+`eor` for two samples) and clipped as before: 26 instructions for 8 samples, a half of the ring packed in 358 us in a stream.
+Now 24, and **333 us (335 at worst)**, the same bytes (`firmware/pack_test.py`; old against new in the emulator on 327680
+random samples). After it `test 5843 10` and `rec`, at 20 and at 40 MS/s: 0 lost, late 0; `hop 5843 5700 3`: 14 of 14.
+
+- A ring word is two signed 16-bit halves, so `ssat16 #14` clips I and Q of a sample at once, with one instruction where the
+  bytes of two samples took three; the level is then in two's complement, and one `eor` after the merge of 4 samples sets
+  that right. Doubling twice with `qadd8` after the merge of two samples clips as well, to the same count and the same time.
+- No two byte-wise instructions clip a signed byte to this level exactly, wherever in the byte and with whatever constants
+  (searched: saturating, halving and plain adds and subtractions both ways round, and the logic ones; operands the byte,
+  itself, a constant, the first result). So the turn to offset binary costs an instruction somewhere; here 2 for 8 samples.
+- What the instructions cost, each variant on a half of the ring with the recorder stopped, twice and the same to the tick
+  (ticks of 0x4032011c for 8 samples): the 26 instructions 41.0; the 24 with 2-byte `lsrs` and `str` among them 39.0;
+  **all of them 4 bytes long 38.0** (`lsr.w`, `str.w`, `ldmia.w`); the loads and stores alone 14.0, with two loads of 4 words
+  16.0; the 24 alone 27.9 (with `lsrs`). So: an instruction 1, a load of n words n + 2, a single store 2, and a cycle more
+  for 8 samples where 2-byte instructions are among the others. Both words stored by one `strd` or `stmia` at the end: 40.0;
+  two `str` one after the other: 39.0; the first store moved away from the load: no change. That accounts for all of the 38;
+  the "6 cycles too many" of the earlier version were the load and the stores, counted too low.
+
+## 40 MS/s while memory is being copied: where the host's time goes (2026-12-31, night)
+
+`--fast rec 5843 8 /dev/null` beside four processes that copy 8 MB to and fro loses 13 to 15 % (2037 gaps in 8 s): the chip
+drops packets that the host did not take, its 8 places full ("6" and "7" waiting in nearly every header). The chip is not late.
+
+- **A packet has 576 us at 40 MS/s, and a round of the driver takes 678 us then.** Counted in the driver (a patch with
+  counters, not kept): the read of the 46 blocks 538 us where it is 433 on an idle board, the status poll before it 73 where
+  it is 26, the rest of a round 67. The thread never sleeps then. On the wire the 23552 bytes are 317 us (148.5 MHz, 4 bits).
+- **It is not the transfer, it is every step around it.** The kernel's events of a quarter of a second (`tools/sdio-trace.sh
+  FILE` beside the stream, then `tools/sdio-steps.py FILE`; medians in us, the events cost about a tenth themselves):
+
+  | | idle | four copying |
+  |---|---|---|
+  | poll: start to done | 23 | 63 |
+  | poll done to the read's start | 18 | 44 |
+  | read: start to its last interrupt (the transfer) | 355 | 375 |
+  | last interrupt to the request's end | 15 | 49 |
+  | request's end to the thread running again | 25 | 103 |
+  | thread running to the next poll's start | 127, with its sleep | 143, no sleep |
+  | a round | 610 | 781 |
+
+  The function tracer on the same thread: of the last step, waking the program that reads (`pollwake`) is the largest piece.
+- **Not the memory's clock:** `/sys/class/devfreq/dmc` goes from 780 to 1056 MHz by itself under this load; held at 1056
+  ("performance"): 2045 gaps in 8 s, as before.
+- **Not the core:** the interrupt and the thread are on CPU 0. The four copiers kept off it (CPUs 1 to 3): 1731 gaps in 8 s;
+  three copiers there: 1792. One copier on CPU 0 itself: none lost, the read at 425 us. So it is three or four of them at once,
+  wherever: what the kernel's path needs is no longer in the caches, and comes late from a memory that is busy (guessed from
+  that; the steps above are what is measured).
+- **What helps:** fewer, larger packets. A round costs about 360 us beside the transfer under this load, and a block gains 5.6 us
+  at 40 MS/s (12.5 of samples, 6.9 on the wire): from 64 blocks on a round would keep up by that count. The poll alone, left out
+  where a header says that more wait, would bring 73 us, not enough, and a read with nothing ready has hung the chip before.
+
+## Larger packets (2026-12-31, night)
+
+61 blocks of 512 bytes, the most under 0x8000, six places for them (three in each of two pieces of the firmware's pool) where eight
+of 46 were; and the driver wakes the reading program for every fourth packet only while the chip says that more wait. Both at once: which
+of the two brings how much was not measured. One run each, four processes copying 8 MB to and fro:
+
+| | lost before | lost now |
+|---|---|---|
+| `--fast rec 5843 10 /dev/null` | 13 to 15 % | 0 (12884 packets; 4 of 6 places used at most) |
+| `--fast test 5843 10` | | 6 of 12891 packets (all 6 places used) |
+| `test 5843 5` (20 MS/s) | 0 | 0 |
+
+Idle: 0 lost at 20 and at 40 MS/s. The chip packs a half in 335 us as before. The price: a packet lasts 1.55 ms at 20 MS/s where it
+was 1.15, 0.77 at 40 where it was 0.58. **Not solved:** at 40 MS/s a hop (`--fast hop 5745 5843 2`) loses 1.5 ms of samples beside its own hole
+(526592 samples in 9 hops); at 20 MS/s it loses none (measured with the packets of 46 blocks).
+
+## The command that was lost after a stop (2026-12-31, night)
+
+Some three times in 1500 stops the first command after a stream had no answer, and the driver gave the chip up ("cmd timed-out").
+**The chip was alive all the time: it had lost that one command.** Seen by having the driver look at the bus after 6 s without an answer and
+ask again: the command had been sent, nothing was waiting, and the second one was answered within 3 ms, 8 times of 8.
+
+- **It is a matter of when it arrives.** The three lost ones whose times were in the kernel's log came 388, 447 and 449 us after the
+  stream's answer. A wait put between the two (`rec 5745 0.1`, CPU at 1.8 GHz, 14 s each):
+
+  | wait added, us | lost | time between the two, us, first to last |
+  |---|---|---|
+  | 0, 50, 100 | 0 of 92 | 124 to 477 |
+  | 150 | 2 of 5 | up to 672 |
+  | 200 | 2 of 2 | up to 498 |
+  | 300 | 2 of 5 | up to 605 |
+  | 600 | 0 of 30 | 826 to 920 |
+
+  With 5 ms: 0 of 45. Why the chip loses it then is not known.
+- **What was done:** the driver rests for 5 ms after a stream (`AICSDR_REST`), and a read that has no answer is asked for once more
+  (`aicsdr_again()`, which also says in the kernel's log what it saw). **1317 stops after that, 0 lost, not one asked again**: 1059 of
+  `rec` of 0.1 s, at 20 and 40 MS/s, gain automatic and fixed, and 258 by turns of it and of `wsdr_rxtest`, on five channels in both bands.
+- It was not: the CPU's clock, long streams, a fixed gain, a hop into the other band, Wi-Fi frames on their way at the start, or
+  the driver's "sleep" of 30 ms after the start (kept back since, for its own sake: one command was lost all the same).
+
+## The final build of the night (2026-12-31)
+
+- **21 minutes at 5843 MHz** (`rec 5843 1260 /dev/null`, 20 MS/s, real samples, after a fresh `sdr-up.sh`): 813526 packets, 0 lost, dropped 0,
+  late 0, 4 of 6 places used at most; a stream right after it whole.
+- `Receiver` (`wsdr_rxtest --pid 0x0082`), one run each, no restart, no drop: 40 MS/s for 4 s and with a retune from 5745 to 2437 MHz; 20 MS/s
+  with a fixed gain, with one that changes twice a second, and in both sweeps over 5645 to 5945 MHz (dwell of 100 ms: 77 changes; grid
+  of 150 ms: 41, about 7 ms without samples at each).
+- **Gain and the analog picture**, `--dump` at 5843 MHz with the transmitter in the same room, decoded on a PC: at 30 dB fixed, the tool's
+  default, 42 % of the samples are at the two outermost codes, and the picture has fine upright stripes. With `--agc` none is clipped and the
+  stripes are gone. At 12 dB none either, but the colour is speckled: too few codes are used.
+
+## After the review (2027-01-01)
+
+- **A receiving program that was killed left the stream running until a restart of the board**: its files are closed only when its call
+  into the driver returns, and that returned only at the stream's end, while the driver went on fetching packets. The driver now ends the
+  stream when the caller has a fatal signal, and the next program puts back the firmware's hook that the killed one left. Measured: KILL,
+  TERM and SEGV, each 1.5, 0.3, 0.1 and 0.05 s after the program's start: no packet came 0.4 s later, and the next stream was whole, 12 of 12.
+- **Another fixed gain through `Receiver::set()` never reached the chip** (only in a sweep, or with the next retune). Mended:
+  `--gain 12 --gain-hop 48:500` at 20 MS/s gives 5811 banks at the one and 6944 at the other. So the run "with one that changes twice a
+  second" of the night before had one gain all the time.
+- A second program is told at once that the chip is in use. It waited inside the driver for the first one's stream to end.
+- 120 stops after these changes: none lost.
+- **`Receiver` under load** (`--freq 5745e6`, 3 s each; load: four processes copying memory; breaks of one packet or more, two runs). Idle: none
+  at any rate. The breaks at 10 MS/s are the same with the driver and the program from before the changes. Why at 10 and 5: a guess is that the
+  halving, in the program's own thread, gets too little of a core; not looked into.
+
+  | `--rate` | samples to the program | breaks, loaded |
+  |---|---|---|
+  | 1 | 40 MS/s | 254, 306 |
+  | 2 | 20 MS/s | 0, 0 |
+  | 3 | 10 MS/s | 159, 200 |
+  | 4 | 5 MS/s | 9, 5 (some 15 % of the samples came) |

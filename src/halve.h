@@ -10,6 +10,8 @@
 #include <vector>
 #if defined(__SSE2__)
 #include <emmintrin.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
 #endif
 namespace wsdr {
 // A 14-bit value as a bank's 12-bit field; a filter's overshoot stays at full scale
@@ -50,6 +52,22 @@ template <int L> class Halver {
         hi = _mm_add_epi32(hi, _mm_madd_epi16(_mm_unpackhi_epi16(u, v), h));
       }
       _mm_storeu_si128(reinterpret_cast<__m128i *>(y + s), _mm_packs_epi32(_mm_srai_epi32(lo, 15), _mm_srai_epi32(hi, 15)));
+    }
+#elif defined(__aarch64__)
+    // 16 lanes at a time, so that an A55 need not wait for each sum
+    for (const int32x4_t r = vdupq_n_s32(1 << 14); s + 16 <= all; s += 16) {
+      const int16x8_t m0 = vld1q_s16(c + s), m1 = vld1q_s16(c + s + 8);
+      int32x4_t a = vaddq_s32(vshll_n_s16(vget_low_s16(m0), 14), r), b = vaddq_s32(vshll_n_s16(vget_high_s16(m0), 14), r);
+      int32x4_t d = vaddq_s32(vshll_n_s16(vget_low_s16(m1), 14), r), e = vaddq_s32(vshll_n_s16(vget_high_s16(m1), 14), r);
+      const int16_t *u = p + s + static_cast<size_t>(_n - 1) * L, *v = p + s + static_cast<size_t>(_n) * L;
+      for (int j = 0; j < _n; j++, u -= L, v += L) {
+        const int16x8_t x0 = vaddq_s16(vld1q_s16(u), vld1q_s16(v)), x1 = vaddq_s16(vld1q_s16(u + 8), vld1q_s16(v + 8));
+        const int16x4_t h = vdup_n_s16(_h[static_cast<size_t>(j)]);
+        a = vmlal_s16(a, vget_low_s16(x0), h), b = vmlal_s16(b, vget_high_s16(x0), h);
+        d = vmlal_s16(d, vget_low_s16(x1), h), e = vmlal_s16(e, vget_high_s16(x1), h);
+      }
+      vst1q_s16(y + s, vcombine_s16(vqshrn_n_s32(a, 15), vqshrn_n_s32(b, 15)));
+      vst1q_s16(y + s + 8, vcombine_s16(vqshrn_n_s32(d, 15), vqshrn_n_s32(e, 15)));
     }
 #endif
     for (; s < all; s++) {

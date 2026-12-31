@@ -27,6 +27,7 @@ inline bool jaguar3_pid(uint16_t pid) { return pid == kPid8812cu || pid == kPid8
 constexpr uint16_t kPidMt7922 = 0x0616;
 constexpr uint16_t kPidMt7921 = 0x7961; // MT7921 (PCI 14c3:7961): the same module and device node (mt_chip.h)
 inline bool mt_pid(uint16_t pid) { return pid == kPidMt7922 || pid == kPidMt7921; }
+constexpr uint16_t kPidAic8800 = 0x0082; // AIC8800D80 (SDIO c8a1:0082): a Radxa Zero 3W's own Wi-Fi under the driver in aic8800/ (receiver_aic8800.cpp)
 constexpr const char *kMt7922Dev = "/dev/mt7921_sdr";
 
 // OEM-branded dongles: a supported Realtek chip under the brand's own USB id. Everything past the USB
