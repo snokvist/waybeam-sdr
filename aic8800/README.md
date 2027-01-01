@@ -2,7 +2,7 @@
 
 The Radxa Zero 3W (RK3566) has an AICSemi AIC8800D80 for its Wi-Fi, on SDIO. This makes it a 5 GHz receiver with no adapter:
 **20 MS/s of 4+4-bit I/Q without a gap, or 40**, one antenna. Experimental. It can
-also send bursts of 2 ms, of any waveform: [TX.md](TX.md). Analog video on 5843 MHz (PAL, a transmitter nearby) was
+also send bursts of 2 ms, up to 128 points of any waveform over and over: [TX.md](TX.md). Analog video on 5843 MHz (PAL, a transmitter nearby) was
 recorded with it and decoded on a PC: 76 pictures of 1.6 s, 98 % of the lines in sync. Built like
 [../cypress](../cypress/README.md).
 

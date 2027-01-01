@@ -1,6 +1,6 @@
 # AIC8800D80 as a transmitter
 
-**It sends a waveform of one's own, 2 ms at a time**: tones, chirps, random patterns and modulated signals up to 10 MHz wide, at up to 26.7 M points a second, were sent at 5805 MHz and
+**It sends a waveform of one's own, up to 128 points that are repeated for 2 ms**: tones, chirps, random patterns and modulated signals up to 10 MHz wide, at up to 26.7 M points a second, were sent at 5805 MHz and
 received with an RTL8812BU. No stream yet, but the chip takes 48 MB/s from the host (below). Nobody has measured its power. Experimental; 2027-01-01, one board, a Radxa Zero 3W.
 
 ```sh
@@ -43,7 +43,7 @@ false line at -3 times the signal's frequency, 14 dB below it. These are at 3 to
 
 | Sent | Points a second | All that is not the intended waveform |
 |---|---|---|
-| Random amplitudes (0x60 to 0x100) and frequencies (1 to 7 MHz) | 1 M / 4.4 M / 8 M / 13.3 M / 26.7 M | 26 / 25 / 22 / 20 / 19 dB below it |
+| Random amplitudes (0x60 to 0x100) and frequencies (1 to 7 MHz) | 1 M / 4.4 M / 8 M / 13.3 M / 26.7 M (`--turns` 77, 15, 7 and 3, `--period 0`) | 26 / 25 / 22 / 20 / 19 dB below it. 1 M by the clock, as without `--turns`, is much less even (below) |
 | Noise, 2 MHz wide (I/Q of any kind: `noise:` of `waves.py`) | 4.4 M / 13.3 M / 26.7 M | 24 / 25 / 25 dB |
 | 5 MHz wide | 13.3 M / 26.7 M | 20 / 22 dB |
 | 10 MHz wide | 13.3 M | 15 dB |
@@ -91,7 +91,9 @@ larger block should give more, some 60 MB/s by that. With data coming in at 45 M
 ## What keeps it off the air
 
 - Without `--output` the output stage is not touched.
-- The chip's program refuses more than 2 ms, a gain step over 13 (wirenboard found 14 and 15 broken), and settings with which it would look at the time too seldom.
+- The chip's program refuses more than 2 ms (it looks at the time once a word or round, so the stage can be on for up to 2.2), a gain step over 13 (wirenboard found 14 and 15 broken), settings with which it would look at the time too
+  seldom, words with bits whose meaning is not known, and to begin while the output stage is on already. The amplitude is not limited: over 0x200 nothing was tried.
+- `tone.py` takes `/dev/aiciq`, as a receiver does, so the two cannot run at once. If the chip does not answer after a run with `--output`, it says that the carrier may be on.
 - The amplitude is 0 when the stage goes on, and the stage goes off before anything else is put back. `tx/tone_test.py` checks that in an emulator.
 - **If the chip hangs in a burst, the carrier stays** until its power goes: `sdr-down.sh` takes it away, a restart should. It did not happen in more than 150 runs, over 70 of them on the air.
 

@@ -11,7 +11,7 @@ What happened when: [LOG.md](LOG.md). The first two days' phase-by-phase record 
 - **Receive, AIC8800D80** (the built-in Wi-Fi of a Radxa Zero 3W): 20 or 40 MS/s, 4 bits, through `Receiver` or `Aic8800Rx` ([aic8800/](aic8800/README.md)).
 - **Transmit:** any I/Q on the MT7922 and the MT7921, on any frequency they tune in 2.4 and 5 GHz (`Receiver::tx_start`, the Soapy module's TX channel); not while receiving. The 8812BU sends analog FM video as
   a test source (`wsdr_vtx`). The Realtek chips have no path for arbitrary I/Q (`notes/tx-feasibility.md`),
-  only a rough copy inside Wi-Fi packets (`tools/shape_ht40.py`). The AIC8800D80 sends bursts of 2 ms of any waveform, on the air up to 26.7 M points/s and 10 MHz wide ([aic8800/TX.md](aic8800/TX.md)).
+  only a rough copy inside Wi-Fi packets (`tools/shape_ht40.py`). The AIC8800D80 sends bursts of 2 ms, up to 128 points of any waveform repeated, on the air up to 26.7 M points/s and 10 MHz wide ([aic8800/TX.md](aic8800/TX.md)).
 - **devourer** (chip bring-up) is the pinned submodule, at upstream's master of 2026-12-31 (1733d80).
 
 ## Bench (2026-12-25)
