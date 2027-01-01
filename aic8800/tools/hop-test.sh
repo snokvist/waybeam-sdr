@@ -103,30 +103,37 @@ FAILS on that: the recorder does not stand still for as long as the MAC rests, t
 Before this build (2027-01-01): 2595 to 2759 samples behind a tune, 20 times the 'tuned after' in us."
 	within 600 "$W" --place --renew 0 hopat 2420 2460 3 --every 100 ;;
 5)	echo "== HANG (as step 4, at 2520 and 2560 MHz, where only tunes at once were done so far): the number the program needs, and how closely it counts"
-	E="Runs 1 and 2 are at 2520 and 2560 MHz: no Wi-Fi there, so no tune should wait for a frame, and each is timed as well as
+	E="Runs 1 to 3 are at 2520 and 2560 MHz: no Wi-Fi there, so no tune should wait for a frame, and each is timed as well as
 the program can.
-RUN 1 (500 tunes, a new start after every 16, --still 0): some 29 stretches. 'rms' is how much the count's error differs
-from one stretch of 16 tunes to the next: EXPECTED under 8 samples, FAILS above 16 (4 a tune: 256 tunes would then be off
-by more than the 10 us that the program allows for, three times in a thousand stretches; the '->' line says how many tunes a
-stretch may have instead, --renew). Their mean is the fixed number: --still, in cycles of 1/12 sample a tune. WRITE IT DOWN:
-it goes into the program's default. More than 1 in 50 waited: the air is not free there; the run is of no use, again later.
-RUN 2 (1250 tunes, --still from run 1, a new start after every 256, the default): four whole stretches and a shorter one.
-At the end of each the recorder is within $OFF samples of the count; EXPECTED within 60. Only when this has passed is the
-number kept, in $here/still, for run 3 and steps 6 to 7b.
-RUN 3 (7500 tunes at 2400 and 2480 MHz, the default): some 30 to 45 stretches, shorter the more tunes waited for a frame
+RUN 1 (500 tunes, a new start after every 16, --still 0): some 30 stretches. The mean of the count's error over them is the
+fixed number: --still, in cycles of 1/12 sample a tune. WRITE IT DOWN: it goes into the program's default. Its rms is not
+judged here: the number itself is in it, as the last stretch is shorter. More than 1 in 50 waited: the air is not free
+there; the run is of no use, again later.
+RUN 2 (the same with that --still): 'rms' is how much the count's error differs from one stretch of 16 tunes to the next:
+EXPECTED under 8 samples, FAILS above 16 (4 a tune: 256 tunes would then be off by more than the 10 us that the program
+allows for, three times in a thousand stretches; the '->' line says how many tunes a stretch may have instead, --renew).
+RUN 3 (1250 tunes, a new start after every 256, the default): four whole stretches and a shorter one. At the end of each
+the recorder is within $OFF samples of the count; EXPECTED within 60.
+RUN 4 (7500 tunes at 2400 and 2480 MHz, the default): some 30 to 45 stretches, shorter the more tunes waited for a frame
 (one counts as 16). Within $OFF at the end of each. 'the hole' 150 to 190 us on average, up to 1.3 ms at most (those by a
 new start). Left out: none is expected from the tunes in place (the program goes on looking while it waits); one by a
 new start waits as in step 3 and can be refused or lose a command, 1 in 257 of them.
-FAILS: the recorder's standstill is not the MAC's rest and a fixed number, closely enough. Then in_place goes out and
-hop_at() by a new start stays."
+MORE THAN ABOUT 1 IN 15 WAITED in run 4 (the '->' line says how many) and it fails: that proves nothing, a good program
+fails so in one run of six or eight with 1 in 10 waiting. Again in quieter air.
+Only when all four have passed is the number kept, in $here/still, for steps 6 to 7b: after a failure step 5 comes again.
+FAILS otherwise: the recorder's standstill is not the MAC's rest and a fixed number, closely enough. Then in_place goes out
+and hop_at() by a new start stays."
 	rm -f "$here/still"
 	placed "$W" --place --renew 16 hopat 2520 2560 4 --every 8
 	x=$(( (N * STOP - SUM) * 12 )); S=$(( (x + (x < 0 ? -P : P) / 2) / P ))
-	echo "-> $P tunes in place in $N stretches, $WT waited for a frame; rms $RMS samples over 16 tunes: --renew up to $((RMS > 1 ? 66 * 66 * 16 / (RMS * RMS) : 4096)); --still $S"
-	[ $((WT * 50)) -le "$P" ] && [ "$N" -ge 10 ] && [ "$RMS" -le 16 ] && [ "$S" -ge -300 ] && [ "$S" -le 300 ] || exit 1
+	echo "-> $P tunes in place in $N stretches, $WT waited for a frame; --still $S"
+	[ $((WT * 50)) -le "$P" ] && [ "$N" -ge 10 ] && [ "$S" -ge -300 ] && [ "$S" -le 300 ] || exit 1
+	placed "$W" --place --renew 16 --still "$S" hopat 2520 2560 4 --every 8
+	echo "-> $P tunes in place in $N stretches, $WT waited for a frame; rms $RMS samples over 16 tunes: --renew up to $((RMS > 1 ? 66 * 66 * 16 / (RMS * RMS) : 4096))"
+	[ $((WT * 50)) -le "$P" ] && [ "$N" -ge 10 ] && [ "$RMS" -le 16 ] || exit 1
 	within $OFF "$W" --place --still "$S" hopat 2520 2560 10 --every 8
-	echo "$S" > "$here/still"
-	within $OFF "$W" --place --still "$S" hopat 2400 2480 60 --every 8 ;;
+	within $OFF "$W" --place --still "$S" hopat 2400 2480 60 --every 8
+	echo "$S" > "$here/still" ;;
 6)	echo "== HANG (a gain table loaded with the recorder running): in place with a fixed gain"
 	E="This step tells two things apart that no run has so far: the recorder stands still WHILE THE MAC RESTS (what the program
 counts), or only while the firmware's tune runs. With a fixed gain the program loads the gain's table after the tune, with
