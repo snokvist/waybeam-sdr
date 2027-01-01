@@ -95,6 +95,9 @@ def main():
     print("%.2f s: the most power at %.4f s, %.1f dB over the usual in its band" % (len(x) / 2 / a.fs, at / a.fs, over))
     ms = int(a.fs / 1000)
     y = piece(x, max(0, at - 3 * ms), 7 * ms)
+    before = piece(x, max(0, at - 3 * ms), min(at, 3 * ms) - ms // 2) if at > ms else y[:0]
+    if len(before):
+        y = y - before.mean()  # the receiver's own line at its centre: at a low gain it is stronger than all else that is wrong
     gaps = range(0, 61) if fast and len(words) > 1 else [0]
     m, o, gap = fit(y, words, a.period, a.fs, gaps)
     if fast:

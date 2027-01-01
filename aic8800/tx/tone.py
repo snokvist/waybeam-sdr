@@ -8,7 +8,7 @@
 #     --strong          with --output: bit 6, by wirenboard some 19 dB more. Not tried here
 #     --fast            the recorder at 40 MS/s, not 20
 #     --tap FILE        what the recorder heard inside the chip: 4096 samples, int16 I Q
-# Prints a line of JSON. Exit 3: the waveform did not start (TX.md: it happens; try again). Which rules apply to sending is for you to know.
+# Prints a line of JSON. Exit 3, only without --output: the recorder missed it (TX.md: it happens; try again). Which rules apply to sending is for you to know.
 import argparse, fcntl, json, os, struct, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -107,12 +107,12 @@ def main():
         open(a.tap, "wb").write(struct.pack("<4096I", *tap))
     if r[0] != 0x600D:
         sys.exit("not run: " + ("the MAC did not come to rest" if r[0] == 0x1D1E else "the program refused the settings"))
-    started = len(set(tap)) > 1
-    print(json.dumps({"started": started, "on_air": bool(output), "us": round(r[2] / 240, 1), "words": r[4], "late_max_ns": round(r[5] / 0.24),
+    recorded = len(set(tap)) > 1  # the recorder at times hears nothing; the waveform goes out all the same
+    print(json.dumps({"recorded": recorded, "on_air": bool(output), "us": round(r[2] / 240, 1), "words": r[4], "late_max_ns": round(r[5] / 0.24),
                       "output_before": "%08x" % r[6], "output_after": "%08x" % r[7], "mac_back": r[8] == r[1]}))
     if r[6] != r[7] or r[8] != r[1]:
         sys.exit("the chip is not as it was before: sdr-down.sh")
-    if not started:
+    if not recorded and not output:
         sys.exit(3)
 
 
