@@ -90,7 +90,9 @@ likely the adder of the phase is caught before its carries are through; that par
   was done between the sync's end and the first point, and reads of the host's packets seem to take some 20 cycles each. The colour burst fell into that time, and the places changed with it. The same delay in a simulation makes the
   colour alternate in the same way. The emulator's test had taken reads as free. **Corrected, and measured inside the chip with the output stage off** (eight runs, 345622 lines,
   none missing): the first point is never late. In the 27 lines that were recorded, of both fields, the burst begins within 3 cycles of its place by the sender's own points; in two of them one group of eight came some 8 cycles late near the
-  burst's end, as the SDIO part can cause. On the air the corrected program has not been tried.
+  burst's end, as the SDIO part can cause. **On the air** (a 3 s recording of the test pattern before and after,
+  one second of each decoded): the saturation is 213 to 215 of 255 in every picture, where it was about 65 and 195 by turns (223 in the simulation without a fault); the burst is the same in both fields; 41 disturbed pixels a picture in the
+  first 40 columns, where there were 287 (30 in the simulation). So the dots at the edge were the same fault. Over the whole picture there are 522, 561 before: the pattern's own sharp edges are counted too, and how many is not known.
 - Wirenboard saw lost packets at 240 MHz and none with the processor at 160, and did not know why: with that there is one place only. Not tried here.
 
 ## Wi-Fi packets, and how wide a signal can be (2027-01-01)

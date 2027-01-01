@@ -22,13 +22,13 @@ ffmpeg ... | ./vtx 5805 --seconds 2 --output 1                                  
 
 ## Measured (2027-01-01, one Radxa Zero 3W, 5805 MHz, gain step 1, amplitude 0x100, an RTL8812BU as the receiver)
 
-- **Live in fpvNOW, H.264 720p50 decoded by the Radxa and sent as it came:** five runs of 10 s, 97 to 98 % of the lines locked, four in colour and one in black and white. No line missing in four of them, 7 of 144000 in the first. ffmpeg and `vtx` took about 1.2 of the four cores each, before the filter of `uneven.py`.
+- **Live in fpvNOW, H.264 720p50 decoded by the Radxa and sent as it came:** ten runs of 10 s, 97 to 98 % of the lines locked, nine in colour and one in black and white. No line missing in nine of them, 7 of 144000 in the first. ffmpeg and `vtx` took about 1.2 of the four cores each, before the filter of `uneven.py`.
 - **The white and coloured dots of the first version are gone** but for a few. Inside the chip, colour bars, 0.4 ms each: 71 and 37 jumps of the phase before, 0 and 2 since every write has its place.
 - A sync begins within a cycle of its time. The points were at most 9 cycles late at a line's end (the SDIO part writes into the same memory meanwhile); up to 8 cycles are made up in each eight points. A line's first point is in time in every line since nothing is worked out between the sync and it; before, it was 50 to 58 cycles late,
-  which made the colour weak in every second picture (../TX.md, "The jumps of the phase"). That is measured inside the chip, not on the air yet.
+  which made the colour weak in every second picture (../TX.md, "The jumps of the phase"). Measured inside the chip and on the air: the colour is even from picture to picture, and the dots at the left edge are gone.
 - **`--offset 4`** (the picture 4 MHz over the chip's frequency, in the same 20 MHz) makes the greys cleaner: then no value changes its sign.
 - When the host was too slow (an earlier `vtx`) the chip ended the run by itself after 100 ms, as meant.
-- **The filter of `uneven.py` brought the red back on the air** (three runs of 10 s, no line missing). Without it the picture on the air had blurred colour edges and a red that was too weak; a model of the transmitter with fpvNOW's decoder shows the false red too, and not with the filter. Full colours keep a faint pattern there.
+- **The filter of `uneven.py` brought the red back on the air** (five runs of 10 s, no line missing). Without it the picture on the air had blurred colour edges and a red that was too weak; a model of the transmitter with fpvNOW's decoder shows the false red too, and not with the filter. Full colours keep a faint pattern there.
 
 ## Checked without the chip
 
