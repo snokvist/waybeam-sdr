@@ -34,8 +34,8 @@ static __attribute__((noinline)) void until(u32 due) { // within a few cycles
 
 // EIGHTS x 8 frequencies to the register, the first P[-1], from DUE on: 18 cycles each, the eighth 30, every write on its cycle. After a write no read
 // can begin for some 9 cycles, so all reading is in the long one: the next eight, then the time; what is left of it is a jump into eight NOPs.
-// So the SDIO part, which writes into the same memory, may hold that up by 8 cycles and nothing is late. When it is held up for longer, all eight
-// are late by a multiple of 3, and so on a good place: in the picture that is nothing. The next eight make up for 8 cycles of it.
+// So the SDIO part, which writes into the same memory, may hold that up by 6 cycles (counted in the chip; eight NOPs, but two of them are needed already) and nothing is late. When it is held up for longer, all eight
+// are late by a multiple of 3, and so on a good place: in the picture that is nothing. The next eight make up for 6 cycles of it.
 // Measured, the time of each write for each of the jump's 32 places (../TX.md, "The jumps of the phase"):
 // - a jump to 2 or 4 bytes after a multiple of 8 costs a cycle more, and not before the first write but after it: seven writes on the bad place. So
 //   two NOPs are a branch over the next one instead, which takes their time and comes to 0 or 6 bytes after one;
