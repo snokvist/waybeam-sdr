@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # video.c in an emulator (unicorn) with models of the clock, the MAC and the SDIO part: is the frame PAL's, is a missing line black, does it end
 # with the output stage off, and does every buffer of the host's go back? Time goes on by 3 cycles a turn of until() and 6 a read of a register or the timer: the real times are measured on the chip.
-import os, struct, subprocess, sys
+import os, random, struct, subprocess, sys
 from multiprocessing import Pool
 from unicorn import *
 from unicorn.arm_const import *
@@ -17,11 +17,12 @@ SIZE = {l.split()[3]: int(l.split()[1], 16) for l in subprocess.run(["nm", "-S",
 TURN, FROM, TO = AT["until_turn"], AT["points_from"], AT["points_to"]
 ENTRY = 21  # cycles from until() to the loop: with 19 to 24 the first write is in its place, a window as wide as the chip's (leads of 32 to 38)
 SLOW, SHARED = 0, 20  # as an earlier program's delays on the chip say: cycles more for a read of the chip's RAM outside the loop; for one of the host's packets and their list, which the SDIO part uses too
+JUMP = int(next(l.split()[2] for l in open("../tx/place.h") if l.startswith("#define JUMP ")))
 PLACE = 2  # where the transmitter's clock is against the processor's, modulo 3
 
 
 class Chip:
-    def __init__(self, send, lines, output=0x81, amp=0x100, message_at=None, stuck=False):
+    def __init__(self, send, lines, output=0x81, amp=0x100, message_at=None, stuck=False, hold=None):
         u = self.u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         u.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M4)
         for a, n in ((0x100000, 0x100000), (0x200000, 0x10000), (0x300000, 0x1000), (0x40200000, 0x200000), (0xE000E000, 0x1000)):
@@ -38,6 +39,7 @@ class Chip:
         self.message_at, self.stuck, self.full, self.over, self.exact, self.wrote, self.looks, self.last, self.after = message_at, stuck, None, False, False, 0, 0, 0, 0
         u.mem_write(0x174800, struct.pack("<9I", lines, output, amp, 0, BLANK, SYNC, *EDGES))
         self.put(0x174F00, 0x174FF0)
+        self.hold, self.held = hold, []  # (the SDIO part is in the way of a group's read: by how many cycles)
         self.before = {a: self.get(a) for a in list(range(0x40342000, 0x40342300, 4)) + [OUT, 0x40340010]}
         u.hook_add(UC_HOOK_CODE, self.step, begin=TURN, end=TURN)
         u.hook_add(UC_HOOK_CODE, self.cycles, begin=FROM, end=TO - 1)
@@ -75,8 +77,11 @@ class Chip:
         h = struct.unpack("<H", u.mem_read(a, 2))[0]
         if h & 0xFFF0 == 0xE8B0:
             self.now = max(self.now, self.wrote + 9) + 5
+            h = self.hold(len(self.held)) if self.hold else 0
+            self.now += h
+            self.held.append(h)
         else:
-            self.now += 6 if h & 0xFF87 == 0x4487 else 3 if a == TO - 4 else 1
+            self.now += (6 if a < FROM + 32 else JUMP) if h & 0xFF87 == 0x4487 else 3 if a == TO - 4 else 1
         if a == FROM and self.last != TO - 4:
             self.now += ENTRY
         self.last = a
@@ -262,6 +267,21 @@ def case(name):
         ok(low == {1 << 28 | 0x100}, "words with other bits than the frequency's, the amplitude and on: %s" % [hex(v) for v in low or ()][:4])
         want = [x for i in range(60) for x in struct.unpack("<704H", d[i * 1536 + 10 : i * 1536 + 1418])]
         ok(c.res[2] == 60 and max(want) < 0x4000 and {x >> 13 for x in want} == {0, 1}, "the sender's points: up to %x" % max(want))
+    elif name == "the SDIO part holds the reads up":
+        r = random.Random(4)
+        c = Chip(sender(), 60, hold=lambda i: r.choice((6, 9, 12, 15, 16, 17, 18)) if r.random() < .05 else 0)
+        t = [(a, v >> 12 & 0x3FFF) for a, v in c.sent()]
+        when = [a for a, w in t if w >= 200]
+        g = rows()
+        ok([w for _, w in t if w >= 200] == [200 + (n * 7 + i) % 3000 for n in (next(g) for _ in range(60)) for i in range(704)], "the points are not the host's")
+        late, wrong, groups = [], 0, 0
+        for k in range(0, len(when), 704):
+            d = [a - when[k] - (i // 8 * 156 + i % 8 * 18) for i, a in enumerate(when[k : k + 704])]
+            d = [x - min(d) for x in d]  # (a line whose first group is late itself)
+            late += [d[i : i + 8] for i in range(0, 704, 8)]
+        ok(max(max(x) for x in late) > 5 and sum(x[0] > 0 for x in late) > 50, "nothing was late: this tests nothing")
+        ok(all(not any(x[2:]) for x in late if x[0] <= 10), "a group is late beyond its second point: %s" % [x for x in late if any(x[2:]) and x[0] <= 10][:2])
+        ok(all(min(b - a for a, b in zip(when[k : k + 703], when[k + 1 : k + 704])) >= 9 for k in range(0, len(when), 704)), "two writes less than 9 cycles apart")
     elif name == "lines lost on the way":
         lost = {30, 31, 90, 200}
         c = Chip(sender(lost=lost), 250)
@@ -309,7 +329,7 @@ def case(name):
     return name, bad
 
 
-CASES = ["a frame and a half", "the sender's own packets", "lines lost on the way", "the host stops", "the host is late for 60 lines, then goes on", "a message ends it", "no lines at all", "the MAC does not come to rest",
+CASES = ["a frame and a half", "the sender's own packets", "the SDIO part holds the reads up", "lines lost on the way", "the host stops", "the host is late for 60 lines, then goes on", "a message ends it", "no lines at all", "the MAC does not come to rest",
          "the output stage not asked for", "refused: 11 s", "refused: gain step 5", "refused: stronger", "refused: amplitude"]
 if __name__ == "__main__":
     with Pool(8) as pool:
