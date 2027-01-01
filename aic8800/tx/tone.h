@@ -37,7 +37,7 @@ static const u32 set[][3] = {
     {0x40342030, 0x100, 0x100},
 };
 #define NSET (sizeof set / sizeof *set)
-static u32 old[NSET];
+#define old ((v32 *)0x174180) // what they were: beside the results, as ../video/video.c nearly fills its 4 KiB
 
 static void wait_us(u32 us) {
   const u32 t = US;

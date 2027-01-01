@@ -17,7 +17,6 @@ SIZE = {l.split()[3]: int(l.split()[1], 16) for l in subprocess.run(["nm", "-S",
 TURN, FROM, TO = AT["until_turn"], AT["points_from"], AT["points_to"]
 ENTRY = 21  # cycles from until() to the loop: with 19 to 24 the first write is in its place, a window as wide as the chip's (leads of 32 to 38)
 SLOW, SHARED = 0, 20  # as an earlier program's delays on the chip say: cycles more for a read of the chip's RAM outside the loop; for one of the host's packets and their list, which the SDIO part uses too
-JUMP = int(next(l.split()[2] for l in open("../tx/place.h") if l.startswith("#define JUMP ")))
 PLACE = 2  # where the transmitter's clock is against the processor's, modulo 3
 
 
@@ -41,6 +40,7 @@ class Chip:
         self.put(0x174F00, 0x174FF0)
         self.clock, self.hz, self.open = clock, hz, 0  # (whether the transmitter's is to be found; the processor's; writes to the transmitter with interrupts on)
         self.idle = self.asked = None
+        self.went = self.put8 = self.slip = False
         self.hold, self.held = hold, []  # (the SDIO part is in the way of a group's read: by how many cycles)
         self.before = {a: self.get(a) for a in list(range(0x40342000, 0x40342300, 4)) + [OUT, 0x40340010]}
         u.hook_add(UC_HOOK_CODE, self.step, begin=TURN, end=TURN)
@@ -75,7 +75,7 @@ class Chip:
         if not AT["points"] <= self.u.reg_read(UC_ARM_REG_PC) < TO:
             self.now += SHARED if a >= DSC else SLOW
 
-    def cycles(self, u, a, n, x):  # the processor's own, as measured: the jump into the NOPs 6, the loop's 3, the load of four words 5, a read after a write waits 9
+    def cycles(self, u, a, n, x):  # the processor's own, as measured: the jump into the NOPs 3 (so that the long gap can be 22 at the least), a branch there 2, the loop's 3, the load of four words 5, a read after a write waits 9
         h = struct.unpack("<H", u.mem_read(a, 2))[0]
         if h & 0xFFF0 == 0xE8B0:
             self.now = max(self.now, self.wrote + 9) + 5
@@ -83,7 +83,14 @@ class Chip:
             self.now += h
             self.held.append(h)
         else:
-            self.now += (6 if a < FROM + 32 else JUMP) if h & 0xFF87 == 0x4487 else 3 if a == TO - 4 else 1
+            self.now += 3 if h & 0xFF87 == 0x4487 else 2 if h & 0xF800 == 0xE000 else 3 if a == TO - 4 else 1
+        if self.went:  # to 2 or 4 bytes after a multiple of 8: that costs a cycle, and only after the next write (measured)
+            self.slip = a % 8 in (2, 4)
+        elif self.put8:
+            self.now += self.slip
+            self.slip = False
+        self.went = h & 0xFF87 == 0x4487 or h & 0xF800 == 0xE000
+        self.put8 = h & 0xFFF0 == 0xF8C0
         if a == FROM and self.last != TO - 4:
             self.now += ENTRY
         self.last = a
@@ -275,20 +282,22 @@ def case(name):
         want = [x for i in range(60) for x in struct.unpack("<704H", d[i * 1536 + 10 : i * 1536 + 1418])]
         ok(c.res[2] == 60 and max(want) < 0x4000 and {x >> 13 for x in want} == {0, 1}, "the sender's points: up to %x" % max(want))
     elif name == "the SDIO part holds the reads up":
-        r = random.Random(4)
-        c = Chip(sender(), 60, hold=lambda i: r.choice((6, 9, 12, 15, 16, 17, 18)) if r.random() < .05 else 0)
-        t = [(a, v >> 12 & 0x3FFF) for a, v in c.sent()]
-        when = [a for a, w in t if w >= 200]
-        g = rows()
-        ok([w for _, w in t if w >= 200] == [200 + (n * 7 + i) % 3000 for n in (next(g) for _ in range(60)) for i in range(704)], "the points are not the host's")
-        late, wrong, groups = [], 0, 0
-        for k in range(0, len(when), 704):
-            d = [a - when[k] - (i // 8 * 156 + i % 8 * 18) for i, a in enumerate(when[k : k + 704])]
-            d = [x - min(d) for x in d]  # (a line whose first group is late itself)
-            late += [d[i : i + 8] for i in range(0, 704, 8)]
-        ok(max(max(x) for x in late) > 5 and sum(x[0] > 0 for x in late) > 50, "nothing was late: this tests nothing")
-        ok(all(not any(x[2:]) for x in late if x[0] <= 10), "a group is late beyond its second point: %s" % [x for x in late if any(x[2:]) and x[0] <= 10][:2])
-        ok(all(min(b - a for a, b in zip(when[k : k + 703], when[k + 1 : k + 704])) >= 9 for k in range(0, len(when), 704)), "two writes less than 9 cycles apart")
+        for most, seed in ((8, 4), (20, 5)):  # as long as the long gap makes up for (a line's first group has less of it); and longer, one at a time
+            r = random.Random(seed)
+            c = Chip(sender(), 60, hold=lambda i: r.randint(1, most) if not i % 4 and r.random() < .4 else 0)
+            t = [(a, v >> 12 & 0x3FFF) for a, v in c.sent()]
+            when = [a for a, w in t if w >= 200]
+            g = rows()
+            ok([w for _, w in t if w >= 200] == [200 + (n * 7 + i) % 3000 for n in (next(g) for _ in range(60)) for i in range(704)], "the points are not the host's")
+            late = []
+            for k in range(0, len(when), 704):
+                d = [a - when[k] - (i // 8 * 156 + i % 8 * 18) for i, a in enumerate(when[k : k + 704])]
+                base = min(d)  # (a line whose first group is late itself)
+                late += [[x - base for x in d[i : i + 8]] for i in range(0, 704, 8)]
+            ok(sum(x > 0 for x in c.held) > 200, "nothing was held up: this tests nothing")
+            ok(all(len(set(x)) == 1 for x in late), "a group's points are not 18 cycles apart: %s" % [x for x in late if len(set(x)) > 1][:2])
+            ok(all(x[0] % 3 == 0 for x in late), "a group is on another place: late by %s" % sorted({x[0] for x in late if x[0] % 3}))
+            ok((max(x[0] for x in late) > 8 if most > 8 else True) and (most > 8 or not any(x[0] for i, x in enumerate(late) if i % 88)), "held up by %d at most, late by %d" % (most, max(x[0] for x in late)))
     elif name == "with the recorder on":
         c = Chip(sender(), 40, rate=0x40)
         ok(c.res[2] == 40 and c.res[5] == 1, "shown %d, why %d" % (c.res[2], c.res[5]))

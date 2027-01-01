@@ -33,52 +33,34 @@ static __attribute__((noinline)) void until(u32 due) { // within a few cycles
 }
 
 // EIGHTS x 8 frequencies to the register, the first P[-1], from DUE on: 18 cycles each, the eighth 30, every write on its cycle. After a write no read
-// can begin for some 9 cycles, so all reading is in the long one: the next eight, then the time; what is left of it is a jump into seven NOPs.
-// So the SDIO part, which writes into the same memory, may hold that up by some cycles and nothing is late. When it is held up for longer, the eight begin
-// late, and on any place: then the next two gaps are shorter, by 3 and 7 cycles at most, until all is on its cycle again. Two writes at most are on a bad place
-// so, if it was 10 cycles or less, and not all eight and some of the next. Returned: how late the last was
+// can begin for some 9 cycles, so all reading is in the long one: the next eight, then the time; what is left of it is a jump into eight NOPs.
+// So the SDIO part, which writes into the same memory, may hold that up by 8 cycles and nothing is late. When it is held up for longer, all eight
+// are late by a multiple of 3, and so on a good place: in the picture that is nothing. The next eight make up for 8 cycles of it.
+// Measured, the time of each write for each of the jump's 32 places (../TX.md, "The jumps of the phase"):
+// - a jump to 2 or 4 bytes after a multiple of 8 costs a cycle more, and not before the first write but after it: seven writes on the bad place. So
+//   two NOPs are a branch over the next one instead, which takes their time and comes to 0 or 6 bytes after one;
+// - a branch takes 2 cycles, and a gap has the cycles of its 18 instructions only if it is a multiple of 8 bytes long, 48.
 #define GAP(n) ".rept " #n "\n nop\n .endr\n"
-#define FILL(w) " .rept " #w "\n mov.w r12, r12\n .endr\n .rept 12\n mov.n r12, r12\n .endr\n" // measured: a gap has the cycles of its 18 instructions only if it is a multiple of 8 bytes long, 48
+#define FILL(w) " .rept " #w "\n mov.w r12, r12\n .endr\n .rept 12\n mov.n r12, r12\n .endr\n"
 #define PUT " str.w %[x], [%[reg]]\n"
 #define LOW(r) " ubfx %[x], %[" #r "], #0, #14\n orr.w %[x], %[on], %[x], lsl #12\n"
 #define HIGH(r) " lsr.w %[x], %[" #r "], #16\n orr.w %[x], %[on], %[x], lsl #12\n"
 #define EIGHT 156 // cycles
-// A gap of 18 cycles that begins with a jump over some of its NOPs: JUMP is what the jump itself takes, and the rest is filled up, to a multiple of 8 bytes for both gaps
-#ifndef JUMP
-#define JUMP 6 // as the one before the first write seems to take (with what it waits for): NOT measured for these two yet
-#endif
-#define WIDE(n) " .rept " #n "\n mov.w r0, r0\n .endr\n"
-#define SHORT(n) " .rept " #n "\n mov.n r0, r0\n .endr\n"
-#if JUMP == 6
-#define TAIL1 WIDE(1)
-#define TAIL2 SHORT(1)
-#define FILL3 " mov.w r0, r0\n" SHORT(14) // (the second gap is 4 bytes short of it)
-#elif JUMP == 5
-#define TAIL1 SHORT(2)
-#define TAIL2 WIDE(1) SHORT(1)
-#define FILL3 FILL(3)
-#elif JUMP == 4
-#define TAIL1 WIDE(3)
-#define TAIL2 SHORT(3)
-#define FILL3 FILL(3)
-#elif JUMP == 3
-#define TAIL1 WIDE(2) SHORT(2)
-#define TAIL2 WIDE(3) SHORT(1)
-#define FILL3 FILL(3)
-#endif
-#define SKIP(bits) " usat.w r12, #" #bits ", %[y], lsl #1\n add pc, r12\n nop\n" // over as many NOPs as Y says, 0 to 3 or 7
-#define LEAD 35 // cycles before the first at which the loop is begun: with 32 to 38 the first is on its cycle already (measured)
+// Where the jump goes, 2 bytes each: 0 to 22, late by 1 cycle and more: to where it is late by 3, 3, 6, 6, 6, 9 and so on; 23 to 31, in time: what is left.
+// Later than 23 it begins anew, 32 cycles off: that is the other good place, and the line stays so to its end. Some 10 is the most that was seen
+#define WAIT " .rept 7\n b.n 31f\n b.n 32f\n b.n 30f\n .endr\n b.n 31f\n b.n 32f\n nop\n nop\n b.n 27f\n b.n 28f\n 27: nop\n 28: nop\n b.n 31f\n 30: b.n 32f\n 31: mov.n r12, r12\n 32:\n"
+#define LEAD 35 // cycles before the first at which the loop is begun: in the middle of those with which the first is on its cycle already
 #define LATE (-17) // what points() returns when all was in time
 static __attribute__((noinline, unused)) int points(const volatile unsigned short *p, u32 on, u32 due, u32 eights) {
   register u32 a __asm__("r8"), b __asm__("r9"), c __asm__("r10"), d __asm__("r11");
-  u32 at = 12 - due, x = on | (u32)p[-1] << 12, y; // (as SysTick counts)
+  u32 at = 35 - due, x = on | (u32)p[-1] << 12, y; // (as SysTick counts; its difference, doubled, in six bits is the jump's way)
   until(due - LEAD);
-  __asm__ volatile(".p2align 3\n points_from: 2: ldmia.w %[p]!, {r8, r9, r10, r11}\n ldr.w %[y], [%[tick]]\n sub.w %[y], %[at], %[y]\n sbfx %[y], %[y], #0, #24\n usat r12, #4, %[y], lsl #1\n"
-                   " add pc, r12\n nop\n" GAP(7) " mov.n r12, r12\n" PUT
-                   LOW(a) " subs.n %[y], #7\n subs.n %[at], #156\n subs.n %[n], #1\n" SKIP(3) SHORT(3) " sub.w %[y], %[y], #3\n" TAIL1 PUT
-                   HIGH(a) SKIP(4) SHORT(7) TAIL2 PUT LOW(b) FILL3 PUT HIGH(b) FILL(3) PUT LOW(c) FILL(3) PUT HIGH(c) FILL(3) PUT LOW(d) FILL(3) PUT
+  __asm__ volatile(".p2align 3\n nop.w\n points_from: 2: ldmia.w %[p]!, {r8, r9, r10, r11}\n ldr.w %[y], [%[tick]]\n sub.w %[y], %[at], %[y]\n and.w %[y], %[six], %[y], lsl #1\n"
+                   " add pc, %[y]\n nop\n" WAIT PUT
+                   LOW(a) " sub.w %[at], %[at], #156\n subs.w %[n], %[n], #1\n" FILL(1) PUT
+                   HIGH(a) FILL(3) PUT LOW(b) FILL(3) PUT HIGH(b) FILL(3) PUT LOW(c) FILL(3) PUT HIGH(c) FILL(3) PUT LOW(d) FILL(3) PUT
                    HIGH(d) " bne.w 2b\n points_to:\n"
-                   : [p] "+r"(p), [n] "+l"(eights), [at] "+l"(at), [x] "+r"(x), [y] "=&l"(y), [a] "=&r"(a), [b] "=&r"(b), [c] "=&r"(c), [d] "=&r"(d)
-                   : [on] "r"(on), [tick] "l"(TICK), [reg] "r"(TONE) : "r12", "cc", "memory");
-  return -BEFORE(12 - at);
+                   : [p] "+r"(p), [n] "+r"(eights), [at] "+r"(at), [x] "+r"(x), [y] "=&l"(y), [a] "=&r"(a), [b] "=&r"(b), [c] "=&r"(c), [d] "=&r"(d)
+                   : [on] "r"(on), [tick] "l"(TICK), [reg] "r"(TONE), [six] "r"(0x3e) : "cc", "memory");
+  return -BEFORE(35 - at);
 }
