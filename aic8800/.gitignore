@@ -1,3 +1,4 @@
 build/
 firmware/*.bin
 tools/firmware/
+__pycache__/
