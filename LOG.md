@@ -708,4 +708,5 @@ loss is reported and the stream restarts once.
 - One upstream commit after 1733d80 (#702). An 8812CU or 8812EU whose EFUSE has no crystal code starts from the vendor's default, 0x3F, in place of what the last program left; not an 8812CU with Bluetooth on the chip.
   Ours have codes of their own (0x27, 0x2b): no change for them, nor for the other chips.
 - The submodule's address is OpenIPC/devourer now. It was the fork, where the pinned commits are on no branch. A checkout from before keeps working; `git submodule sync` moves it over.
-- Built on Linux, with the Soapy module; the eight offline tests, `mt_guard_test 300`, `mt_fault_test` and `web/reader_test.mjs` pass. Not run: any adapter.
+- Built on Linux, with the Soapy module; the eight offline tests, `mt_guard_test 300`, `mt_fault_test` and `web/reader_test.mjs` pass.
+- One 8812BU at USB 3, receive only, 8 s a run: 40 MS/s from 5845 to 2442 MHz (twice), 20 and 2.5 MS/s from 5180 to 2442. No restart, no bank dropped or stale, TXK retry 0/0 every time. Not run: the other adapters.
