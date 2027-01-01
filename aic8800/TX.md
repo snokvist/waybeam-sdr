@@ -1,0 +1,105 @@
+# AIC8800D80 as a transmitter
+
+**It sends a waveform of one's own, up to 128 points that are repeated for 2 ms**: tones, chirps, random patterns and modulated signals up to 10 MHz wide, at up to 26.7 M points a second, were sent at 5805 MHz and
+received with an RTL8812BU. No stream yet, but the chip takes 48 MB/s from the host (below). Nobody has measured its power. Experimental; 2027-01-01, one board, a Radxa Zero 3W.
+
+```sh
+tx/build.sh                                            # on the PC: tx/build/tone.bin. tx/ then goes to the board
+./sdr-up.sh                                            # on the board, as root, as for receiving; no receiver may run
+tx/tone.py 5805 chirp:3.5:4.5:0x100                    # inside the chip only: the output stage stays off
+tx/tone.py 5805 chirp:3.5:4.5:0x100 --output 1         # ON THE AIR, the least gain step
+tx/hear.py x.cs16 chirp:3.5:4.5:0x100                  # on the PC: how like the intended one is what a second receiver recorded?
+```
+
+Which rules apply to sending is for you to know.
+
+## How
+
+The transmitter has a test tone. One register, `0x4034206c`, holds its amplitude (bits 0 to 11), its frequency beside the carrier (bits 12 to 25, signed, 4.88 kHz a step, +-40 MHz) and its
+switch (bit 28). The phase goes on without a step when the word changes, so word after word it is a polar modulator: an amplitude and a frequency at a time make any I/Q, as
+fast as the words come. `tx/tone.c` writes them from the chip's own CPU, with interrupts off and the MAC at rest, and puts every register back.
+
+That this works was found by [wirenboard](https://github.com/wirenboard/aic8800-zigbee-rcp) (MIT), who send Zigbee with it at 2 M words/s, by frequency alone; the switching of the output stage is after
+theirs. New here: with the firmware build of this receiver, amplitude and frequency together, faster, and checked inside the chip and on the air.
+
+The firmware's player for I/Q from memory, if there is one, was not found: nothing in it starts the recorder's engine the other way round (a search of its code, no proof).
+
+## Measured
+
+**Inside the chip**, by its own recorder on the tap behind the transmitter's digital side (source `f70010`), output stage off. 128 random words, amplitudes of 64 to 511 and +-5 MHz, over and over,
+at 40 MS/s. Two rounds in one piece against the intended waveform, its phase included; only the level, the moment and the pause after each round (28 to 30 cycles) are fitted:
+
+| Words a second | All that is not the intended waveform |
+|---|---|
+| 4.4 M, 8 M and 13.3 M (`--turns` 15, 7 and 3) | 44 dB below it |
+| 26.7 M (`--period 0`, 9 cycles a word: as fast as the CPU writes) | 32 dB below it |
+| 1 M, by the clock | 100 of 100 words looked at in their order; their times are uneven by up to 0.4 us |
+| some 21 M (`--turns 1`) | does not fit: this loop is uneven, not explained. Take 3 or more |
+
+With the same words in another order the match is 0.19 to 0.26, in place of over 0.999. A tone alone: a line 50 dB over all else in 20 MHz.
+
+**On the air**, antennas, 5805 MHz, output step 1 without bit 6, bursts of 2 ms, an RTL8812BU nearby at 40 MS/s. The receiver's gain matters: at 30 dB it clips from amplitude 0x100 on, and then shows a
+false line at -3 times the signal's frequency, 14 dB below it. These are at 3 to 15 dB, its own line at the centre taken away. The receiver's own faults are still in them:
+
+| Sent | Points a second | All that is not the intended waveform |
+|---|---|---|
+| Random amplitudes (0x60 to 0x100) and frequencies (1 to 7 MHz) | 1 M / 4.4 M / 8 M / 13.3 M / 26.7 M (`--turns` 77, 15, 7 and 3, `--period 0`) | 26 / 25 / 22 / 20 / 19 dB below it. 1 M by the clock, as without `--turns`, is much less even (below) |
+| Noise, 2 MHz wide (I/Q of any kind: `noise:` of `waves.py`) | 4.4 M / 13.3 M / 26.7 M | 24 / 25 / 25 dB |
+| 5 MHz wide | 13.3 M / 26.7 M | 20 / 22 dB |
+| 10 MHz wide | 13.3 M | 15 dB |
+| 1 MHz wide | 13.3 M | 18 dB, with an odd pause in the fit: not sure |
+
+| | |
+|---|---|
+| A tone's mirror image | 47 dB below it |
+| Other lines of the chip's within 20 MHz of the carrier, amplitudes 0x100 and 0x200 | 55 dB and more below it |
+| The carrier | a fixed level: 33 to 36 dB below a tone of 0x100, 39 dB below one of 0x200 |
+| Amplitude 0x40, 0x80, 0x100, 0x200 | 6 dB each, as it should be, and no less clean. **This sets the power** |
+| Gain steps 1, 2, 3, 4 (bits 0 to 5 of the output stage) | **the same level, within 0.1 dB**: alone they do nothing here |
+| Beside the channel | a tone or a chirp adds nothing. A modulated signal adds a floor over more than 40 MHz, for 5 MHz at 13.3 M points/s some 20 dB below it in each MHz. Part of it is there inside the chip already: 15 to 22 dB for 10 MHz |
+
+That the amplitude and the frequency of a word act at the same moment: moving one against the other by 8 to 80 ns made no recording fit clearly better.
+
+**From the host**, output stage off, with a test call in the driver that is not in this repository: blocks of 20 packets of 1536 bytes, each written when the chip says that it has room, and a program in the chip
+that looks at each packet's number and gives its buffer back. 40000 packets, 61 MB, in 1.27 s: **48 MB/s, none lost, none wrong**, and the chip never had the host wait. 4 packets a block: 27 MB/s, so a
+larger block should give more, some 60 MB/s by that. With data coming in at 45 MB/s the chip wrote exactly as many points in 2 ms as without, and inside the chip they looked the same. So a stream of some
+12 M points/s (4 bytes each) is within reach of the bus. Playing what comes is not written.
+
+**The first round**, 20 MS/s, gain 30 dB, tone amplitude 0x100:
+
+| | |
+|---|---|
+| Output stage off, the tone on inside | nothing heard |
+| Tone at +4 MHz | 83 dB over the noise in 1 kHz; 12 kHz off, both clocks together; phase 0.6 degrees rms in 100 kHz |
+| Its mirror image, and twice its frequency | 42.5 and 46 dB below it |
+| A line 34 dB below it, at the place of a third harmonic folded into the recording | the receiver's: it was clipping (above) |
+| The carrier | hidden under the receiver's own line, 38 dB below the tone |
+| Chirp, 1 MHz in 128 us, 1 M words/s | match 0.999 with the intended one over a round |
+| 128 random words, amplitudes of 64 to 256 and 2.5 to 5.5 MHz, 1 M words/s | match 0.91; in another order 0.20. Word by word the level follows with a correlation of 0.98, the frequency with 0.997. What is missing is likely the time of the words, up to 0.4 us late by the clock's slow reads (`--turns` is more even) |
+
+## What had to be found out
+
+- **The recorder's tap `f30010`, which the firmware calls "dac_150m", stays at zero** or gets no clock, whatever is sent. `f70010` ("dpd tx rx") shows the signal, its frequencies mirrored against the air.
+- **The firmware's whole set of a dozen settings is used** (its `0x124d3c`, for its own calibration; the table in `tone.c`). With only the switch `0x4034202c` bit 16 nothing was seen, but on the wrong tap: fewer may do.
+- **The recorder misses some runs**: the tap shows a constant, in 5 of 20 runs in a row, and in about half of an earlier 25. The waveform is sent all the same: an RTL8812BU heard it. Why is not known. `tone.py` says `recorded`
+  false, and without `--output` ends with 3.
+- **After a run the firmware writes into the first 16 KiB of the ring**: the tap is read from its second half.
+- **The output stage's bits (`0x40344088`, 20 to 22) are a switch by hand.** They are off while the chip receives as usual, so they do not say whether the amplifier is off: the listening with the stage off does.
+- **`0x40342278` is no second way**, as far as seen: the firmware's calibration of the carrier's rest sets an I and a Q there (12 bits each), which would be plain I/Q. Changed every 10 us while a tone ran, it left nothing on
+  the taps `f70010` and `44f20010`. It may act behind them.
+
+## What keeps it off the air
+
+- Without `--output` the output stage is not touched.
+- The chip's program refuses more than 2 ms (it looks at the time once a word or round, so the stage can be on for up to 2.2), a gain step over 13 (wirenboard found 14 and 15 broken), settings with which it would look at the time too
+  seldom, words with bits whose meaning is not known, and to begin while the output stage is on already. The amplitude is not limited: over 0x200 nothing was tried.
+- `tone.py` takes `/dev/aiciq`, as a receiver does, so the two cannot run at once. If the chip does not answer after a run with `--output`, it says that the carrier may be on.
+- The amplitude is 0 when the stage goes on, and the stage goes off before anything else is put back. `tx/tone_test.py` checks that in an emulator.
+- **If the chip hangs in a burst, the carrier stays** until its power goes: `sdr-down.sh` takes it away, a restart should. It did not happen in more than 150 runs, over 70 of them on the air.
+
+## Open
+
+- The power in dBm, harmonics, and what is sent more than some 50 MHz away.
+- Amplitudes over 0x200, bit 6 of the output stage (`--strong`), and 2.4 GHz.
+- More than 2 ms: a stream that comes over SDIO. The bus is fast enough (above); the driver and the chip's program have no way for it yet.
+- The floor beside a modulated signal, and the pause after each round.

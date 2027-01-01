@@ -12,8 +12,8 @@ offered as an SDR stream. Chip bring-up (firmware, RF, tuning) comes from
 [devourer](https://github.com/OpenIPC/devourer), a userspace libusb driver. How the MediaTek cards do it: [mediatek/README.md](mediatek/README.md). A two-way link
 made with both, as a network interface: [link/README.md](link/README.md).
 
-Status: **experimental, receive only**, plus two experimental transmitters: [analog video](#experimental-analog-video-tx)
-as a test source for the receive side, and any I/Q with the MediaTek cards. Every number here was measured on two bench units on one host.
+Status: **experimental, receive only**, plus experimental transmitters: [analog video](#experimental-analog-video-tx)
+as a test source for the receive side, any I/Q with the MediaTek cards, and bursts of 2 ms (up to 128 points, repeated) with the [AIC8800D80](aic8800/TX.md). Every number here was measured on two bench units on one host.
 The evidence is under [`evidence/`](evidence/), and the details are in [FINDINGS.md](FINDINGS.md).
 
 ## What works
@@ -391,7 +391,7 @@ on USB 3 (`wsdr_usbmode --to 3`).
 | `web/` | The web build: Emscripten CMake, libusb's WebUSB backend, `wsdr_web.cpp` and the test page (`web/site/`). |
 | `mediatek/` | The MT7922 and MT7921: kernel module, on-chip program, tools, findings and evidence, with their own README, log and licences. Usable without the rest. |
 | `cypress/` | The CYW43439: driver patch, on-chip programs, start and stop scripts, findings. The receiver class is `src/cyw43.h`. |
-| `aic8800/` | The AIC8800D80: driver patch, on-chip program, start and stop scripts, findings. The receiver class is `src/aic8800.h`. |
+| `aic8800/` | The AIC8800D80: driver patch, on-chip program, start and stop scripts, findings; `TX.md`: bursts of a waveform of one's own, 128 points repeated for 2 ms. The receiver class is `src/aic8800.h`. |
 | `src/mt7921u/` | The MT7921AU on USB: `mediatek/`'s tuning code and on-chip program, driven from here instead of the kernel. |
 | `src/mt76sdr/` | MT7612U probe. That chip has no raw-IQ path (`notes/mt7612u-sdr.md`). |
 | `tools/` | Analysis and check scripts, the rtw88 guard, the udev rule, and vendor-firmware extraction and RE helpers. |
