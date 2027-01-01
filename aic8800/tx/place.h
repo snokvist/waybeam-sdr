@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Where a write to the tone's register may fall: ../TX.md, "The jumps of the phase"
 #define TICK 0xe000e018 // SysTick: it counts down, 24 bits
+#define TICK_CTL 0xe000e010 // 5: on, by the processor's clock, no interrupt. The firmware leaves it off
+#define TICK_TOP 0xe000e014
 #define NOW (0u - R(TICK)) // up; only its low 24 bits count
 #define BEFORE(due) ((int)(((due) - NOW) << 8) >> 8) // cycles until DUE, within 35 ms
 #define LIVE 0x40342238 // the recorder's sample of the moment; 0x10001 when the read falls on one of the three places that a cycle can have
@@ -41,7 +43,7 @@ static __attribute__((noinline)) void until(u32 due) { // within a few cycles
 #define EIGHT 156 // cycles
 #define LEAD 35 // cycles before the first at which the loop is begun: with 32 to 38 the first is on its cycle already (measured)
 #define LATE (-17) // what points() returns when all was in time
-static __attribute__((noinline)) int points(const volatile unsigned short *p, u32 on, u32 due, u32 eights) {
+static __attribute__((noinline, unused)) int points(const volatile unsigned short *p, u32 on, u32 due, u32 eights) {
   register u32 a __asm__("r8"), b __asm__("r9"), c __asm__("r10"), d __asm__("r11");
   u32 at = 12 - due, x = on | (u32)p[-1] << 12, y; // (as SysTick counts)
   until(due - LEAD);

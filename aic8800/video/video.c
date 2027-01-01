@@ -20,8 +20,6 @@ enum { W_LINES = 1, W_MESSAGE, W_STARVED, W_NOTHING, W_CHAIN, W_CLOCK, W_MARK };
 #define GOOD 0 // the place of a write after mark()'s, modulo 3: 1 is the bad one, 2 the other good one
 #define LINE 15360 // cycles
 #define STARVED 1563 // lines
-#define TICK_CTL R(0xe000e010) // SysTick: 5, on, by the processor's clock, no interrupt
-#define TICK_TOP R(0xe000e014)
 // The SDIO part and the firmware's free list of its buffers (../TX.md, "From the host")
 #define SD 0x40240000
 #define SDST R(SD + 0x1c)
@@ -202,11 +200,11 @@ static void run(void) {
     }
   RES[R_FEW] = ~0u;
   __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(m));
-  const u32 tick = TICK_CTL, top = TICK_TOP;
-  TICK_CTL = 0;
-  TICK_TOP = 0xffffff;
+  const u32 tick = R(TICK_CTL), top = R(TICK_TOP);
+  R(TICK_CTL) = 0;
+  R(TICK_TOP) = 0xffffff;
   R(TICK) = 0; // (a write: it begins anew)
-  TICK_CTL = 5;
+  R(TICK_CTL) = 5;
   wait_us(1); // (to the edge of one)
   i = NOW;
   wait_us(1000);
@@ -288,8 +286,8 @@ static void run(void) {
       drop();
   }
   give();
-  TICK_CTL = tick & 7;
-  TICK_TOP = top;
+  R(TICK_CTL) = tick & 7;
+  R(TICK_TOP) = top;
   RES[R_LATE] = late;
   RES[R_TAKEN] = q.taken;
   RES[R_GIVEN] = q.given;
