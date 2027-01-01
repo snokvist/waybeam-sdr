@@ -137,6 +137,7 @@ read after the other two is what makes them trustworthy.
 
 | Offset | Contents |
 |:--|:--|
+| `+0x328` | Timer steps: polls at which `TIMER` read less than before, or far ahead once. Not gaps |
 | `+0x340` | Packets sent |
 | `+0x344` | Gaps |
 | `+0x348` | Largest backlog seen, units |
