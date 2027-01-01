@@ -69,8 +69,9 @@ export function wsdrBulkIn(getModule, log = () => {}) {
     }, (e) => {
       r.err = e;
       r.done = true;
-      if (r.first && bulk.run?.refused(r)) return;
-      hand();
+      if (r.carried || !bulk.run) bulk.keeps = false; // a stop did abort it, only later than it waited
+      if (r.first) bulk.run?.refused(r);
+      hand(); // (reads that completed behind a refused one too)
     });
   };
 
@@ -160,14 +161,13 @@ export function wsdrBulkIn(getModule, log = () => {}) {
         // (not one of this run's: a first read of another adapter object, left out above, can fail after this start)
         refused(r) {
           const i = bulk.reads.indexOf(r);
-          if (stopped || i < 0 || bulk.reads.length <= MIN_DEPTH) return false;
+          if (stopped || i < 0 || bulk.reads.length <= MIN_DEPTH) return; // (it stays, and ends the run)
           bulk.reads.splice(i, 1);
           want = bulk.reads.length;
           const ms = (performance.now() - t0).toFixed(1);
           if (!capped) setTimeout(() => gen === bulk.gen && log(`bulk-IN: ${r.err} ${ms} ms after the post; running with ${want} reads in flight`), 500);
           capped = true;
           Atomics.store(M.HEAP32, (ctl >> 2) + 2, want);
-          return true;
         },
       };
       pump(); // (the first batch posts before this returns: every slot is free)
