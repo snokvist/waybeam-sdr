@@ -304,6 +304,7 @@ int stream_stop(Usb *u) {
   uint32_t res[8];
   for (int i = 0; i < 8; i++)
     res[i] = mt76_rr(s->dev, SDR_MAILBOX + SDR_MB_RESULT + 4 * static_cast<uint32_t>(i));
+  const uint32_t steps = mt76_rr(s->dev, SDR_MAILBOX + SDR_MB_STEPS); // (not under u->m: over USB a read waits for events, and take() locks it)
   // what it sent last is still on its way: none of it may come into the next stream
   std::unique_lock<std::mutex> l(u->m);
   u->cv.wait_for(l, std::chrono::milliseconds(100), [&] { return r->next_seq == res[0] || u->gone; });
@@ -312,8 +313,8 @@ int stream_stop(Usb *u) {
   if (u->pci)
     u->pci->bus.wr(SDR_ROOM, 0); // (it is the base of a ring)
 #endif
-  user_log('I', "sdr: stream stopped (state %u): %u packets, %u device gaps, max backlog %u, max poll %u us, DMA err %#x; host %u packets, %u seq gaps, %llu B dropped\n",
-           res[4], res[0], res[1], res[2], res[3], res[5], r->packets, r->seq_gaps, static_cast<unsigned long long>(r->ring_drops));
+  user_log('I', "sdr: stream stopped (state %u): %u packets, %u device gaps, max backlog %u, max poll %u us, DMA err %#x; host %u packets, %u seq gaps, %llu B dropped; %u timer steps\n",
+           res[4], res[0], res[1], res[2], res[3], res[5], r->packets, r->seq_gaps, static_cast<unsigned long long>(r->ring_drops), steps);
   return 0;
 }
 
