@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The bulk-IN reader (site/wsdr_bulkin.js) against a made-up adapter, no browser: node web/reader_test.mjs [READER.mjs]
+import { pathToFileURL } from 'node:url';
+const { wsdrBulkIn } = await import(process.argv[2] ? pathToFileURL(process.argv[2]) : new URL("./site/wsdr_bulkin.js", import.meta.url));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function scene(name, { shuffle, aborts, runs }) {
+  const sab = new SharedArrayBuffer(1 << 20), HEAP32 = new Int32Array(sab), HEAPU8 = new Uint8Array(sab);
+  const M = { HEAP32, HEAPU8 }, RING = 64, DEPTH = 32, BYTES = 16;
+  let n = 0, posted = [], on = true;
+  const dev = { opened: true, vendorId: 0x0bda, productId: 0xb812, clearHalt: async () => {}, claimInterface: async () => {},
+    releaseInterface: async () => { if (aborts) for (const p of posted.splice(0)) p.no(new Error('aborted')); },
+    transferIn: () => new Promise((ok, no) => posted.push({ ok, no })) };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { usb: { getDevices: async () => [dev] } } });
+  (async () => { while (on) { // the chip: numbered packets, in the order of the reads
+    const k = posted.splice(0, Math.min(posted.length, 4)).map((p) => { const d = new DataView(new ArrayBuffer(BYTES)); d.setInt32(0, n++, true); return () => p.ok({ status: 'ok', data: d }); });
+    if (shuffle && k.length > 1 && n % 5 === 0) [k[0], k[1]] = [k[1], k[0]];
+    for (const f of k) f();
+    await sleep(0);
+  } })();
+  const logs = [], r = wsdrBulkIn(() => M, (x) => logs.push(x));
+  let bad = 0, got = 0, errors = 0, noack = 0;
+  for (let run = 0; run < runs; run++) {
+    const base = 1024 + run * 65536, ctl = base, done = base + 64, len = done + 4 * RING, st = len + 4 * RING, buf = st + 4 * RING;
+    (r.wsdrBulkStart ?? r.start)(ctl, done, len, st, buf, RING, DEPTH, BYTES);
+    let last = -1;
+    for (let i = 0; i < 2000; i++) {
+      const s = (done >> 2) + i % RING; let w = 0;
+      while (Atomics.load(HEAP32, s) === 0 && w++ < 300) await sleep(w > 50 ? 1 : 0);
+      if (w >= 300) { errors++; break; }
+      if (HEAP32[(st >> 2) + i % RING]) { errors++; break; }
+      const v = HEAP32[(buf + (i % RING) * BYTES) >> 2];
+      if (last >= 0 && v !== last + 1) bad++;
+      last = v; got++;
+      Atomics.store(HEAP32, s, 0); Atomics.notify(HEAP32, s);
+    }
+    (r.wsdrBulkStop ?? r.stop)(ctl);
+    let w = 0; while (Atomics.load(HEAP32, ctl >> 2) !== 1 && w++ < 2500) await sleep(1);
+    if (w >= 2500) noack++;
+  }
+  on = false;
+  const ok = !bad && !errors && !noack && got === 2000 * runs;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${got} packets, ${bad} out of order, ${errors} errors, ${noack} stops not acknowledged`);
+  return ok;
+}
+let ok = true;
+for (const shuffle of [false, true]) for (const aborts of [true, false])
+  ok = await scene(`${shuffle ? 'settled out of order' : 'in order'}, ${aborts ? 'a stop aborts the reads' : 'a stop leaves the reads posted'}`, { shuffle, aborts, runs: 3 }) && ok;
+process.exit(ok ? 0 : 1);

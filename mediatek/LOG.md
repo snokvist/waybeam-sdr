@@ -356,3 +356,7 @@
 - `mt7921u` (an MT7921AU's; `mt7921s` too) uses `mt7921-common`, also after the adapter is unplugged. `sdr-up.sh` then stopped half way: `mt7921e` and Bluetooth gone, no SDR mode. Now it unloads them first and `sdr-down.sh` loads them again, also one that came with an adapter plugged in meanwhile. That adapter has no Wi-Fi in between.
 - `sdr-down.sh` also puts things back after a `sdr-up.sh` that stopped half way (a module that does not load, an adapter plugged in at that moment). Before, it gave up because `mt7921e` was gone already, each time, and only `modprobe` by hand helped. Found by the review.
 - **Tried with stand-in commands only** (the version before stops as described there, this one goes there and back); not with the real modules.
+
+## 2027-01-01 — A TIMER that steps back (from corki1337/wifi-fpv)
+- corki1337 found that after some starts the 1 MHz timer now and then reads 1 us less than before; the stream's poll took that for a gap of over an hour and dropped good samples. Ported to today's `sdr_fw.S`, for the module, USB and vfio. "timer steps" in the line a stream ends with counts it.
+- **Not tried on a card.** `tools/fw_emu.py` has the fault now: the program before loses everything there, this one nothing. Transmitting is not touched.

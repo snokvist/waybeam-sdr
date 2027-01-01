@@ -54,4 +54,4 @@ Things the browser needs:
 - **A page that pauses** (`stall MS EVERY_MS`) costs nothing up to ~50 ms at 40 MS/s, because the ring holds it. 100 ms pauses dropped ~290 banks each, with no restart and no seq error. 200 ms pauses restarted the stream, as they do natively past ~50 ms.
 - **Live rate changes** (40→20, 20→5 MS/s): a new run without a restart.
 - **USB 2:** the link probe picks the same fastest continuous rate as the native build (2.5 MS/s on this host's port). 2.5 MS/s ran continuously and 20 MS/s gapped, both with 0 drops.
-- **Not tested:** the 8812CU / 8812EU (no adapter on the bench), macOS and Windows.
+- **Not tested:** the 8812CU / 8812EU (no adapter on the bench), macOS and Windows. For Chrome on Windows the reader has kepyur's fix (reads that settle out of order, and some that a stop cannot abort): measured there, not here; `node web/reader_test.mjs` tries the order against a made-up adapter.
