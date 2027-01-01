@@ -703,3 +703,9 @@ loss is reported and the stream restarts once.
 - `Receiver` and the Soapy module take it as pid 0x0082: 40 to 2.5 MS/s.
 - A command sent 0.3 to 0.7 ms after a stream's end was lost now and then: the driver rests 5 ms there. 1317 stops since, 0 lost. Packets of 61 blocks (46 before): 40 MS/s on a busy board loses 0 to 0.05 %, 13 to 15 % before.
 - Open: a hop at 40 MS/s, range, weak signals on the air.
+
+## 2027-01-01 — devourer pin fbc4dee, from OpenIPC
+- One upstream commit after 1733d80 (#702). An 8812CU or 8812EU whose EFUSE has no crystal code starts from the vendor's default, 0x3F, in place of what the last program left; not an 8812CU with Bluetooth on the chip.
+  Ours have codes of their own (0x27, 0x2b): no change for them, nor for the other chips.
+- The submodule's address is OpenIPC/devourer now. It was the fork, where the pinned commits are on no branch. A checkout from before keeps working; `git submodule sync` moves it over.
+- Built on Linux, with the Soapy module; the eight offline tests, `mt_guard_test 300`, `mt_fault_test` and `web/reader_test.mjs` pass. Not run: any adapter.
