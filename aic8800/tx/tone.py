@@ -8,13 +8,15 @@
 #     --strong          with --output: bit 6, by wirenboard some 19 dB more. Not tried here
 #     --fast            the recorder at 40 MS/s, not 20
 #     --tap FILE        what the recorder heard inside the chip: 4096 samples, int16 I Q
+#     --long            the wave is @FILE of wifi.py, 24576 words at most: sent once, as fast as it goes (0.92 ms), with no recorder
+#     --repeat N        with --long: N times (600 at most), one every 102.4 ms, as an access point's beacons
 # Prints a line of JSON. Exit 3, only without --output: the recorder missed it (TX.md: it happens; try again). Which rules apply to sending is for you to know.
 import argparse, fcntl, json, os, struct, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import waves
 
-CODE, RES, WORDS, PAR, MAGIC = 0x171000, 0x174000, 0x174600, 0x174800, 0x174FF0
+CODE, RES, WORDS, PAR, MAGIC, LONG = 0x171000, 0x174000, 0x174600, 0x174800, 0x174FF0, 0x108000
 VERSION, HOOK, ORIG, FILTER, SYNTH = 0x12001C, 0x152984, 0x152519, 0x40320060, 0x40342010
 TAP = 0x110000  # the ring's second half: the firmware writes into the first soon after a run
 CALL = 0xC0046101
@@ -46,7 +48,7 @@ def mhz(chip):  # what the synthesizer is set to (FINDINGS.md): its reference is
     return [w * 280, w * 320, w * 140, w * 160]
 
 
-def run(chip, code, want_mhz, words, period=240, turns=0, cycles=480000, rate=0x60, output=0):
+def run(chip, code, want_mhz, words, period=240, turns=0, cycles=480000, rate=0x60, output=0, once=False, repeat=1):
     if chip.read(VERSION, 1)[0] != 0x06090101 or chip.read(HOOK - 4, 1)[0] != 0x400:
         sys.exit("another firmware than the one this knows: sdr-up.sh")
     if chip.read(HOOK, 1)[0] != ORIG:
@@ -60,18 +62,26 @@ def run(chip, code, want_mhz, words, period=240, turns=0, cycles=480000, rate=0x
     keep = chip.read(FILTER, 1)[0]
     chip.write(FILTER, 0)  # no Wi-Fi frames, which would land in the ring
     try:
-        chip.write(WORDS, *words)
-        if chip.read(WORDS, len(words)) != tuple(words):
+        at = LONG if once else WORDS
+        chip.write(at, *words)
+        if chip.read(at, len(words)) != tuple(words):
             sys.exit("the waveform did not arrive whole in the chip")
-        chip.write(PAR, len(words), period, turns, cycles, rate, output)
-        chip.write(RES, 0)
-        chip.write(HOOK, CODE | 1)
-        try:
-            chip.call()
-        finally:
-            chip.write(HOOK, ORIG)
-        r = chip.read(RES, 9)
-        tap = chip.read(TAP, 4096)
+        chip.write(PAR, len(words), period, turns, cycles, rate, output, int(once), sum(words) & 0xFFFFFFFF)
+        due = time.monotonic()
+        for i in range(repeat):
+            chip.write(RES, 0)
+            chip.write(HOOK, CODE | 1)
+            try:
+                chip.call()
+            finally:
+                chip.write(HOOK, ORIG)
+            r = chip.read(RES, 9)
+            if r[0] != 0x600D or r[6] != r[7] or r[8] != r[1]:
+                break
+            due += 0.1024
+            if i < repeat - 1:
+                time.sleep(max(0, due - time.monotonic()))
+        tap = () if once else chip.read(TAP, 4096)
     finally:
         chip.write(FILTER, keep)
     return r, tap
@@ -87,10 +97,18 @@ def main():
     p.add_argument("--strong", action="store_true")
     p.add_argument("--fast", action="store_true")
     p.add_argument("--tap")
+    p.add_argument("--long", action="store_true")
+    p.add_argument("--repeat", type=int, default=1)
     a = p.parse_args()
-    words = waves.words(a.wave)
-    if not 1 <= len(words) <= 128:
-        sys.exit("1 to 128 words")
+    if a.long:
+        b = open(a.wave[1:], "rb").read() if a.wave.startswith("@") else sys.exit("--long: @FILE")
+        words = struct.unpack("<%dI" % (len(b) // 4), b[: len(b) // 4 * 4])
+        if a.period != 240 or a.turns or a.tap or not 1 <= a.repeat <= 600:
+            sys.exit("--long goes with --output and --repeat (1 to 600) only")
+    else:
+        words = waves.words(a.wave)
+    if not 1 <= len(words) <= (24576 if a.long else 128) or a.repeat != 1 and not a.long:
+        sys.exit("1 to 128 words, with --long 24576")
     if not 0 <= a.output <= 13:
         sys.exit("--output 1 to 13")
     if a.strong and not a.output:
@@ -102,12 +120,12 @@ def main():
     time.sleep(0.5)
     output = 0x80 | a.strong << 6 | a.output if a.output else 0
     code = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "build", "tone.bin"), "rb").read()
-    r, tap = run(Chip(), code + b"\0" * (-len(code) % 4), a.mhz, words, a.period, a.turns, 480000, 0x40 if a.fast else 0x60, output)
+    r, tap = run(Chip(), code + b"\0" * (-len(code) % 4), a.mhz, words, 0 if a.long else a.period, a.turns, 480000, 0x40 if a.fast else 0x60, output, a.long, a.repeat)
     if a.tap:
         open(a.tap, "wb").write(struct.pack("<4096I", *tap))
     if r[0] != 0x600D:
         sys.exit("not run: " + ("the MAC did not come to rest" if r[0] == 0x1D1E else "the program refused the settings"))
-    recorded = len(set(tap)) > 1  # the recorder at times hears nothing; the waveform goes out all the same
+    recorded = a.long or len(set(tap)) > 1  # the recorder at times hears nothing; the waveform goes out all the same
     print(json.dumps({"recorded": recorded, "on_air": bool(output), "us": round(r[2] / 240, 1), "words": r[4], "late_max_ns": round(r[5] / 0.24),
                       "output_before": "%08x" % r[6], "output_after": "%08x" % r[7], "mac_back": r[8] == r[1]}))
     if r[6] != r[7] or r[8] != r[1]:

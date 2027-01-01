@@ -3,70 +3,36 @@
 // most 2 ms by writing the test tone's register again and again, a word being an amplitude and a frequency, and records meanwhile
 // what comes to the transmitter's digital side. What the registers are and how it is known: ../TX.md.
 // Interrupts are off and the MAC is at rest until the end; every register is put back as it was.
-typedef unsigned int u32;
-typedef volatile u32 v32;
-#define R(a) (*(v32 *)(a))
-#define CY R(0x4032011c) // 240 MHz
-#define US R(0x40320120)
-#define MAGIC 0x174ff0
-#define RES ((v32 *)0x174000)
+#include "tone.h"
 #define WORDS ((v32 *)0x174600) // the waveform, over and over
-#define PAR ((v32 *)0x174800)
-#define ORIG 0x152519 // the "read memory" command's own handler
-#define RING ((v32 *)0x100000)
-#define STATE R(0x40320038) // the MAC: where it is in bits 0..3, where it is to go in 4..7
-#define CTL R(0x40342004)   // the recorder
-#define END R(0x40342228)   // bit 31: it runs yet
-#define TONE 0x4034206c     // amplitude in bits 0..11, frequency in 12..25 (signed, 160 MHz / 32768 a step), bit 28: on
-#define OUT 0x40344088      // the output stage: bits 20..22 on, its low byte the gain step (0..5), stronger (6), by hand (7)
-#define ON (1u << 28)
+#define LONG ((v32 *)0x108000)  // or a long one, once, in the recorder's ring, which is not running then (the firmware writes into its first 16 KiB)
 // PERIOD: cycles from one word to the next, by the clock; 0: as fast as it goes. TURNS, if not 0: so many turns of a delay loop between
 // them instead, which is more even. CYCLES: how long. RATE: the recorder's, as in stream.c. OUTPUT: 0, the output stage is not
-// touched; else its low byte
-enum { P_COUNT, P_PERIOD, P_TURNS, P_CYCLES, P_RATE, P_OUTPUT };
+// touched; else its low byte. ONCE: 1, the long one, as fast as it goes, with no recorder; SUM: its words' sum, or it is not sent
+enum { P_COUNT, P_PERIOD, P_TURNS, P_CYCLES, P_RATE, P_OUTPUT, P_ONCE, P_SUM };
 enum { R_DONE, R_STATE, R_CYCLES, R_END, R_WRITES, R_LATE, R_OUT0, R_OUT1, R_BACK, R_N = 16 };
 #define MAX_WORDS 128
+#define MAX_LONG 24576 // 0.92 ms
 #define MAX_CYCLES 480000
 #define MAX_WAIT 48000 // the time is looked at once a word, or with TURNS once a round of the waveform: neither may last longer
 #define MAX_STEP 13 // of the gain: 14 and 15 are said to be broken
 
-// The transmitter's digital side on, as the firmware does it for its own calibration (0x124d3c), and the recorder on the tap behind
-// it (the firmware's "dpd tx rx"). Address, bits, value
-static const u32 set[][3] = {
-    {0x4034202c, 0x8f, 0}, // the recorder's clock: the receiver's
-    {0x40342000, 0xffffffff, 0x00f70010},
-    {0x4034224c, 0x200, 0},
-    {0x40342034, 0xffffffff, 8},
-    {0x40340010, 1u << 24, 1u << 24},
-    {0x40342008, 1u << 25, 1u << 25},
-    {0x4034202c, 1u << 17, 0},
-    {0x4034202c, 0xbf000, 0xb6000},
-    {0x403420d4, 0x80, 0x80},
-    {0x403420c8, 8, 8},
-    {0x4034226c, 0xc00, 0x800},
-    {0x40342024, 0x7000000, 0x6000000},
-    {0x40342078, 0x30000000, 0x20000000},
-    {0x40342274, 1u << 31, 1u << 31},
-    {0x40342030, 0x100, 0x100},
-};
-#define NSET (sizeof set / sizeof *set)
-static u32 old[NSET];
-
-static void wait_us(u32 us) {
-  const u32 t = US;
-  while (US - t < us)
-    ;
-}
-
 static void run(void) {
-  const u32 count = PAR[P_COUNT], period = PAR[P_PERIOD], turns = PAR[P_TURNS], cycles = PAR[P_CYCLES], rate = PAR[P_RATE], output = PAR[P_OUTPUT];
+  const u32 count = PAR[P_COUNT], period = PAR[P_PERIOD], turns = PAR[P_TURNS], cycles = PAR[P_CYCLES], rate = PAR[P_RATE], output = PAR[P_OUTPUT], once = PAR[P_ONCE];
   v32 *const tone = (v32 *)TONE;
   u32 m, i, t, n = 0, late = 0;
   for (i = 0; i < R_N; i++)
     RES[i] = 0;
-  if (!count || count > MAX_WORDS || cycles > MAX_CYCLES || period > MAX_WAIT || turns > MAX_WAIT || count * (3 * turns + 9) > MAX_WAIT ||
+  if (!count || count > (once ? MAX_LONG : MAX_WORDS) || once > 1 || cycles > MAX_CYCLES || period > MAX_WAIT || turns > MAX_WAIT || (!once && count * (3 * turns + 9) > MAX_WAIT) ||
       (output && ((output & 63) > MAX_STEP || (output & ~0x7fu) != 0x80)))
     return;
+  if (once) {
+    u32 sum = 0;
+    for (i = 0; i < count; i++)
+      sum += LONG[i];
+    if (sum != PAR[P_SUM])
+      return;
+  }
   __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(m));
   const u32 st = STATE & 15, out = R(OUT);
   RES[R_OUT0] = out;
@@ -77,7 +43,7 @@ static void run(void) {
   if (STATE & 15)
     RES[R_DONE] = 0x1d1e; // the MAC did not come to rest: nothing is changed
   else {
-    for (i = 0; i < 32768; i++)
+    for (i = 0; i < 32768 && !once; i++)
       RING[i] = 0xdeadbeef;
     const u32 was = *tone;
     for (i = 0; i < NSET; i++) {
@@ -90,9 +56,14 @@ static void run(void) {
       R(OUT) = (out & ~0xffu) | 0x700000 | output;
       wait_us(20);
     }
-    CTL = 0x301 | rate;
+    if (!once)
+      CTL = 0x301 | rate;
     const u32 t0 = CY;
-    if (turns) {
+    if (once) {
+      for (i = 0; i < count; i++)
+        *tone = LONG[i];
+      n = count;
+    } else if (turns) {
       while (CY - t0 < cycles) {
         for (i = 0; i < count; i++) {
           u32 d = turns;
@@ -126,7 +97,8 @@ static void run(void) {
       *tone = ON;
       R(OUT) = out;
     }
-    CTL = 0x309 | rate;
+    if (!once)
+      CTL = 0x309 | rate;
     t = CY;
     while ((END >> 31) && CY - t < 48000)
       ;

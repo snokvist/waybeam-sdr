@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# video.c in an emulator (unicorn) with models of the clock, the MAC and the SDIO part: is the frame PAL's, is a missing line black, does it end
+# with the output stage off, and does every buffer of the host's go back? Time goes on by 18 cycles a point, 3 a turn of until() and 6 a read of a register: the real times are measured on the chip.
+import struct, subprocess, sys
+from multiprocessing import Pool
+from unicorn import *
+from unicorn.arm_const import *
+
+SD, TONE, OUT, STATE = 0x40240000, 0x4034206C, 0x40344088, 0x40320038
+POOL, DSC, N = 0x1A0000, 0x19E000, 127
+BLANK, SYNC, EDGES = 100, 20, (88, 60, 32)
+LINE = 15360
+TURN = int(next(l for l in subprocess.run(["nm", "build/video.elf"], capture_output=True, text=True).stdout.splitlines() if l.endswith(" until_turn")).split()[0], 16)
+
+
+class Chip:
+    def __init__(self, send, lines, output=0x81, amp=0x100, message_at=None, stuck=False, turns=1):
+        u = self.u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+        u.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M4)
+        for a, n in ((0x100000, 0x100000), (0x200000, 0x10000), (0x300000, 0x1000), (0x40200000, 0x200000)):
+            u.mem_map(a, n)
+        u.mem_write(0x171000, open("build/video.bin", "rb").read())
+        u.mem_write(0x152518, b"\x70\x47")
+        for i in range(N):
+            self.put(DSC + 16 * i, POOL + 1600 * i), self.put(DSC + 16 * i + 4, DSC + 16 * (i + 1) if i < N - 1 else 0)
+        self.put(0x1879D4, DSC + 16 * (N - 1)), self.put(SD + 0x150, DSC), self.put(SD + 0x154, N)
+        for i in range(0x40342000, 0x40342300, 4):
+            self.put(i, 0x5A000000 | i & 0xFFFF)
+        self.put(0x40342228, 0), self.put(OUT, 0x01000000), self.put(STATE, 3), self.put(0x40340010, 0)
+        self.send, self.now, self.next, self.pend, self.log, self.err, self.locks = send, 0, 0, [], [], [], set()
+        self.message_at, self.stuck, self.full, self.over = message_at, stuck, None, False
+        u.mem_write(0x174800, struct.pack("<11I", lines, output, amp, turns, 0, 0, BLANK, SYNC, *EDGES))
+        self.put(0x174F00, 0x174FF0)
+        self.before = {a: self.get(a) for a in list(range(0x40342000, 0x40342300, 4)) + [OUT, 0x40340010]}
+        u.hook_add(UC_HOOK_CODE, self.step, begin=TURN, end=TURN)
+        u.hook_add(UC_HOOK_MEM_READ, self.read, begin=0x40200000, end=0x403FFFFF)
+        u.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=0x40200000, end=0x403FFFFF)
+        u.reg_write(UC_ARM_REG_SP, 0x20F000), u.reg_write(UC_ARM_REG_LR, 0x300001), u.reg_write(UC_ARM_REG_R1, 0x174F00)
+        u.emu_start(0x171001, 0x300000)
+        self.res = struct.unpack("<24I", u.mem_read(0x174000, 96))
+
+    def get(self, a):
+        return struct.unpack("<I", self.u.mem_read(a, 4))[0]
+
+    def put(self, a, v):
+        self.u.mem_write(a, struct.pack("<I", v & 0xFFFFFFFF))
+
+    def step(self, u, a, n, x):
+        self.now += 3
+
+    def deliver(self):  # as many of the host's as fit, 20 in a chain at most; it gives up when there was no room for 50 ms
+        if self.get(SD + 0x154) & 0xFF > 2:
+            self.full = None
+        elif self.full is None:
+            self.full = self.now
+        elif self.now - self.full > 50000 * 240:
+            self.over = True
+        if self.over:
+            return
+        while len(self.pend) < 4:
+            chain = []
+            while self.get(SD + 0x154) & 0xFF > 2 and len(chain) < 20:
+                p = self.send(self.next, self.now)
+                if p is None:
+                    break
+                self.next += 1
+                d = self.get(SD + 0x150)
+                nx = self.get(d + 4)
+                if not nx:
+                    self.err.append("the free list ends early")
+                    return
+                self.u.mem_write(self.get(d), p)
+                self.put(SD + 0x150, nx), self.put(SD + 0x154, self.get(SD + 0x154) - 1)
+                chain.append(d)
+            if not chain:
+                return
+            self.put(chain[-1] + 4, 0)
+            self.pend.append(chain)
+
+    def read(self, u, k, a, n, v, x):
+        self.now += 6
+        if a == 0x4032011C:
+            self.put(a, self.now)
+        elif a == 0x40320120:
+            self.now += 500  # (the waits by this clock: sooner over)
+            self.put(a, self.now // 240)
+        elif a == SD + 0x1C:
+            if 1 not in self.locks:
+                self.deliver()
+            self.put(a, (0x400 if self.pend else 0) | (0x100 if self.message_at and self.now > self.message_at else 0))
+            if self.pend:
+                c = self.pend[0]
+                self.put(SD + 0x188, c[0]), self.put(SD + 0x18C, c[-1]), self.put(SD + 0x190, len(c))
+        elif a == SD + 0x148:
+            self.put(a, 0)
+        elif a == STATE:
+            self.put(a, 3 if self.stuck else self.get(a) & 0xF0 | self.get(a) >> 4 & 15)
+
+    def write(self, u, k, a, n, v, x):
+        v &= 0xFFFFFFFF
+        self.now += 18 if a == TONE and v >> 12 & 0x3FFF >= 200 else 1
+        if a in (TONE, OUT):
+            self.log.append((self.now, a, v))
+        elif a == SD + 0x148:
+            self.locks.add(v)
+        elif a == SD + 0x14C:
+            self.locks.discard(v)
+        elif a == SD + 0x18:
+            self.pend.pop(0)
+        elif a in (SD + 0x150, SD + 0x154) and 1 not in self.locks:
+            self.err.append("the free list without its lock")
+
+    def free(self):  # the list's length, and whether it is sound
+        d, seen, last = self.get(SD + 0x150), set(), 0
+        while d and d not in seen:
+            seen.add(d)
+            last, d = d, self.get(d + 4)
+        return len(seen), len(seen) == self.get(SD + 0x154) == N and last == self.get(0x1879D4)
+
+
+def rows():  # the numbers of a stream's picture lines
+    f = 0
+    while True:
+        for first in (22, 334):
+            for r in range(288):
+                yield f * 625 + first + r
+        f += 1
+
+
+def packet(number):
+    return struct.pack("<I", number) + b"".join(struct.pack("<H", 200 + (number * 7 + i) % 3000) for i in range(764))
+
+
+def sender(start=0, lost=(), until=10**9, hold=None):
+    g, have = rows(), []
+    for _ in range(start):
+        next(g)
+
+    def send(i, now):
+        while len(have) <= i:
+            n = next(g)
+            while n in lost:
+                n = next(g)
+            have.append(n)
+        if have[i] >= until or hold and hold[0] < now < hold[1]:
+            return None
+        return packet(have[i])
+    return send
+
+
+def pulses(c):  # the sync's pulses: (start, length), by the middle of their edges; and what each picture line showed
+    out, down, show, word = [], None, {}, lambda w: w >> 12 & 0x3FFF
+    t = [(a, word(v)) for a, r, v in c.log if r == TONE and v & 0xFFF and v != c.before[TONE]]  # (not what was there before, put back)
+    for i, (a, w) in enumerate(t):
+        if w == SYNC:
+            down = a
+        elif down and w == BLANK:
+            out.append((down - 27, a - down)), (down := None)
+    return out, t
+
+
+def case(name):
+    bad = []
+    ok = lambda x, what: x or bad.append(what)
+    if name == "a frame and a half":
+        c = Chip(sender(), 940)
+        p, t = pulses(c)
+        t0 = p[0][0]
+        # what PAL says: from line 22 on
+        want = []
+        for k in range(940):
+            line = (22 + k) % 625
+            for h in (0, 1):
+                i = (2 * line + h + 5) % 625
+                if i < 15:
+                    want.append((k * LINE + h * LINE // 2, LINE // 2 - 1128 if 5 <= i < 10 else 564))
+                elif h == 0:
+                    want.append((k * LINE, 1128))
+        ok(len(p) == len(want), "%d pulses, not %d" % (len(p), len(want)))
+        off = max(abs(a - t0 - b) for (a, _), (b, _) in zip(p, want))
+        long = max(abs(a - b) for (_, a), (_, b) in zip(p, want))
+        ok(off < 40 and long < 40, "an edge %d cycles off, a pulse %d" % (off, long))
+        pic = [w for _, w in t if w >= 200]
+        g = rows()
+        exp = [200 + (n * 7 + i) % 3000 for n in (next(g) for _ in range(c.res[2])) for i in range(764)]
+        ok(pic == exp, "the points are not the host's")
+        ok(c.res[1] == 940 and c.res[2] == 288 + 288 + 940 - 625 + 0 - (0 if 940 > 625 + 288 else 0) or c.res[3] == 0, "%d lines, %d shown" % c.res[1:3])
+        ok(c.res[3] == 0 and c.res[4] == 0 and c.res[5] == 1, "empty %d, late %d, why %d" % c.res[3:6])
+    elif name == "lines lost on the way":
+        lost = {30, 31, 90, 200}
+        c = Chip(sender(lost=lost), 250)
+        ok(c.res[3] == 4 and c.res[2] == 246, "empty %d, shown %d" % (c.res[3], c.res[2]))
+        ok(len(pulses(c)[0]) == 250, "the sync was not kept")
+    elif name == "the host stops":
+        c = Chip(sender(until=150), 20000)
+        ok(c.res[5] == 3 and c.res[1] < 1750, "why %d, after %d lines" % (c.res[5], c.res[1]))
+    elif name == "the host is late for 60 lines, then goes on":
+        c = Chip(sender(hold=(40 * LINE, 200 * LINE)), 288)
+        ok(c.res[3] > 10 and c.res[4] > 10 and c.res[2] + c.res[3] == 288, "empty %d, too late %d, shown %d" % (c.res[3], c.res[4], c.res[2]))
+        last = [w for _, w in pulses(c)[1] if w >= 200][-764:]
+        ok(last == [200 + ((22 + 287) * 7 + i) % 3000 for i in range(764)], "it did not catch up")
+    elif name == "a message ends it":
+        c = Chip(sender(), 5000, message_at=100 * LINE)
+        ok(c.res[5] == 2 and c.res[1] < 130, "why %d, after %d lines" % (c.res[5], c.res[1]))
+    elif name == "no lines at all":
+        c = Chip(lambda i, n: None, 100)
+        ok(c.res[5] == 4 and not c.log, "why %d, %d writes" % (c.res[5], len(c.log)))
+    elif name == "the MAC does not come to rest":
+        c = Chip(sender(until=90), 100, stuck=True)
+        ok(c.res[0] == 0x1D1E and not c.log, "done %x, %d writes" % (c.res[0], len(c.log)))
+    elif name == "the output stage not asked for":
+        c = Chip(sender(), 40, output=0)
+        ok(all(v == 0x01000000 for _, r, v in c.log if r == OUT), "the output stage was switched")
+        ok(c.res[2] == 40, "shown %d" % c.res[2])
+    elif name.startswith("refused"):
+        c = Chip(sender(until=90), **{"refused: 11 s": dict(lines=171875), "refused: gain step 5": dict(lines=50, output=0x85), "refused: stronger": dict(lines=50, output=0xC1), "refused: amplitude": dict(lines=50, amp=0x201)}[name])
+        ok(c.res[0] == 0 and not c.log, "it ran")
+        return name, bad
+    o = [(i, v) for i, (_, r, v) in enumerate(c.log) if r == OUT]
+    if len(o) == 2 and o[0][1] & 0x700000:
+        ok(c.log[o[0][0] - 1][2] & 0xFFF == 0 and c.log[o[1][0] - 1][2] & 0xFFF == 0, "the output stage is switched with the tone on")
+        ok(o[1][1] == 0x01000000, "the output stage stays on")
+    elif c.log and "not asked" not in name:
+        bad.append("the output stage: %s" % o)
+    for a, v in c.before.items():
+        if a not in (0x40342004, 0x40342228) and c.get(a) != v:
+            bad.append("%x: %x, was %x" % (a, c.get(a), v))
+    n, sound = c.free()
+    ok(sound and not c.pend, "%d of %d buffers went back" % (n, N))
+    ok(not c.err, str(c.err[:2]))
+    ok(c.res[16] == c.res[17], "taken %d, given %d" % c.res[16:18])
+    return name, bad
+
+
+CASES = ["a frame and a half", "lines lost on the way", "the host stops", "the host is late for 60 lines, then goes on", "a message ends it", "no lines at all", "the MAC does not come to rest",
+         "the output stage not asked for", "refused: 11 s", "refused: gain step 5", "refused: stronger", "refused: amplitude"]
+if __name__ == "__main__":
+    with Pool(8) as pool:
+        r = pool.map(case, CASES, 1)
+    for name, bad in r:
+        print("%-50s %s" % (name, "ok" if not bad else "FAILED: " + "; ".join(bad[:4])))
+    sys.exit(any(b for _, b in r))

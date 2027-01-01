@@ -18,6 +18,7 @@ if len(sys.argv) < 2:
     subprocess.run([os.path.join(here, "build.sh")], check=True, stdout=subprocess.DEVNULL)
 code = open(os.path.join(here, "build", "tone.bin"), "rb").read()
 CODE, RES, WORDS, PAR, ARG, BACK, ORIG = 0x171000, 0x174000, 0x174600, 0x174800, 0x174F00, 0x300000, 0x152518
+LONG = 0x108000
 TONE, OUT, STATE, CY, US, END = 0x4034206C, 0x40344088, 0x40320038, 0x4032011C, 0x40320120, 0x40342228
 TICK = 12  # cycles that pass with each look at a clock
 
@@ -33,8 +34,9 @@ def run(words, par, rests=True, flip=0):
         u.mem_write(at, struct.pack("<I", v))
     u.mem_write(CODE, code)
     u.mem_write(ORIG, b"\x70\x47")
-    u.mem_write(WORDS, struct.pack("<%dI" % len(words), *words))
-    u.mem_write(PAR, struct.pack("<6I", *par))
+    par = (*par, 0, 0)[:8]
+    u.mem_write(LONG if par[6] else WORDS, struct.pack("<%dI" % len(words), *words))
+    u.mem_write(PAR, struct.pack("<8I", *par))
     u.mem_write(ARG, struct.pack("<I", 0x174FF0))
     now = [1000]
     log = []
@@ -97,6 +99,15 @@ def main():
                       ("a period over 0.2 ms", (1, 48001, 0, 480000, 0x60, 0x81)), ("turns that make a round too long", (128, 0, 123, 480000, 0x60, 0x81)), ("turns that overflow", (128, 0, 0x55555555, 480000, 0x60, 0x81)),
                       ("gain step 14", (1, 240, 0, 480000, 0x60, 0x8E)), ("the output stage without bit 7", (1, 240, 0, 480000, 0x60, 0x41)), ("more than its low byte", (1, 240, 0, 480000, 0x60, 0x181))):
         r, log, same, _ = run(w + [0], par)
+        good &= check("refused: " + name, r[0] == 0 and not log)
+    w2 = [1 << 28 | (i * 7 & 0x3FFF) << 12 | 1 + i % 500 for i in range(4500)]
+    total = sum(w2) & 0xFFFFFFFF
+    r, log, same, state = run(w2, (4500, 0, 0, 480000, 0x60, 0x81, 1, total))
+    out = [v for _, at, v in log if at == OUT]
+    good &= check("a long one: once, in its order, all put back, the output stage on and off", r[0] == 0x600D and same and state == 3 and r[4] == 4500 and out == [0x01700081, 0x01000000]
+                  and [v for _, at, v in log if at == TONE][1:-2] == w2 and not any(at == 0x40342004 and v & 0x300 for _, at, v in log))
+    for name, par in (("a long one that did not arrive whole", (4500, 0, 0, 480000, 0x60, 0x81, 1, total ^ 1)), ("a long one of over 24576 words", (24577, 0, 0, 480000, 0x60, 0x81, 1, total)), ("129 words that are not a long one", (129, 0, 0, 480000, 0x60, 0x81, 0, total))):
+        r, log, same, _ = run(w2, par)
         good &= check("refused: " + name, r[0] == 0 and not log)
     r, log, same, _ = run(w, (1, 240, 0, 480000, 0x60, 0x81), rests=False)
     good &= check("the MAC does not come to rest: nothing but its state and its interrupt", r[0] == 0x1D1E and same and {at for _, at, _ in log} == {STATE, 0x40328070})
