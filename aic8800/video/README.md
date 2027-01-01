@@ -24,8 +24,8 @@ ffmpeg ... | ./vtx 5805 --seconds 2 --output 1                                  
 
 - **Live in fpvNOW, H.264 720p50 decoded by the Radxa and sent as it came:** ten runs of 10 s, 97 to 98 % of the lines locked, nine in colour and one in black and white. No line missing in nine of them, 7 of 144000 in the first. ffmpeg and `vtx` took about 1.2 of the four cores each, before the filter of `uneven.py`.
 - **The white and coloured dots of the first version are gone** but for a few. Inside the chip, colour bars, 0.4 ms each: 71 and 37 jumps of the phase before, 0 and 2 since every write has its place.
-- **The cause of those few is found and mended, inside the chip** (../TX.md, "The jumps of the phase"): in six recordings of a film 8 jumps before and none after. On the air this last form has not run yet.
-- A sync begins within a cycle of its time. The points were at most 9 cycles late at a line's end (the SDIO part writes into the same memory meanwhile); up to 8 cycles are made up in each eight points. If eight were ever more than 23 late, the rest of their line would stay 32 late, 1.4 points; some 10 is the most that was seen. A line's first point is in time in every line since nothing is worked out between the sync and it; before, it was 50 to 58 cycles late,
+- **The cause of those few is found and mended, inside the chip** (../TX.md, "The jumps of the phase"): in six recordings of a film 8 jumps before and none after. On the air too: 56 a picture before, 0.5 in the test pattern and 0.3 in a photo now.
+- A sync begins within a cycle of its time. The points were at most 9 cycles late at a line's end (the SDIO part writes into the same memory meanwhile); up to 6 cycles are made up in each eight points. If eight were ever more than 23 late, the rest of their line would stay 32 late, 1.4 points; some 10 is the most that was seen. A line's first point is in time in every line since nothing is worked out between the sync and it; before, it was 50 to 58 cycles late,
   which made the colour weak in every second picture (../TX.md, "The jumps of the phase"). Measured inside the chip and on the air: the colour is even from picture to picture, and the dots at the left edge are gone.
 - **`--offset 4`** (the picture 4 MHz over the chip's frequency, in the same 20 MHz) makes the greys cleaner: then no value changes its sign.
 - When the host was too slow (an earlier `vtx`) the chip ended the run by itself after 100 ms, as meant.
@@ -38,5 +38,6 @@ ffmpeg ... | ./vtx 5805 --seconds 2 --output 1                                  
 
 ## Open
 
+- Small coloured specks in full colours, which are no jumps of the phase. They come in a rhythm of 19.8 lines on the air, and the host's packets in bursts of 20: so most likely the points that are late by 3 to 9 cycles, 20 to 60 degrees of the colour's carrier, while packets come in (../TX.md, "The jumps of the phase"). A long gap of 39 cycles, with three of 15, would make up for 15; by `uneven.py`'s own figures the picture would fit worse everywhere, -21 dB for -26. Not tried.
 - One of some 40 runs got none of the host's lines at the start and ended by itself, with nothing sent. Likely `vtx` was ahead of its own call to the chip, which the driver took for the end: that is mended, but whether it was this is not known.
 - Real goggles. NTSC. Sound.
