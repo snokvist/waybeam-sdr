@@ -4,6 +4,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -27,14 +28,26 @@ extern char **environ;
 namespace wsdr {
 namespace {
 // aic8800/firmware/stream.c, and the firmware it was made for
-constexpr uint32_t kCode = 0x171000, kRes = 0x174000, kPar = 0x174800, kMagic = 0x174ff0;
+constexpr uint32_t kCode = aic8800_fw::stream_at, kRes = 0x174000, kPar = 0x174800, kMagic = 0x174ff0;
 constexpr uint32_t kVersion = 0x12001c, kHook = 0x152984, kOrig = 0x152519; // the "read memory" command's handler
 constexpr uint32_t kFilter = 0x40320060; // 0: no Wi-Fi frames, which would land in the ring and crash the firmware
 constexpr double kClock = 240e6;
 constexpr uint32_t kId = 0x1748fc; // a number of ours that the chip puts into every packet of the stream
 constexpr size_t kHeader = 64, kSlot = 32768, kSlots = 64; // a packet's header (its words: stream.c); the driver's ring
-enum { H_NUMBER = 1, H_CHUNK, H_ID, H_MHZ = 6, H_TUNED, H_GAIN };
-constexpr unsigned long kCall = _IOWR('a', 1, uint32_t), kTell = _IOW('a', 2, uint64_t);
+enum { H_NUMBER = 1, H_CHUNK, H_ID, H_MHZ = 6, H_TUNED, H_GAIN, H_PARTS, H_SUB };
+constexpr unsigned long kCall = _IOWR('a', 1, uint32_t), kTell = _IOW('a', 2, uint64_t), kSend = _IOW('a', 3, uint64_t[2]);
+
+// A number for the chip's program as it takes it (stream.c): digits of base 6, the first first, each as 1..6 in bits 3, 2 and 0 of
+// a byte, a 7 the same way after them, then zeros. The first digit makes the sum of them all a multiple of 6. `digits` without it
+void digits_of(uint64_t v, int digits, uint8_t *out) {
+  unsigned sum = 0;
+  for (int i = digits; i > 0; i--, v /= 6)
+    out[i] = static_cast<uint8_t>(v % 6), sum += out[i];
+  out[0] = static_cast<uint8_t>((6 - sum % 6) % 6);
+  for (int i = 0; i <= digits; i++)
+    out[i] = static_cast<uint8_t>(((out[i] + 1) & 6) << 1 | ((out[i] + 1) & 1));
+  out[digits + 1] = 13;
+}
 
 // What `iw` takes: the driver's list of Wi-Fi channels. For those the firmware changes channel by itself
 bool listed(long mhz) {
@@ -123,7 +136,8 @@ void Aic8800Rx::prepare(const Aic8800Config &c) {
   if (_mem < 0 && (_mem = ::open("/dev/aicsdr", O_RDWR | O_CLOEXEC)) < 0)
     throw std::runtime_error(std::string("/dev/aicsdr: ") + std::strerror(errno));
   uint32_t hook = get(kHook); // (answered, so no stream runs)
-  if (hook == (kCode | 1)) // the last one's program was killed: the driver ended its stream, but this was left
+  if (hook == (kCode | 1) || hook == 0x171001) // the last one's program was killed: the driver ended its stream, but this was left
+                                               // (0x171001: by a build from before the program was moved)
     put(kHook, hook = kOrig);
   if (get(kVersion) != 0x06090101 || get(kHook - 4) != 0x400 || hook != kOrig)
     throw std::runtime_error("another firmware than the one this knows: aic8800/tools/sdr-up.sh again");
@@ -161,17 +175,58 @@ void Aic8800Rx::call(const uint32_t *par, size_t words) {
 bool Aic8800Rx::hop_now(double mhz) { return tell(static_cast<unsigned>(std::lround(mhz))); }
 bool Aic8800Rx::set_gain(unsigned gain) { return tell(gain < 16 ? gain : 255); }
 
-// A number for the running stream's program: under 256 a gain, else MHz
+// A number for the running stream's program, which does it at once: under 256 a gain, else MHz
 bool Aic8800Rx::tell(unsigned m) {
   if (!_running || !_began || m >= 7776)
     return false;
-  // five digits of base 6, the first first, each as 1..6 in bits 3, 2 and 0 of a byte; then 7 the same way: do it (stream.c)
-  uint64_t w = 13;
-  for (int i = 0; i < 5; i++, m /= 6) {
-    const unsigned v = m % 6 + 1;
-    w = w << 8 | (v & 6) << 1 | (v & 1);
+  uint8_t b[8] = {};
+  uint64_t w = 0;
+  digits_of(m, 5, b);
+  std::memcpy(&w, b, 8); // (the lowest byte goes first)
+  std::lock_guard telling(_telling); // after a number that is on its way
+  {
+    std::lock_guard lock(_mutex);
+    _later.clear(); // the chip drops those it has as well
   }
   return ::ioctl(_mem, kTell, &w) == 0;
+}
+
+bool Aic8800Rx::hop_at(uint64_t by, double mhz) {
+  const long m = std::lround(mhz);
+  const auto lead = static_cast<uint64_t>(kLead * rate_of(_fast));
+  if (!_running || !_began || m < 2350 || m > 2850)
+    return false;
+  {
+    std::lock_guard lock(_mutex);
+    if (_later.size() >= 8)
+      return false;
+    _later.push_back({static_cast<uint32_t>((by > lead ? by - lead : 0) >> 8 & 0x7fff), static_cast<uint32_t>(m)});
+  }
+  _wake.notify_one();
+  return true;
+}
+
+// The chip takes a digit at a time, and the driver leaves it 0.3 ms for each: not on the caller's thread
+void Aic8800Rx::teller() {
+  for (;;) {
+    {
+      std::unique_lock lock(_mutex);
+      _wake.wait(lock, [this] { return _quit || !_later.empty(); });
+      if (_quit)
+        return;
+    }
+    std::lock_guard telling(_telling);
+    uint8_t b[16] = {};
+    {
+      std::lock_guard lock(_mutex);
+      if (_later.empty()) // (hop_now() came between)
+        continue;
+      digits_of(uint64_t{_later.front().at} * 7776 + _later.front().mhz, 11, b);
+      _later.pop_front();
+    }
+    if (::ioctl(_mem, kSend, b) != 0) { // (the stream has ended, or an older driver: stop() says what the chip did)
+    }
+  }
 }
 
 // The packets' device, which one program can have at a time: first of all, so that a second one is told, and does not wait in the
@@ -197,8 +252,9 @@ void Aic8800Rx::start(const Aic8800Config &c) {
 
 void Aic8800Rx::begin(const Aic8800Config &c) {
   prepare(c);
-  const uint32_t par[9] = {0xffffffff, c.width, c.source, c.fast ? 0x40u : 0x60u, static_cast<uint32_t>(16384 * kClock / rate_of(c.fast)), c.count ? 1u : 0u, 0,
-                           static_cast<uint32_t>(std::lround(c.mhz)), c.gain < 16 ? c.gain : 255};
+  const uint32_t par[12] = {0xffffffff, c.width, c.source, c.fast ? 0x40u : 0x60u, static_cast<uint32_t>(16384 * kClock / rate_of(c.fast)), c.count ? 1u : 0u, 0,
+                            static_cast<uint32_t>(std::lround(c.mhz)), c.gain < 16 ? c.gain : 255, c.in_place ? 1u : 0u,
+                            static_cast<uint32_t>(c.still), c.renew};
   put(kPar, par, sizeof par);
   _id = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
   put(kId, _id);
@@ -209,16 +265,18 @@ void Aic8800Rx::begin(const Aic8800Config &c) {
   _filter = get(kFilter);
   put(kFilter, 0);
   put(kHook, kCode | 1);
-  _last = 0, _blocks = 0, _began = false, _running = true;
+  _last = 0, _blocks = 0, _began = false, _running = true, _fast = c.fast, _quit = false;
+  _later.clear();
   _call = std::thread([fd = _mem] {
     uint32_t v = kMagic;
     ::ioctl(fd, kCall, &v);
   });
+  _teller = std::thread([this] { teller(); });
 }
 
 const uint8_t *Aic8800Rx::next(Block &b) {
   const uint8_t *p = nullptr;
-  uint32_t h[9];
+  uint32_t h[11];
   do { // a packet of the stream before this one can still come: not ours
     uint32_t slot = 0;
     pollfd f{_iq, POLLIN, 0};
@@ -231,7 +289,7 @@ const uint8_t *Aic8800Rx::next(Block &b) {
   } while (h[H_ID] != _id);
   _blocks += h[H_CHUNK] - _last; // (the chip's number of it has 32 bits of 256 samples)
   _last = h[H_CHUNK];
-  b.packet = h[H_NUMBER], b.sample = _blocks * 256, b.mhz = h[H_MHZ], b.tuned = h[H_TUNED];
+  b.packet = h[H_NUMBER], b.sample = _blocks * 256 + h[H_SUB], b.samples = h[H_PARTS] * 256, b.mhz = h[H_MHZ], b.tuned = h[H_TUNED];
   b.gain = static_cast<uint8_t>(h[H_GAIN]), b.agc = static_cast<uint8_t>(h[H_GAIN] >> 8);
   _began = true;
   return p + kHeader;
@@ -240,7 +298,7 @@ const uint8_t *Aic8800Rx::next(Block &b) {
 bool Aic8800Rx::read(Block &b, int8_t *iq) {
   const uint8_t *raw = next(b);
   if (raw)
-    aic8800_unpack(raw, iq, kPacket);
+    aic8800_unpack(raw, iq, b.samples);
   return raw;
 }
 
@@ -249,14 +307,20 @@ Aic8800Rx::Stats Aic8800Rx::stop() {
   if (!_running)
     return s;
   _running = false;
+  {
+    std::lock_guard lock(_mutex);
+    _quit = true;
+  }
+  _wake.notify_one();
+  _teller.join();
   if (::write(_iq, "stop", 4) < 0) { // the driver sends the chip a message, on which its program ends
   }
   leave();
   _call.join();
   if (get(kRes) != 0x600d)
     throw std::runtime_error("the chip did not end its stream in order (aic8800/tools/sdr-up.sh again, if the next one does not start)");
-  uint32_t r[18];
-  for (uint32_t i = 0; i < 18; i++)
+  uint32_t r[26];
+  for (uint32_t i = 0; i < 26; i++)
     r[i] = get(kRes + 4 * i);
   put(kHook, kOrig);
   put(kFilter, _filter);
@@ -264,6 +328,11 @@ Aic8800Rx::Stats Aic8800Rx::stop() {
   s.half_us = r[17] ? 256.0 * r[16] / r[17] / (kClock / 1e6) : 0;
   s.worst_us = r[5] / (kClock / 1e6), s.worst_send_us = r[7] / (kClock / 1e6), s.seconds = r[8] / 1e6, s.end = r[9];
   s.tuned = r[11] & 0xffff, s.refused = r[11] >> 16, s.tune_error = r[12], s.idle_us = r[13], s.tuned_us = r[14], s.tune_us = r[15];
+  s.ring = static_cast<int>((r[18] - r[19] + 16384) % 32768) - 16384; // (of the ring's 32768 samples)
+  s.placed = r[20] & 0xffff, s.waited = r[20] >> 16, s.stretches = r[21];
+  s.off_sum = static_cast<int>(r[22]), s.off_min = static_cast<int>(r[24]), s.off_max = static_cast<int>(r[25]);
+  if (const double n = r[21]; n > 0)
+    s.off_rms = std::sqrt(std::max(0.0, r[23] / n - (s.off_sum / n) * (s.off_sum / n)));
   return s;
 }
 
@@ -298,11 +367,11 @@ Aic8800Rx::Rate Aic8800Rx::measure(const Aic8800Config &c) {
   return r;
 }
 
-bool aic8800_count_ok(const uint8_t *raw, uint64_t sample) {
-  for (size_t i = 0; i < Aic8800Rx::kPacket / 4; i += 64) { // (the first word of every 256 samples is its number, the others are samples)
+bool aic8800_count_ok(const uint8_t *raw, uint64_t sample, size_t samples) {
+  for (size_t i = 0; i < samples / 4; i += 64) { // (the first word of every 256 samples is its number, the others are samples)
     uint32_t v;
     std::memcpy(&v, raw + 4 * i, 4);
-    if (v != static_cast<uint32_t>(sample / 4 + i))
+    if (v != static_cast<uint32_t>(sample / 256 * 64 + i)) // (a number counts whole 256 samples: Block::sample has the rest too)
       return false;
   }
   return true;

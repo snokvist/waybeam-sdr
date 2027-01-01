@@ -7,8 +7,11 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -23,11 +26,23 @@ struct Aic8800Config {
   uint32_t source = 0x00f10010; // where in the receiver the samples are taken (FINDINGS)
   uint32_t width = 0xffffffff;  // its bandwidth word; all ones: as the driver tuned it
   bool count = false;  // a test: a number in place of the first four of every 256 samples (aic8800_count_ok)
+  bool in_place = false; // hop_at() without a new start of the recorder: only the 0.15 ms of the tune are missing. 20 MS/s
+                         // only. Off: a tune at its sample starts the recorder anew and loses what its ring held, 0.5 to 1.3 ms.
+                         // The recorder stands still while the chip tunes, and the chip's program counts that in by its own
+                         // clock: what it is off adds up in Block::sample from tune to tune, until a tune by a new start
+  int still = -138;      // in_place: 240ths of a microsecond that the recorder stands still beyond what the program times.
+                         // Measured on the chip (aic8800/FINDINGS.md): Stats::off_sum and on say what is left of it
+  unsigned renew = 128;  // in_place: after so many tunes one by a new start, which sets the count right. 0: never. What the
+                         // count is off until then (Stats::off_min, off_max; FINDINGS.md, "Where the limits are"): every
+                         // Block::sample is off by it; beyond 200 samples ahead or 256 behind, up to that many samples next
+                         // to a tune's hole are of the frequency on its other side; beyond 512 behind, old samples come at
+                         // the end of every 16384. Seen with an ExpressLRS link at 500 Hz: 57 behind to 217 ahead. Up to
+                         // 128 a stretch has 8 tunes that waited for a frame at the most, which cannot make 512 by themselves
 };
 
 class Aic8800Rx {
 public:
-  static constexpr size_t kPacket = 30976; // samples
+  static constexpr size_t kPacket = 30976; // samples, at most: Block::samples
 
   struct Stats { // after stop(), from the chip
     uint32_t packets = 0, sent = 0, dropped = 0; // dropped: with no buffer free
@@ -42,10 +57,18 @@ public:
     uint32_t tuned = 0, refused = 0;             // of hop_now(): done, and not (tune_error says why of the last)
     uint32_t tune_error = 0;                     // 1: no frequency for it, 2: the chip's MAC did not come to rest in 1 ms (nothing changed)
     double idle_us = 0, tuned_us = 0, tune_us = 0; // the last one: until the MAC rested, until tuned, until it was back
+    uint32_t placed = 0, waited = 0; // tunes in place, and those of them that waited for a Wi-Fi frame (timed to 3 us only:
+                                     // each leaves up to 62 samples in the count, and counts as 16 tunes towards `renew`)
+    uint32_t stretches = 0;          // runs of tunes in place, each ended by a new start of the recorder or by the stream's
+    int off_sum = 0, off_min = 0, off_max = 0; // end: how far the recorder was from the chip's count at those ends, in samples
+    double off_rms = 0;              // (as `ring`: with what a stop takes), summed, the least and the most, rms around the mean
+    int ring = 0; // samples between where the recorder stopped and where the chip's count has it then: the same few in every
+                  // stream (what a stop takes). After in_place tunes: that, and what the count is off since the last new start
   };
   struct Block {
-    uint64_t sample = 0; // its first one's number: more than kPacket after the last block's where packets were lost, where the
-                         // chip did not keep up (Stats::late), or after a hop
+    uint64_t sample = 0; // its first one's number, to the sample also after a hop: more than the last block's end where packets
+                         // were lost, where the chip did not keep up (Stats::late), or after a hop
+    uint32_t samples = kPacket; // fewer: hop_at() ended it
     uint32_t packet = 0;
     uint32_t mhz = 0;    // where its samples were taken: all of them, a hop begins a block
     uint32_t tuned = 0;  // hops and changes of gain done before it
@@ -70,6 +93,15 @@ public:
   // first with Block::mhz of the new one on; some 1 ms of samples are missing. One that the chip refused
   // changes nothing but Stats::refused (the MAC was in a frame for longer than the chip waits: ask again). Any frequency of both bands.
   bool hop_now(double mhz);
+  // Another frequency from the sample `by` on, by the chip itself: it begins to tune kLead before (to 256 samples), and the
+  // blocks say how it went: one ends where the tune began (Block::samples), the next is the first of the new frequency. Only
+  // within 2350 to 2850 MHz, where a tune switches none of the chip's clocks. Up to 0.3 s ahead (0.15 at 40 MS/s), in the order
+  // of their samples, 6 can wait in the chip; one whose sample has passed is done at once. It returns at once: the chip is told
+  // on a thread of this, which takes about 4 ms a tune. False: no stream, no such frequency, or 8 wait to be told. What the chip
+  // refused (Stats::refused) is not done. hop_now() and set_gain() drop those that wait, and wait themselves for one that is
+  // being told (up to 4 ms).
+  bool hop_at(uint64_t by, double mhz);
+  static constexpr double kLead = 0.2e-3; // s: a tune within 2.4 GHz takes 0.13 ms (measured)
   // Another gain for the running stream, as Aic8800Config::gain; else as hop_now(): Block::gain says from where on
   bool set_gain(unsigned gain);
   // The next packet, waiting up to 0.2 s for it; nullptr: none came. It is where the driver received it, no copy: kPacket bytes,
@@ -88,6 +120,15 @@ private:
   std::atomic<bool> _began{false}; // a packet has come: the chip's program has the chip, and takes hop_now()'s words (next() sets it,
                                    // on the reader's thread)
   uint64_t _blocks = 0;
+  bool _fast = false;
+  struct Later {
+    uint32_t at, mhz;
+  };
+  std::thread _teller;         // tells the chip what hop_at() was given
+  std::mutex _mutex, _telling; // _later and _quit; one number for the chip at a time
+  std::condition_variable _wake;
+  std::deque<Later> _later;
+  bool _quit = false;
 
   uint32_t get(uint32_t addr);
   void put(uint32_t addr, const void *data, size_t bytes);
@@ -97,11 +138,12 @@ private:
   void prepare(const Aic8800Config &c);
   void call(const uint32_t *par, size_t words);
   bool tell(unsigned number);
+  void teller();
   void leave();
   void release();
 };
 
 // A packet of an Aic8800Config::count stream: right?
-bool aic8800_count_ok(const uint8_t *raw, uint64_t sample);
+bool aic8800_count_ok(const uint8_t *raw, uint64_t sample, size_t samples = Aic8800Rx::kPacket);
 
 } // namespace wsdr
