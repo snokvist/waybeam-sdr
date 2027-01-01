@@ -89,9 +89,9 @@ static int sdr_stream_stop(struct mt7921_sdr *s)
 	for (i = 0; i < 8; i++)
 		res[i] = mt76_rr(dev, mb + SDR_MB_RESULT + 4 * i);
 	dev_info(dev->mt76.dev,
-		 "sdr: stream stopped (state %u): %u packets, %u device gaps, max backlog %u, max poll %u us, DMA err %#x; host %u packets, %u seq gaps, %llu B dropped\n",
+		 "sdr: stream stopped (state %u): %u packets, %u device gaps, max backlog %u, max poll %u us, DMA err %#x; host %u packets, %u seq gaps, %llu B dropped; %u timer steps\n",
 		 res[4], res[0], res[1], res[2], res[3], res[5], r->packets, r->seq_gaps,
-		 r->ring_drops);
+		 r->ring_drops, mt76_rr(dev, mb + SDR_MB_STEPS));
 	return 0;
 }
 
