@@ -51,8 +51,6 @@ public:
   static int order(int k) { return k < 288 ? 2 * k + 1 : 2 * (k - 288); }
   // A row of WIDTH pixels (at most kWide), 4 bytes each (R G B -), as that line's packet
   void line(uint32_t number, const uint8_t *px, int width, uint8_t *packet) const {
-    constexpr int kPad = 8;
-    alignas(64) float y[kPoints + 2 * kPad] = {}, u[kPoints + 2 * kPad] = {}, v[kPoints + 2 * kPad] = {}, out[kPoints];
     alignas(64) float py[kWide], pu[kWide], pv[kWide];
     const int wide = std::min(width, kWide);
     const float white = 700.f / 300 / 255, cu = 0.493f * _colour, cv = 0.877f * _colour;
@@ -60,6 +58,28 @@ public:
       const float r = px[4 * i] * white, g = px[4 * i + 1] * white, b = px[4 * i + 2] * white, l = 0.299f * r + 0.587f * g + 0.114f * b;
       py[i] = l, pu[i] = cu * (b - l), pv[i] = cv * (r - l);
     }
+    levels(number, py, pu, pv, wide, packet);
+  }
+  // The same of a video's own row: WIDTH (even, at most 2 kWide) of Y and half as many of U and V, a byte each, BT.601's ranges
+  void line(uint32_t number, const uint8_t *y, const uint8_t *cb, const uint8_t *cr, int width, uint8_t *packet) const {
+    alignas(64) float py[kWide], pu[kWide], pv[kWide];
+    const int half = std::min(width / 2, kWide);
+    const float white = 700.f / 300 / 219, cu = 0.493f * 1.772f * 219 / 224 * white * _colour, cv = 0.877f * 1.402f * 219 / 224 * white * _colour;
+    if (width > 900) { // (more than a line can show: two to one)
+      for (int i = 0; i < half; i++)
+        py[i] = (y[2 * i] + y[2 * i + 1] - 32) * (white / 2), pu[i] = (cb[i] - 128) * cu, pv[i] = (cr[i] - 128) * cv;
+      levels(number, py, pu, pv, half, packet);
+    } else {
+      for (int i = 0; i < 2 * half; i++)
+        py[i] = (y[i] - 16) * white, pu[i] = (cb[i / 2] - 128) * cu, pv[i] = (cr[i / 2] - 128) * cv;
+      levels(number, py, pu, pv, 2 * half, packet);
+    }
+  }
+
+private:
+  void levels(uint32_t number, const float *py, const float *pu, const float *pv, int wide, uint8_t *packet) const {
+    constexpr int kPad = 8;
+    alignas(64) float y[kPoints + 2 * kPad] = {}, u[kPoints + 2 * kPad] = {}, v[kPoints + 2 * kPad] = {}, out[kPoints];
     for (int p = _p0; p < _p1; p++) {
       const float x = std::clamp(_x[p] * static_cast<float>(wide) - 0.5f, 0.f, static_cast<float>(wide) - 1.001f);
       const int i = static_cast<int>(x);
@@ -82,13 +102,12 @@ public:
     }
     const uint32_t head[2] = {sdio_header(kPacket - 4), number};
     std::memcpy(packet, head, 8);
-    int16_t *to = reinterpret_cast<int16_t *>(packet + 8);
+    uint16_t *to = reinterpret_cast<uint16_t *>(packet + 8); // 14 bits each, and no more: the two above them weaken the transmitter
     const float scale = static_cast<float>(kSync / kStep), zero = static_cast<float>((_offset - kMiddle * kSync) / kStep);
     for (int p = 0; p < kPoints; p++)
-      to[p] = static_cast<int16_t>(std::lrintf(zero + scale * std::clamp(out[p], -1.f, 3.3f)));
+      to[p] = static_cast<uint16_t>(static_cast<int32_t>(std::lrintf(zero + scale * std::clamp(out[p], -1.f, 3.3f))) & 0x3fff);
   }
 
-private:
   double _offset;
   float _colour;
   int _p0 = kPoints, _p1 = 0;

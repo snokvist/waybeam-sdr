@@ -1,7 +1,7 @@
 # AIC8800D80 as a transmitter
 
 **It sends a waveform of one's own, 2 ms at a time**: tones, chirps, random patterns and modulated signals up to 10 MHz wide, at up to 26.7 M points a second, were sent at 5805 MHz and
-received with an RTL8812BU. No stream yet, but the chip takes 48 MB/s from the host (below). Nobody has measured its power. Experimental; 2027-01-01, one board, a Radxa Zero 3W.
+received with an RTL8812BU. [Analog video](video/README.md) goes out as a stream, and so do whole Wi-Fi packets at once (below). Nobody has measured its power. Experimental; 2027-01-01, one board, a Radxa Zero 3W.
 
 ```sh
 tx/build.sh                                            # on the PC: tx/build/tone.bin. tx/ then goes to the board
@@ -77,7 +77,7 @@ larger block should give more, some 60 MB/s by that. With data coming in at 45 M
 | Chirp, 1 MHz in 128 us, 1 M words/s | match 0.999 with the intended one over a round |
 | 128 random words, amplitudes of 64 to 256 and 2.5 to 5.5 MHz, 1 M words/s | match 0.91; in another order 0.20. Word by word the level follows with a correlation of 0.98, the frequency with 0.997. What is missing is likely the time of the words, up to 0.4 us late by the clock's slow reads (`--turns` is more even) |
 
-## Wi-Fi packets, and how wide a signal can be (2027-01-01, calculated: none of it has been sent)
+## Wi-Fi packets, and how wide a signal can be (2027-01-01)
 
 Amplitude and frequency stand still for a word, and that alone sets how good a wide signal can be. A model of it gives 15.8 dB for a signal 10 MHz wide at 13.3 M points/s, where 15 dB was measured on the air (above): so the floor
 beside a modulated signal is the waveform's own, not a fault. By the model, with every word going to where the signal is next, or all words chosen together for the least error inside the channel (`tx/wifi.py`):
@@ -89,10 +89,13 @@ beside a modulated signal is the waveform's own, not a fault. By the model, with
 | 40 MHz | no | 0 dB | 7 dB: **no** |
 
 **So 20 MHz is the widest Wi-Fi signal there is to be had.** `tx/wifi.py` makes whole packets, a beacon among them, which fit in the chip's memory (0.92 ms) and are sent once at full speed (`tone.py 5805 @OUT.bin --long`).
-In the model two receivers of this repository, written apart from it, take them with the right checksum: 6, 12, 24 and 36 Mbit/s with `evidence/shaped-tx/rx11a.py`, 6, 24, 48 and 54 with `examples/cyberether/wifi_decoder.py`. The chip's own faults come on top: so far 19 to 25 dB were measured at
-26.7 M points/s, which would do for 24 Mbit/s, and 54 is doubtful. What is beside the channel is too strong for the standard's mask (11 to 13 dB below at 11 MHz where it asks for 20, 24 to 25 at 30 MHz where it asks for 40): a thing for a bench, weak and short.
+In the model two receivers of this repository, written apart from it, take them with the right checksum: 6, 12, 24 and 36 Mbit/s with `evidence/shaped-tx/rx11a.py`, 6, 24, 48 and 54 with `examples/cyberether/wifi_decoder.py`. 
 
-Analog video has no such limit: it is frequency alone. [video/](video/README.md) makes it, as a stream from the host.
+**On the air** (5805 MHz, gain step 1, peak amplitude 0x200): a beacon at 6 Mbit/s was received with the right checksum by an RTL8812BU and this repository's decoder, 23 of 30 at 19.5 dB, and **an ordinary Wi-Fi card (an MT7922 under Linux) listed the
+network in 6 of 6 scans**, at -48 dBm. Beacons at 24, 36, 48 and 54 Mbit/s: 4, 8, 8 and 5 of 10 each arrived right, so **54 Mbit/s gets through**, and what is lost does not depend on the rate: likely the same jumps of the phase that make speckles in
+[video](video/README.md). What is beside the channel is too strong for the standard's mask (11 to 13 dB below at 11 MHz where it asks for 20, 24 to 25 at 30 MHz where it asks for 40): a thing for a bench, weak and short.
+
+Analog video has no such limit: it is frequency alone. [video/](video/README.md) sends it, as a stream from the host.
 
 ## What had to be found out
 
@@ -116,5 +119,6 @@ Analog video has no such limit: it is frequency alone. [video/](video/README.md)
 
 - The power in dBm, harmonics, and what is sent more than some 50 MHz away.
 - Amplitudes over 0x200, bit 6 of the output stage (`--strong`), and 2.4 GHz.
-- More than 2 ms: a stream that comes over SDIO. The bus is fast enough (above); the driver and the chip's program have no way for it yet.
+- The phase's jumps: about one in 250 large changes of the frequency ([video/](video/README.md)).
+- A stream of both amplitude and frequency: [video/](video/README.md) streams frequency alone.
 - The floor beside a modulated signal, and the pause after each round.

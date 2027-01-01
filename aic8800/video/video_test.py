@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 # video.c in an emulator (unicorn) with models of the clock, the MAC and the SDIO part: is the frame PAL's, is a missing line black, does it end
-# with the output stage off, and does every buffer of the host's go back? Time goes on by 18 cycles a point, 3 a turn of until() and 6 a read of a register: the real times are measured on the chip.
-import struct, subprocess, sys
+# with the output stage off, and does every buffer of the host's go back? Time goes on by 3 cycles a turn of until() and 6 a read of a register or the timer: the real times are measured on the chip.
+import os, struct, subprocess, sys
 from multiprocessing import Pool
 from unicorn import *
 from unicorn.arm_const import *
 
+os.chdir(os.path.dirname(os.path.abspath(__file__)))  # (build.sh first)
 SD, TONE, OUT, STATE = 0x40240000, 0x4034206C, 0x40344088, 0x40320038
 POOL, DSC, N = 0x1A0000, 0x19E000, 127
 BLANK, SYNC, EDGES = 100, 20, (88, 60, 32)
@@ -15,10 +16,10 @@ TURN = int(next(l for l in subprocess.run(["nm", "build/video.elf"], capture_out
 
 
 class Chip:
-    def __init__(self, send, lines, output=0x81, amp=0x100, message_at=None, stuck=False, turns=1):
+    def __init__(self, send, lines, output=0x81, amp=0x100, message_at=None, stuck=False):
         u = self.u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         u.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M4)
-        for a, n in ((0x100000, 0x100000), (0x200000, 0x10000), (0x300000, 0x1000), (0x40200000, 0x200000)):
+        for a, n in ((0x100000, 0x100000), (0x200000, 0x10000), (0x300000, 0x1000), (0x40200000, 0x200000), (0xE000E000, 0x1000)):
             u.mem_map(a, n)
         u.mem_write(0x171000, open("build/video.bin", "rb").read())
         u.mem_write(0x152518, b"\x70\x47")
@@ -27,15 +28,16 @@ class Chip:
         self.put(0x1879D4, DSC + 16 * (N - 1)), self.put(SD + 0x150, DSC), self.put(SD + 0x154, N)
         for i in range(0x40342000, 0x40342300, 4):
             self.put(i, 0x5A000000 | i & 0xFFFF)
-        self.put(0x40342228, 0), self.put(OUT, 0x01000000), self.put(STATE, 3), self.put(0x40340010, 0)
+        self.put(0x40342228, 0), self.put(OUT, 0x01000000), self.put(STATE, 3), self.put(0x40340010, 0), self.put(0xE000E010, 0), self.put(0xE000E014, 0x1387F)
         self.send, self.now, self.next, self.pend, self.log, self.err, self.locks = send, 0, 0, [], [], [], set()
         self.message_at, self.stuck, self.full, self.over = message_at, stuck, None, False
-        u.mem_write(0x174800, struct.pack("<11I", lines, output, amp, turns, 0, 0, BLANK, SYNC, *EDGES))
+        u.mem_write(0x174800, struct.pack("<9I", lines, output, amp, 0, BLANK, SYNC, *EDGES))
         self.put(0x174F00, 0x174FF0)
         self.before = {a: self.get(a) for a in list(range(0x40342000, 0x40342300, 4)) + [OUT, 0x40340010]}
         u.hook_add(UC_HOOK_CODE, self.step, begin=TURN, end=TURN)
         u.hook_add(UC_HOOK_MEM_READ, self.read, begin=0x40200000, end=0x403FFFFF)
         u.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=0x40200000, end=0x403FFFFF)
+        u.hook_add(UC_HOOK_MEM_READ, self.tick, begin=0xE000E018, end=0xE000E01B)
         u.reg_write(UC_ARM_REG_SP, 0x20F000), u.reg_write(UC_ARM_REG_LR, 0x300001), u.reg_write(UC_ARM_REG_R1, 0x174F00)
         u.emu_start(0x171001, 0x300000)
         self.res = struct.unpack("<24I", u.mem_read(0x174000, 96))
@@ -78,12 +80,16 @@ class Chip:
             self.put(chain[-1] + 4, 0)
             self.pend.append(chain)
 
+    def tick(self, u, k, a, n, v, x):
+        self.now += 6
+        self.put(a, -self.now & 0xFFFFFF)
+
     def read(self, u, k, a, n, v, x):
         self.now += 6
         if a == 0x4032011C:
             self.put(a, self.now)
         elif a == 0x40320120:
-            self.now += 500  # (the waits by this clock: sooner over)
+            self.now += 40
             self.put(a, self.now // 240)
         elif a == SD + 0x1C:
             if 1 not in self.locks:
@@ -99,7 +105,7 @@ class Chip:
 
     def write(self, u, k, a, n, v, x):
         v &= 0xFFFFFFFF
-        self.now += 18 if a == TONE and v >> 12 & 0x3FFF >= 200 else 1
+        self.now += 1
         if a in (TONE, OUT):
             self.log.append((self.now, a, v))
         elif a == SD + 0x148:
@@ -186,7 +192,19 @@ def case(name):
         exp = [200 + (n * 7 + i) % 3000 for n in (next(g) for _ in range(c.res[2])) for i in range(764)]
         ok(pic == exp, "the points are not the host's")
         ok(c.res[1] == 940 and c.res[2] == 288 + 288 + 940 - 625 + 0 - (0 if 940 > 625 + 288 else 0) or c.res[3] == 0, "%d lines, %d shown" % c.res[1:3])
+        when = [a for a, r, v in c.log if r == TONE and v & 0xFFF and v != c.before[TONE] and v >> 12 & 0x3FFF >= 200]
+        ok(max(abs(b - a - 18) for k in range(0, len(when), 764) for a, b in zip(when[k : k + 763], when[k + 1 : k + 764])) <= 8 and max(abs(when[k + 763] - when[k] - 763 * 18) for k in range(0, len(when), 764)) <= 8, "the points are not 18 cycles apart")
         ok(c.res[3] == 0 and c.res[4] == 0 and c.res[5] == 1, "empty %d, late %d, why %d" % c.res[3:6])
+    elif name == "the sender's own packets":
+        f = "build/test-%d.pk" % os.getpid()
+        subprocess.run(["build/vtx-pc", "--dump", f, "--frames", "1", "--bars"], check=True, capture_output=True)
+        d = open(f, "rb").read()
+        os.unlink(f)
+        c = Chip(lambda i, now: d[i * 1536 + 4 : (i + 1) * 1536] if i < 576 else None, 60)
+        low = c.res[2] and {v & ~0x3FFF000 for _, r, v in c.log if r == TONE and v & 0xFFF and v != c.before[TONE]}
+        ok(low == {1 << 28 | 0x100}, "words with other bits than the frequency's, the amplitude and on: %s" % [hex(v) for v in low or ()][:4])
+        want = [x for i in range(60) for x in struct.unpack("<764H", d[i * 1536 + 8 : (i + 1) * 1536])]
+        ok(c.res[2] == 60 and max(want) < 0x4000 and {x >> 13 for x in want} == {0, 1}, "the sender's points: up to %x" % max(want))
     elif name == "lines lost on the way":
         lost = {30, 31, 90, 200}
         c = Chip(sender(lost=lost), 250)
@@ -226,6 +244,7 @@ def case(name):
     for a, v in c.before.items():
         if a not in (0x40342004, 0x40342228) and c.get(a) != v:
             bad.append("%x: %x, was %x" % (a, c.get(a), v))
+    ok(c.get(0xE000E010) == 0 and c.get(0xE000E014) == 0x1387F, "the processor's timer is not as it was")
     n, sound = c.free()
     ok(sound and not c.pend, "%d of %d buffers went back" % (n, N))
     ok(not c.err, str(c.err[:2]))
@@ -233,7 +252,7 @@ def case(name):
     return name, bad
 
 
-CASES = ["a frame and a half", "lines lost on the way", "the host stops", "the host is late for 60 lines, then goes on", "a message ends it", "no lines at all", "the MAC does not come to rest",
+CASES = ["a frame and a half", "the sender's own packets", "lines lost on the way", "the host stops", "the host is late for 60 lines, then goes on", "a message ends it", "no lines at all", "the MAC does not come to rest",
          "the output stage not asked for", "refused: 11 s", "refused: gain step 5", "refused: stronger", "refused: amplitude"]
 if __name__ == "__main__":
     with Pool(8) as pool:
