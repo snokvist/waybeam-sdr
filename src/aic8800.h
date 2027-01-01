@@ -32,11 +32,12 @@ struct Aic8800Config {
                          // clock: what it is off adds up in Block::sample from tune to tune, until a tune by a new start
   int still = -138;      // in_place: 240ths of a microsecond that the recorder stands still beyond what the program times.
                          // Measured on the chip (aic8800/FINDINGS.md): Stats::off_sum and on say what is left of it
-  unsigned renew = 256;  // in_place: after so many tunes one by a new start, which sets the count right. 0: never. What the
+  unsigned renew = 128;  // in_place: after so many tunes one by a new start, which sets the count right. 0: never. What the
                          // count is off until then (Stats::off_min, off_max; FINDINGS.md, "Where the limits are"): every
                          // Block::sample is off by it; beyond 200 samples ahead or 256 behind, up to that many samples next
                          // to a tune's hole are of the frequency on its other side; beyond 512 behind, old samples come at
-                         // the end of every 16384. Seen with an ExpressLRS link at 500 Hz: 57 behind to 210 ahead; 128 there
+                         // the end of every 16384. Seen with an ExpressLRS link at 500 Hz: 57 behind to 217 ahead. Up to
+                         // 128 a stretch has 8 tunes that waited for a frame at the most, which cannot make 512 by themselves
 };
 
 class Aic8800Rx {

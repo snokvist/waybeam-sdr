@@ -112,7 +112,7 @@ there; the run is of no use, again later.
 RUN 2 (the same with that --still): 'rms' is how much the count's error differs from one stretch of 16 tunes to the next:
 EXPECTED under 8 samples, FAILS above 16 (4 a tune: 256 tunes would then be off by more than the 10 us that the program
 allows for, three times in a thousand stretches; the '->' line says how many tunes a stretch may have instead, --renew).
-RUN 3 (1250 tunes, a new start after every 256, the default): four whole stretches and a shorter one. At the end of each
+RUN 3 (1250 tunes, a new start after every 256): four whole stretches and a shorter one. At the end of each
 the recorder is within $OFF samples of the count; EXPECTED within 60.
 RUN 4 (7500 tunes at 2400 and 2480 MHz, the default): some 30 to 45 stretches, shorter the more tunes waited for a frame
 (one counts as 16). Within $OFF at the end of each. 'the hole' 150 to 190 us on average, up to 1.3 ms at most (those by a
@@ -131,8 +131,8 @@ and hop_at() by a new start stays."
 	placed "$W" --place --renew 16 --still "$S" hopat 2520 2560 4 --every 8
 	echo "-> $P tunes in place in $N stretches, $WT waited for a frame; rms $RMS samples over 16 tunes: --renew up to $((RMS > 1 ? 66 * 66 * 16 / (RMS * RMS) : 4096))"
 	[ $((WT * 50)) -le "$P" ] && [ "$N" -ge 10 ] && [ "$RMS" -le 16 ] || exit 1
-	within $OFF "$W" --place --still "$S" hopat 2520 2560 10 --every 8
-	within $OFF "$W" --place --still "$S" hopat 2400 2480 60 --every 8
+	within $OFF "$W" --place --renew 256 --still "$S" hopat 2520 2560 10 --every 8
+	within $OFF "$W" --place --renew 256 --still "$S" hopat 2400 2480 60 --every 8
 	echo "$S" > "$here/still" ;;
 6)	echo "== HANG (a gain table loaded with the recorder running): in place with a fixed gain"
 	E="This step tells two things apart that no run has so far: the recorder stands still WHILE THE MAC RESTS (what the program
@@ -146,7 +146,7 @@ HANGS: in_place with the automatic gain only, until tune() leaves the table alon
 it again there, by its code)."
 	known
 	within 120 "$W" --place --renew 0 --still "$S" --gain 8 hopat 2420 2460 1 --every 100
-	within $OFF "$W" --place --still "$S" --gain 8 hopat 2420 2460 5 --every 8 ;;
+	within $OFF "$W" --place --renew 256 --still "$S" --gain 8 hopat 2420 2460 5 --every 8 ;;
 7)	echo "== real samples over 62 tunes in place, NOTHING ELSE SENDING NEARBY: /tmp/hop-line.cs8 (20 MB), for run.sh check on the PC"
 	E="EXPECTED: some 62 tunes, 150 to 190 us of hole each, lost 0 samples in 0 gaps, the recorder within $OFF of the count.
 Then on the PC: run.sh check (tools/hop-check.py): the steady line at 2429.93 MHz (FINDINGS.md) is in every run of blocks
@@ -154,7 +154,7 @@ between two tunes, 3 MHz to one side and to the other by turns, and its phase ha
 It sees 32 old samples or more (1.6 us), not fewer, and it does not judge the first 512 samples after a tune.
 NO LINE in the runs: it is not on the air now; any steady narrow signal within 2420 to 2440 MHz will do (hop-check.py --line)."
 	known
-	within $OFF "$W" --place --still "$S" rec 2427 0.5 /tmp/hop-line.cs8 2433 --every 8 ;;
+	within $OFF "$W" --place --renew 256 --still "$S" rec 2427 0.5 /tmp/hop-line.cs8 2433 --every 8 ;;
 7b)	echo "== the same WITH AN EXPRESSLRS TRANSMITTER ON nearby, a tune every 8 ms and every 64 ms: /tmp/hop-beat8.cs8, hop-beat64.cs8"
 	E="EXPECTED: as step 7, 62 and 7 tunes. Then on the PC: PERIOD=2000 run.sh check (the transmitter's packet period in us: 2000
 at 500 Hz, 4000 at 250): in both recordings its bursts begin on one beat, none further than 10 us from it, and the beat's
@@ -162,7 +162,7 @@ rate is the same in both within 15 ppm, which the check compares itself (numbers
 make it 12 ppm more with 125 tunes a second than with 16). Before 2027-01-01, by a new start at once: -70 ppm at 16 tunes a
 second, -480 at 500 Hz."
 	known
-	within $OFF "$W" --place --still "$S" rec 2427 0.5 /tmp/hop-beat8.cs8 2433 --every 8
-	within $OFF "$W" --place --still "$S" rec 2427 0.5 /tmp/hop-beat64.cs8 2433 --every 64 ;;
+	within $OFF "$W" --place --renew 256 --still "$S" rec 2427 0.5 /tmp/hop-beat8.cs8 2433 --every 8
+	within $OFF "$W" --place --renew 256 --still "$S" rec 2427 0.5 /tmp/hop-beat64.cs8 2433 --every 64 ;;
 *)	trap - EXIT; sed -n '3,10s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac
