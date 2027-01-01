@@ -113,6 +113,17 @@ __attribute__((optimize("Os"), noinline)) static void gain(u32 e) {
   }
 }
 
+// The recorder was stopped at the cycle `at`, after tunes in place: how far its place is from where the program has it, in
+// samples (with what a stop takes), for who judges the count. RES[21..25]: how often, the sum, that of the squares, the least, the most
+__attribute__((optimize("Os"), noinline)) static void off(u32 at) {
+  const int e = (int)((R(0x40342228) - (h.p0 - h.base) * 256 - (at - h.t0) / (h.per >> 8)) << 17) >> 17;
+  RES[21]++, RES[22] += (u32)e, RES[23] += (u32)(e * e);
+  if (RES[21] == 1 || e < (int)RES[24])
+    RES[24] = (u32)e;
+  if (RES[21] == 1 || e > (int)RES[25])
+    RES[25] = (u32)e;
+}
+
 // The MAC to its state `st` again, after it was asked to rest, whether it came to rest or not. 0: it is there
 __attribute__((optimize("Os"), noinline)) static u32 back(u32 st, u32 wait) {
   const u32 t = US;
@@ -254,6 +265,7 @@ __attribute__((optimize("Os"), noinline)) static u32 look(void) {
   }
   h.at0 = h.p0 - 65 + (h.seen - h.t0 + 64 * h.per) / h.per; // the part before the one the recorder was in when it still ran
   h.since += w0 ? 16 : 1; // (after a frame the time is known to some 3 us only)
+  RES[20] += w0 ? 0x10001 : 1; // tunes in place, and in the upper half those of them that waited for a frame
   RES[12] = tune(h.q[0].mhz, h.gain < 16 ? h.gain : 256, 0, h.mac);
   t = CY - t + h.still; // the recorder stood still for this long
   h.t0 += t, t += h.sub;
@@ -483,6 +495,8 @@ again: // the recorder from the ring's start, a packet from its start
     i = CY;
     while ((R(0x40342228) >> 31) && CY - i < 48000)
       ;
+    if (h.since)
+      off(i);
     CTL = 0;
     if (h.cut) // (what the ring held of it is gone)
       h.cut = 0, mhz = h.mhz1, tuned++;
@@ -518,6 +532,8 @@ out:
     ;
   RES[18] = R(0x40342228); // where the recorder stopped, and where the clock says it was when it was told to: for who
   RES[19] = (h.p0 - h.base) * 256 + (t - h.t0) / (cycles >> 14); // wants to know whether it ran evenly (samples, of the ring's 32768)
+  if (h.since)
+    off(t);
   CTL = 0;
   R(0x40342000) = s0;
   CLOCK = s1;

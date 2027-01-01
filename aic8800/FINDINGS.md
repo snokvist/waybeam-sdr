@@ -556,8 +556,18 @@ them, 45 to 47 C, the processor's clock on "ondemand"):
     141 to 166 before), so up to 10 us off the blocks on both sides of a tune are still what they say;
   - a half of the ring is taken 25 us after its end by the count, so up to 25 us off it is whole. Beyond that its end is old
     samples again;
-  - a tune that had to wait for a Wi-Fi frame is timed to some 3 us only (the program looks every 5 us then, and takes the
-    middle): it counts as 16 towards the next new start.
+  - a tune that had to wait for a Wi-Fi frame is timed to some 3 us only (the program looks every 5.7 us while it packs
+    then, and takes the middle: 19 samples off rms, 57 at worst, by the second reader's runs): it counts as 16 towards the
+    next new start.
+  Where the recorder really was is read at every new start after tunes in place and at the stream's end, when it is
+  stopped (`off()`), and the program keeps how far that was from its count: how often, the sum, the squares, the least and
+  the most, with the tunes in place and those that waited (`Stats::stretches` and on; the tool's "in place:" line). So a
+  run is judged at the end of every stretch, not only by its last one, and a run with a new start after every 16 tunes
+  says what one tune is off by (step 5).
+  Not separated by any run so far: the recorder standing still while the MAC rests from its standing still while the
+  firmware's tune runs. They are the same time unless a fixed gain is set: its table is loaded after the tune with the MAC
+  still at rest, some 30 us, which the program counts. If the recorder ran then, it would be some 600 samples ahead of the
+  count for each tune: step 6's first run (10 tunes, judged within 120 samples) tells.
   What a tune is off by, read from the code: the steps in which the program sees the MAC's state, at both ends, a sample or
   two (emulator: 1 to 3 samples over 12 tunes, 27 over three that waited for frames), and the number's half cycle, 1/24
   sample. Not known before step 5: whether the chip's recorder follows the MAC's state that closely.
@@ -568,11 +578,15 @@ them, 45 to 47 C, the processor's clock on "ondemand"):
   emulator, so by count, 200 streams of 7500 tunes: off by up to 1 us each (more than is expected: the timing is in cycles)
   157 us at worst without a new start, 40 with one after every 256, 10 with one after every 16; off by up to 0.1 us each, 16
   us without, 3.6 with one after every 256. So if the chip were off by a microsecond a tune, in place would need a new start
-  every 16 tunes and be worth little; step 5's third run (7500 tunes, none by a new start) says which it is.
-- `tools/hop-check.py` looks at a recording with tunes by what is on the air (step 7): a steady line's phase has no step
-  within a run of blocks (samples in order; it sees 32 old samples or more), and a transmitter's bursts begin on a beat
-  whose rate is the same with few and with many tunes a second (numbers right; 0.1 us a tune is 12 ppm at 125 tunes a
-  second). `--selftest`: made-up recordings, whole and with each fault.
+  every 16 tunes and be worth little; step 5's first run says which it is (the rms of the count's error over stretches of 16).
+- `tools/hop-check.py` looks at a recording with tunes by what is on the air (steps 7 and 7b): a steady line's phase has no
+  step within a run of blocks (samples in order; it sees 32 old samples or more, and does not judge the first 512 after a
+  tune), and a transmitter's bursts begin on a beat whose rate is the same, within 15 ppm, with few and with many tunes a
+  second (numbers right; 0.1 us a tune is 12 ppm at 125 tunes a second). `--selftest`: made-up recordings, whole and with
+  each fault.
+- What the tool's "0 wrong" and "lost elsewhere" do not show: they go by the numbers the chip gives its packets and by a
+  counter the program writes over the samples, so old samples in a packet pass both. The recorder's place at the end of
+  each stretch, and steps 7 and 7b, are what says that the samples are the right ones.
 - Step 3 again: 1228 of 1250 done, 17 left out (1 the first time), the hole 642 us on average and 1325 at most, the recorder's
   end 162. The 17 are commands that did not come whole (the chip's count; no error of a tune). They are not tunes refused for
   a frame: each of those leaves some 32000 samples lost elsewhere, and there were none. Nor too many at a time: five wait, six
@@ -581,7 +595,9 @@ them, 45 to 47 C, the processor's clock on "ondemand"):
   command on its way, which is most of the time. So it is frames, and they cost a command through its digits. That run had
   the longer waits (a tune 642 us late at worst, 254 the first time); how many tunes waited the program does not count, so
   this is a reading and not a count. In place the program goes on looking while the MAC is in a frame (emulator: nothing
-  refused), so the same air should cost nothing there.
+  refused), so the same air should cost nothing at those tunes. The ones done by a new start among them (1 in 257 by
+  default, more where tunes wait for frames) wait as before, and can lose a command or be refused as before (the second
+  reader: 1 of 14 in a run with frames).
 
 Left out: packets of one half of the ring (64 parts, 33 blocks; built at first and taken out again: a sample would be with the
 program after 1.0 ms on average where it is 1.85, for 1221 packets a second where 646 are; nothing needs it yet, and it was a

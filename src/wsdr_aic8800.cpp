@@ -13,6 +13,14 @@
 
 #include "aic8800.h"
 
+// What the chip found at each new start of the recorder after tunes in place, and at the stream's end
+static void placed(const wsdr::Aic8800Rx::Stats &s) {
+  if (s.stretches)
+    std::printf("in place: %u tunes, %u waited for a frame; %u stretches of them (to a new start or the end), the recorder %.1f samples from the count after one on average,"
+                " sum %d, rms %.0f, least %d, most %d\n",
+                s.placed, s.waited, s.stretches, static_cast<double>(s.off_sum) / s.stretches, s.off_sum, s.off_rms, s.off_min, s.off_max);
+}
+
 int main(int argc, char **argv) {
   wsdr::Aic8800Config c;
   std::vector<std::string> a;
@@ -163,6 +171,7 @@ int main(int argc, char **argv) {
                   static_cast<unsigned long long>(lost));
       std::printf("chip: tuned %u, refused %u (last error %u); the last one: MAC idle after %.0f us, tuned after %.0f, back after %.0f; late %u, dropped %u; the recorder ended %d samples from the clock\n",
                   s.tuned, s.refused, s.tune_error, s.idle_us, s.tuned_us, s.tune_us, s.late, s.dropped, s.ring);
+      placed(s);
       // 3: tunes were left out (the chip refused them: digits that ran into each other, or too many at a time), and nothing else is wrong
       return !told || !done || elsewhere || wrong || lost || s.late ? 1 : left || s.refused ? 3 : 0;
     }
@@ -236,6 +245,7 @@ int main(int argc, char **argv) {
                 "the recorder ended %d samples from the clock; %s\n",
                 s.packets, s.seconds, s.dropped, s.late, s.half_us, s.worst_us, 16384e6 / rx.rate_of(c.fast), s.queue, s.worst_send_us, s.ring,
                 s.end == 2 ? "ended when told" : s.end == 3 ? "ENDED: THE MAC DID NOT COME BACK FROM A HOP" : "ENDED BECAUSE NOBODY READ FOR 0.2 s");
+    placed(s);
     return got && !lost && !wrong ? 0 : 1;
   } catch (const std::exception &e) {
     std::fprintf(stderr, "wsdr_aic8800: %s\n", e.what());

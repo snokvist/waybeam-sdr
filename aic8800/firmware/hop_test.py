@@ -7,7 +7,8 @@
 # It checks what the program does and when, in the model's time. It cannot check the chip: what a tune does to a recorder that
 # runs is the board's to show (FINDINGS.md, "Tunes at a sample"): its recorder stands still while the MAC rests, as measured there.
 #   hop_test.py [stream.elf]      (without: builds stream.c with build.sh, which then also writes src/aic8800_fw.h anew)
-# Some five minutes. LONG=1 in the environment: one stream of 0.9 s more, six minutes.
+# Some five minutes. LONG=1 in the environment: one stream of 0.9 s more, six minutes. PART=0/4 to 3/4: a quarter of the
+# scenarios each, to run side by side.
 import bisect, os, random, struct, subprocess, sys, tempfile
 
 try:
@@ -34,7 +35,12 @@ H = dict(number=1, chunk=2, id=3, whole=4, cycles=5, mhz=6, tuned=7, gain=8, par
 LEVEL = [((0x60 + 4 * v) ^ 0x80) << 4 for v in range(16)]  # a 12-bit sample that pack() turns into the 4 bits v (pack_test.py)
 
 
+PART = [int(v) for v in os.environ.get("PART", "0/1").split("/")]
+
+
 class Chip:
+    count = 0
+
     """One stream. fast: 40 MS/s; place: PAR's; tunes: what the host asks for, (ms after the first packet, MHz, how: 'at' its
     sample `ahead` ms later, or 'now'); gap: us between two digits; rest: us the MAC takes to come to rest, per tune; pause: the
     recorder stands still while the MAC rests, as on the chip, and for pause() us more each time (None: it runs on, as it does
@@ -238,6 +244,10 @@ class Chip:
         return (0x800 if self.taken else 0) | (0x100 if self.message else 0)
 
     def run(self):
+        Chip.count += 1
+        self.skipped = Chip.count > 1 and Chip.count % PART[1] != PART[0]  # (the first one finds STILL)
+        if self.skipped:
+            return self
         self.errors = []
         mu = self.mu
         for r, v in ((UC_ARM_REG_R0, 0), (UC_ARM_REG_R1, ARG), (UC_ARM_REG_SP, 0x20010000), (UC_ARM_REG_LR, BACK | 1)):
@@ -266,8 +276,12 @@ def samples(p):  # a packet's samples: the number of its first one, whether all 
 def check(name, c, tuned, refused=0, slip=False, whole=True, tol=1, starts=1, quiet=False):
     """tuned: tunes that are to be done; None: some are refused, how many is not known, but none is done wrongly.
     whole: each tune leaves one gap and there is no other, and the recorder started `starts` times. slip: the recorder is not
-    where the clock says, and only that is looked at. tol: samples by which a packet's number may be off."""
+    where the clock says, and only that is looked at. tol: samples by which a packet's number may be off, beside a third of
+    one for each tune in place."""
+    if c.skipped:
+        return True
     r, tps, bad = c.res, c.tps, list(c.errors)
+    tol += ((r[20] & 0xffff) + 2) // 3  # (a tune in place is timed in the steps of a loop: a third of a sample each, here)
     if r[0] != 0x600d or r[9] != 2:
         bad.append(f"ended with {r[0]:#x}, why {r[9]}")
     if (c.mac, c.mac_to, c.idle) != (3, 3, False):
@@ -318,7 +332,13 @@ def check(name, c, tuned, refused=0, slip=False, whole=True, tol=1, starts=1, qu
     ring = (ring + 16384) % 32768 - 16384
     if slip:
         bad = [] if abs(ring) > 300 else ["the recorder stood still, and the program's end does not show it"]
-    elif abs(ring + 1) > tol:
+    else:
+        sg = lambda v: v - (1 << 32) if v >> 31 else v
+        if r[21] and not (-1 - tol <= sg(r[24]) <= sg(r[25]) <= -1 + tol):
+            bad.append(f"at the end of one of {r[21]} stretches of tunes in place the recorder was {sg(r[24])} to {sg(r[25])} samples from the count")
+        if (r[20] & 0xffff) + c.starts - 1 + (r[11] >> 16) < (r[11] & 0xffff) or bool(r[21]) != bool(r[20]):
+            bad.append(f"{r[20] & 0xffff} tunes in place in {r[21]} stretches, {c.starts} starts, {r[11] & 0xffff} tunes")
+    if not slip and abs(ring + 1) > tol:
         bad.append(f"the recorder ended {ring} samples from where the clock says")
     out = f"{'ok  ' if not bad else 'FAIL'} {name}: {len(c.packets)} packets, {r[11] & 0xffff} tunes"
     if holes:
@@ -330,6 +350,8 @@ def check(name, c, tuned, refused=0, slip=False, whole=True, tol=1, starts=1, qu
     out += f"; a sample is with the host {min(d1):.0f} to {max(d0):.0f} us after it was taken, {(sum(d0) + sum(d1)) / 2 / len(d0):.0f} on average"
     out += f" (with the chip {sum(ages[2:]) / len(ages[2:]):.0f} us from a packet's first sample until it is offered, {max(ages[2:]):.0f} at most)"
     out += f"; a half packed {r[5] / US:.0f} us after its end at worst; numbers off by {far} samples at most; ring {ring:+d}"
+    if r[21]:
+        out += f"; {r[20] & 0xffff} in place ({r[20] >> 16} waited) in {r[21]} stretches, the count off by {r[24] - (r[24] >> 31 << 32):+d} to {r[25] - (r[25] >> 31 << 32):+d} at their ends"
     c.ring = ring
     if quiet:
         return not bad
@@ -372,20 +394,23 @@ err = random.Random(1)
 ok &= check("in place 4.1 ms apart, the standstill off by up to 1 us each", Chip(tunes=every(16, 4.1), ahead=12, ms=80, pause=lambda: err.uniform(-1, 1)).run(), 16, tol=16 * 20)
 ok &= check("the same, a new start after every 6", Chip(tunes=every(16, 4.1), ahead=12, ms=80, pause=lambda: err.uniform(-1, 1), renew=6).run(), 16, whole=False, tol=6 * 20)
 ok &= check("0.5 us longer than counted each, 16 tunes: 8 us behind", Chip(tunes=every(16, 4.1), ahead=12, ms=80, pause=lambda: 0.5).run(), 16, tol=16 * 12)
-bad = not check("", Chip(tunes=every(16, 4.1), ahead=12, ms=80, pause=lambda: 3).run(), 16, tol=16 * 70, quiet=True)
-print(f"{'ok  ' if bad else 'FAIL'} 3 us longer each, 48 us behind: old samples get into a half, and the check {'says so' if bad else 'does not see it'}")
-ok &= bad
+c = Chip(tunes=every(16, 4.1), ahead=12, ms=80, pause=lambda: 3).run()
+if not c.skipped:
+    bad = not check("", c, 16, tol=16 * 70, quiet=True)
+    print(f"{'ok  ' if bad else 'FAIL'} 3 us longer each, 48 us behind: old samples get into a half, and the check {'says so' if bad else 'does not see it'}")
+    ok &= bad
 ok &= check("the same, a new start after every 3", Chip(tunes=every(16, 4.1), ahead=12, ms=80, pause=lambda: 3, renew=3).run(), 16, whole=False, tol=3 * 70)
 # 125 tunes a second for 60 s is hours here. What adds up is a sum, so by count: how far the recorder is from where the program
 # has it at worst, with the standstill off by up to 1 us each time, over 200 such streams
-for us, renew in ((1, 0), (1, 256), (1, 16), (0.1, 0), (0.1, 256)):
-    worst = 0.0
-    for _ in range(200):
-        e = 0.0
-        for i in range(7500):
-            e = 0.0 if renew and i % (renew + 1) == renew else e + err.uniform(-us, us)
-            worst = max(worst, abs(e))
-    print(f"by count, 7500 tunes off by up to {us} us each, {'a new start after every ' + str(renew) if renew else 'no new start'}: {worst:.1f} us at worst of 200 streams (10 us: the parts left out are the right ones; 25: a half is whole)")
+if PART[0] == 0:
+    for us, renew in ((1, 0), (1, 256), (1, 16), (0.1, 0), (0.1, 256)):
+        worst = 0.0
+        for _ in range(200):
+            e = 0.0
+            for i in range(7500):
+                e = 0.0 if renew and i % (renew + 1) == renew else e + err.uniform(-us, us)
+                worst = max(worst, abs(e))
+        print(f"by count, 7500 tunes off by up to {us} us each, {'a new start after every ' + str(renew) if renew else 'no new start'}: {worst:.1f} us at worst of 200 streams (10 us: the parts left out are the right ones; 25: a half is whole)")
 if os.environ.get("LONG"):  # (6 minutes)
     ok &= check("0.9 s: the 15 bits of a tune's sample go round twice", Chip(tunes=every(20, 42.1), ms=900).run(), 20)
 sys.exit(0 if ok else 1)

@@ -4,6 +4,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -318,8 +319,8 @@ Aic8800Rx::Stats Aic8800Rx::stop() {
   _call.join();
   if (get(kRes) != 0x600d)
     throw std::runtime_error("the chip did not end its stream in order (aic8800/tools/sdr-up.sh again, if the next one does not start)");
-  uint32_t r[20];
-  for (uint32_t i = 0; i < 20; i++)
+  uint32_t r[26];
+  for (uint32_t i = 0; i < 26; i++)
     r[i] = get(kRes + 4 * i);
   put(kHook, kOrig);
   put(kFilter, _filter);
@@ -328,6 +329,10 @@ Aic8800Rx::Stats Aic8800Rx::stop() {
   s.worst_us = r[5] / (kClock / 1e6), s.worst_send_us = r[7] / (kClock / 1e6), s.seconds = r[8] / 1e6, s.end = r[9];
   s.tuned = r[11] & 0xffff, s.refused = r[11] >> 16, s.tune_error = r[12], s.idle_us = r[13], s.tuned_us = r[14], s.tune_us = r[15];
   s.ring = static_cast<int>((r[18] - r[19] + 16384) % 32768) - 16384; // (of the ring's 32768 samples)
+  s.placed = r[20] & 0xffff, s.waited = r[20] >> 16, s.stretches = r[21];
+  s.off_sum = static_cast<int>(r[22]), s.off_min = static_cast<int>(r[24]), s.off_max = static_cast<int>(r[25]);
+  if (const double n = r[21]; n > 0)
+    s.off_rms = std::sqrt(std::max(0.0, r[23] / n - (s.off_sum / n) * (s.off_sum / n)));
   return s;
 }
 
