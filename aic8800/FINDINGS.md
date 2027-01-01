@@ -425,9 +425,9 @@ ask again: the command had been sent, nothing was waiting, and the second one wa
   | 3 | 10 MS/s | 159, 200 |
   | 4 | 5 MS/s | 9, 5 (some 15 % of the samples came) |
 
-## Tunes at a sample, and sample numbers that stay right (2027-01-01: built, NOT on the board yet)
+## Tunes at a sample, and sample numbers that stay right (2027-01-01)
 
-Nothing in this section was run on the chip. What is marked "emulator" is `firmware/hop_test.py`: the program's machine code with a
+Written before it was on the board; what the chip itself did is further down, from the steps of `tools/hop-test.sh` on. What is marked "emulator" is `firmware/hop_test.py`: the program's machine code with a
 model of the clock, the recorder, the SDIO part, a host and the MAC, in which the firmware's `phy_set_channel` only takes its
 time. It shows what the program does and when. It cannot show what the chip does: that is the list at the end, and
 `tools/hop-test.sh` is the order to try it in. A second reader went through the first build and found the two faults of the MAC's
@@ -632,7 +632,21 @@ them, 45 to 47 C, the processor's clock on "ondemand"):
   - The radio itself sends one packet in four 7.8 us later than the rest, and a few 51 and 99 us later: by their chirps,
     with a whole preamble, and alike in both recordings. Where a packet's level rises says its start to some 10 us only,
     and twice for some: the first check took every rise of every sender, and failed for that.
-- Not done: the radio's packets read to their checksum across the tunes (fpvNOW's reader on such a stream).
+- **Packets read to their checksum across the tunes** (fpvNOW's reader, which has the chip follow an ExpressLRS 3 transmitter's hops; 30 s a
+  run in turns, the same sending for each pair, HDMI output off). Share read of the packets sent, two runs each, `hop_at()` by a new
+  start one run:
+
+  | Hz | `hop_now()` | `hop_at()` | `hop_at()` in place |
+  |---|---|---|---|
+  | 150 | 90.8, 91.1 % | 96.0 % | 98.9, 97.7 % |
+  | 250 | 85.6, 86.5 % | 97.3 % | 96.2, 97.9 % |
+  | 500 | 80.2, 77.3 % | 80.2 % | 96.3, 94.5 % |
+
+  In place: hole 0.17 ms in the middle, 2 to 10 of 700 to 2400 tunes a run not done, none of some 44000 packet counters out of
+  time. But at the ends of the stretches the recorder was up to 124 samples from the count at 150 Hz, 160 at 250 and 210 at 500, always
+  on the plus side (162 taken off): more than the 200 the program allows for. So `renew` 256 is too long at 500 Hz; fpvNOW asks for 128.
+- **The line at 2450.183 MHz is the board's own HDMI output**: 33 x 74.25 MHz, the pixel clock of 1280x720 at 60 Hz, with side lines at
+  the line rate, 45 kHz. 45 dB over the floor; 1 to 2 dB with the output off or the cable out. At 1920x1080 and 100 Hz none was seen.
 
 Left out: packets of one half of the ring (64 parts, 33 blocks; built at first and taken out again: a sample would be with the
 program after 1.0 ms on average where it is 1.85, for 1221 packets a second where 646 are; nothing needs it yet, and it was a
