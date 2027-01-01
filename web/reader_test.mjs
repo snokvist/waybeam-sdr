@@ -82,8 +82,19 @@ async function late() {
   console.log(`${ok ? 'ok  ' : 'FAIL'} the first abort takes 1 s: reads left posted after each stop ${left}`);
   return ok;
 }
+// A stop aborts all reads but the oldest: the next run carries that one over, and posts the others anew
+async function partly() {
+  const HEAP32 = new Int32Array(new SharedArrayBuffer(1 << 18)), HEAPU8 = new Uint8Array(HEAP32.buffer); let posted = [];
+  adapter({ transferIn: () => new Promise((_, no) => posted.push(no)), releaseInterface: async () => { for (const no of posted.splice(1)) no(new Error('aborted')); } });
+  const r = wsdrBulkIn(() => ({ HEAP32, HEAPU8 })), start = (b) => r.wsdrBulkStart(b, b + 64, b + 320, b + 576, b + 832, 64, 32, 16);
+  start(1024); await sleep(20);
+  r.wsdrBulkStop(1024); while (Atomics.load(HEAP32, 256) !== 1) await sleep(5);
+  start(65536); await sleep(20);
+  console.log(`${posted.length === 32 ? 'ok  ' : 'FAIL'} a stop aborts all reads but the oldest: ${posted.length} of 32 in flight in the next run`);
+  return posted.length === 32;
+}
 let ok = true;
 for (const shuffle of [false, true]) for (const aborts of [true, false])
   ok = await scene(`${shuffle ? 'settled out of order' : 'in order'}, ${aborts ? 'a stop aborts the reads' : 'a stop leaves the reads posted'}`, { shuffle, aborts, runs: 3 }) && ok;
-for (const f of [smaller, refused, late]) ok = await f() && ok;
+for (const f of [smaller, refused, late, partly]) ok = await f() && ok;
 process.exit(ok ? 0 : 1);

@@ -102,8 +102,9 @@ export function wsdrBulkIn(getModule, log = () => {}) {
         return put(0, null, 1);
       }
       // The reads a stopped run left posted take this run's first packets: they are this run's now. (Not another
-      // adapter's.) One that fails says nothing about this run: it is posted again.
-      bulk.reads = bulk.reads.filter((r) => r.dev === dev);
+      // adapter's, and none that is done already, aborted behind one that is not.) One that fails says nothing about
+      // this run: it is posted again.
+      bulk.reads = bulk.reads.filter((r) => r.dev === dev && !r.done);
       for (const r of bulk.reads) {
         r.first = false;
         r.carried = true;

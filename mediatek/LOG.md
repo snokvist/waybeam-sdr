@@ -359,4 +359,7 @@
 
 ## 2027-01-01 — A TIMER that steps back (from corki1337/wifi-fpv)
 - corki1337 found that after some starts the 1 MHz timer now and then reads 1 us less than before; the stream's poll took that for a gap of over an hour and dropped good samples. Ported to today's `sdr_fw.S`, for the module, USB and vfio. "timer steps" in the line a stream ends with counts it.
-- **Not tried on a card.** `tools/fw_emu.py` has the fault now: the program before loses everything there, this one nothing. Transmitting is not touched.
+- `tools/fw_emu.py` has the fault now: the program before loses everything there, this one nothing. Transmitting is not touched.
+- **On the MT7922 here, through the module, receiving only (5500 MHz):** 60 s each at 40 and 80 MS/s and with both chains at 40: 0 gaps, 0 timer steps, no poll longer than before; `rx_load.py --around 20`: all went on. So no harm there, but **the fault itself has not shown here**: 0 gaps in the 1660 streams the kernel's log had from before, 0 timer steps since.
+- What it costs: at 160 MS/s (gapped anyway) 369.0 to 369.1 MB/s in 8 runs of 6 s, the program before 370.1 to 371.2 in 8.
+- **Not tried:** vfio, an MT7921, USB.
