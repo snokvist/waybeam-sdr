@@ -312,8 +312,8 @@ int stream_stop(Usb *u) {
   if (u->pci)
     u->pci->bus.wr(SDR_ROOM, 0); // (it is the base of a ring)
 #endif
-  user_log('I', "sdr: stream stopped (state %u): %u packets, %u device gaps, max backlog %u, max poll %u us, DMA err %#x; host %u packets, %u seq gaps, %llu B dropped\n",
-           res[4], res[0], res[1], res[2], res[3], res[5], r->packets, r->seq_gaps, static_cast<unsigned long long>(r->ring_drops));
+  user_log('I', "sdr: stream stopped (state %u): %u packets, %u device gaps, max backlog %u, max poll %u us, %u timer steps, DMA err %#x; host %u packets, %u seq gaps, %llu B dropped\n",
+           res[4], res[0], res[1], res[2], res[3], mt76_rr(s->dev, SDR_MAILBOX + SDR_MB_STEPS), res[5], r->packets, r->seq_gaps, static_cast<unsigned long long>(r->ring_drops));
   return 0;
 }
 

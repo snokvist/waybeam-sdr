@@ -89,6 +89,7 @@
 .equ MB_HOOKS, 0x2b8
 .equ MB_LIMIT, 0x320
 .equ MB_GUARD, 0x324
+.equ MB_STEPS, 0x328          /* result: polls where TIMER had stepped back or jumped ahead */
 .equ MB_RESULT, 0x340
 .equ MB_DAC, 0x360            /* DPLAY, host: +0 blocks between re-arms (0: never), +8 null I, +12 null Q, +16 period (1/256 cycle),
                                * +20 count, +24 max us, +28 / +52 endless: 4096 and the cycles of 4096 samples (else 0, 0),
@@ -99,7 +100,7 @@
 /* SVARS: +0 produced units, +4 last CR9, +8 consumed units, +12 last poll time, +16 max poll
  * gap us, +20 max backlog, +24 gaps, +28 limit, +32 guard us, +36 nonce, +40 end state,
  * +44 epoch seq, +48 start time, +52 release poll start, +56 grant held, +60 saved seq, +64 hooks,
- * +68 last gain word, +72 the first unit (seq * 2048 + place in the packet) after its writes */
+ * +68 last gain word, +72 the first unit (seq * 2048 + place in the packet) after its writes, +76 timer steps (DPLAY has its own +76) */
 
     .section .text.entry,"ax"
     .global _start
@@ -194,12 +195,30 @@ dp_store\far:
     j \out
     .endm
     /* Credit CR9 progress (mod 65536) to produced units, track the poll gap and the backlog
-     * against consumed units; jump to stream_gap if either would let ICAP lap the DMA. r0, r1, r3. */
+     * against consumed units; jump to stream_gap if either would let ICAP lap the DMA. r0, r1, r3.
+     * After some starts of the card TIMER now and then reads 1 us less than before (corki1337/wifi-fpv). Unsigned, that is a gap of
+     * over an hour, and good samples were thrown away about 1000 times a second. So a gap past the guard has to show in a
+     * second reading too, and a step back counts as no time. */
     .macro observe_source
     lwi $r0, [$r10]
     lwi $r1, [$r8 + 12]
-    swi $r0, [$r8 + 12]
     sub $r1, $r0, $r1
+    lwi $r3, [$r8 + 32]
+    slt $r3, $r1, $r3         /* unsigned: false after a step back too */
+    bnez $r3, .Lo3\@
+    lwi $r0, [$r10]
+    lwi $r1, [$r8 + 12]
+    sub $r1, $r0, $r1
+    lwi $r3, [$r8 + 32]
+    slts $r3, $r1, $r3        /* signed */
+    beqz $r3, .Lo3\@          /* really that long: the check below ends the epoch */
+    lwi $r3, [$r8 + 76]
+    addi $r3, $r3, 1
+    swi $r3, [$r8 + 76]
+    bgez $r1, .Lo3\@
+    movi $r1, 0
+.Lo3\@:
+    swi $r0, [$r8 + 12]
     lwi $r3, [$r8 + 16]
     slt $r3, $r3, $r1
     beqz $r3, .Lo1\@
@@ -365,6 +384,7 @@ stream:
     swi $r0, [$r8 + 56]
     swi $r0, [$r8 + 68]
     swi $r0, [$r8 + 72]
+    swi $r0, [$r8 + 76]
     movi $r4, 0
     movi $r5, 0
     movi $r0, 0xfd
@@ -458,7 +478,7 @@ stream_epoch:
     lwi $r1, [$r10]
     sub $r1, $r1, $r3
     movi $r2, 10000
-    slt $r1, $r1, $r2
+    slts $r1, $r1, $r2        /* signed: TIMER may step back */
     bnez $r1, 44b
     movi $r0, 10
     swi $r0, [$r8 + 40]
@@ -677,7 +697,7 @@ stream_release:
     lwi $r2, [$r8 + 52]
     sub $r1, $r1, $r2
     movi $r2, 5000
-    slt $r1, $r1, $r2
+    slts $r1, $r1, $r2
     bnez $r1, 55b
 56:
     vendor_hooks 0
@@ -708,6 +728,8 @@ stream_publish:
     swi $r0, [$fp + MB_RESULT + 24]
     lwi $r0, [$r8 + 0]
     swi $r0, [$fp + MB_RESULT + 28]
+    lwi $r0, [$r8 + 76]
+    swi $r0, [$fp + MB_STEPS]
     j command_done
 
     /* Command 8: DPLAY. Samples are ready DC words in a data RAM ring, so reading them is free while the last DC

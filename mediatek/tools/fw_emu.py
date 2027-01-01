@@ -147,9 +147,10 @@ def gain_writes(regs, lna, lpf, dig):
             for k in (1, 2, 3, 0):
                 x = CSD + (c << 16) + GOFF[k]; regs[x] = regs[x] & ~GMASK[k] | v[k]; w.append((x, regs[x]))
     return w
-def stream(mwords, words, limit=0, guard=750, cost=60, dma_us=22, pause=None, host=None, seq0=0):
+def stream(mwords, words, limit=0, guard=750, cost=60, dma_us=22, pause=None, host=None, seq0=0, wobble=None):
     """mwords: ring words a us. words: (us, value) the host puts into STOPREG. cost: cycles of a PHY load. pause: (us, us) the processor stands still.
     host: (room, [(us, us)]): an event ring for that many packets, looked at every 100 us but in those times; to send into a full one is an error.
+    wobble: (n, us): every n-th reading of TIMER is that much off the one before it, as on some cards after some starts (-1 us seen).
     Returns the packets (seq, gaps, epoch, gain at, gain word, ring address, us of the kick), the PHY stores with the unit each came at, and the results."""
     SV, TX0, GRANT, CR0, CR9 = (equ[k] for k in ('SVARS', 'DMA_TX0', 'ICAP_GRANT', 'ICAP_CR0', 'ICAP_CR9')); STOP = equ['STOPREG']
     rng = random.Random(5); regs = {CSD + (c << 16) + o: rng.getrandbits(32) for c in (0, 1) for o in GOFF}
@@ -157,7 +158,7 @@ def stream(mwords, words, limit=0, guard=750, cost=60, dma_us=22, pause=None, ho
            equ['DMA_GLO_CFG']: 0x40000070, equ['DMA_ERR']: 0, TX0 + 12: 0}
     for i in range(24): mem[SV + 4 * i] = rng.getrandbits(32)          # left over from before
     r = {f'r{i}': rng.getrandbits(32) for i in (*range(11), 15)}; r.update(fp=MB, lp=0, gp=0, sp=0)
-    cyc = 1000; busy = 0; t0 = None; cpu = 0; finish = 0; packets = []; writes = []; pc = sym['stream']; steps = 0; words = sorted(words); was = 0
+    cyc = 1000; busy = 0; t0 = None; cpu = 0; finish = 0; packets = []; writes = []; pc = sym['stream']; steps = 0; words = sorted(words); was = 0; reads = seen = 0
     unit = lambda: int((cyc - t0) / 128 * mwords)
     def room():         # what the host has written there: the packets that had landed when it looked last, and as many again as fit
         if not host: return M32 >> 1
@@ -167,9 +168,11 @@ def stream(mwords, words, limit=0, guard=750, cost=60, dma_us=22, pause=None, ho
         return host[0] + sum(p[6] + dma_us <= look for p in packets)
     ring = {'DMA_TX0', 'DMA_GLO_CFG', 'DMA_RST_IDX', 'DMA_INT_MASK'}; dma = {equ[k] for k in ring} | {TX0 + 4, TX0 + 8}
     def load(ad):
-        nonlocal cyc
+        nonlocal cyc, reads, seen
         if ad & 3: raise Bad(f'load from {ad:08x} at {pc:x}')
-        if ad == TIMER: return int(cyc) // 128
+        if ad == TIMER:
+            reads += 1; seen = seen + wobble[1] & M32 if wobble and reads % wobble[0] == 0 else int(cyc) // 128
+            return seen
         if ad == CR9: return unit() & 0xffff if t0 is not None else 0x4321
         if ad == STOP: return max((w for w in words if w[0] * 128 <= cyc - 1000), default=(0, 0))[1]
         if a.vfio and ad == equ['ROOM']: return (seq0 + room()) * 16 & M32 if host else room()
@@ -211,6 +214,7 @@ def stream(mwords, words, limit=0, guard=750, cost=60, dma_us=22, pause=None, ho
         elif op == 'slli': r[t[0]] = r[t[1]] << t[2] & M32
         elif op == 'srli': r[t[0]] = r[t[1]] >> t[2]
         elif op == 'slt': r[t[0]] = int(r[t[1]] < r[t[2]])
+        elif op == 'slts': r[t[0]] = int(sg(r[t[1]]) < sg(r[t[2]]))
         elif op in ('zeh', 'zeh33'): r[t[0]] = r[t[1]] & 0xffff
         elif op == 'lwi': r[t[0]] = load(r[t[1]] + t[2] & M32)
         elif op == 'swi': store(r[t[1]] + t[2] & M32, r[t[0]])
@@ -220,11 +224,12 @@ def stream(mwords, words, limit=0, guard=750, cost=60, dma_us=22, pause=None, ho
         elif op == 'beqz': to = t[1] if r[t[0]] == 0 else to
         elif op == 'bnez': to = t[1] if r[t[0]] else to
         elif op == 'bgtz': to = t[1] if sg(r[t[0]]) > 0 else to
+        elif op == 'bgez': to = t[1] if sg(r[t[0]]) >= 0 else to
         elif op in ('beq', 'bne'): to = t[2] if (r[t[0]] == r[t[1]]) == (op == 'beq') else to
         else: raise Bad(f'instruction {op} at {pc:x} not modelled')
         pc = to
     if mem[MB + equ['MB_DONE']] != 8 or mem[GRANT] >> 24 & 15: raise Bad('MB_DONE not raised once, or the grant is still held')
-    return packets, writes, [mem[MB + equ['MB_RESULT'] + 4 * i] for i in range(8)], regs
+    return packets, writes, [mem[MB + equ['MB_RESULT'] + 4 * i] for i in range(8)] + [mem.get(MB + equ.get('MB_STEPS', 0x328), 0)], regs
 STOPW = equ['STOPMAGIC']; SCASES = []
 def scase(name, *a, gaps=0, **kw): SCASES.append((name, a, gaps, kw))
 def scheck(i):
@@ -238,6 +243,7 @@ def scheck(i):
         if [x[0] for x in p] != list(range(len(p))) or any(x[7] != 77 for x in p) or res[0] != len(p): err.append('sequence')
         if any(x[5] != equ['RING_MCU'] + (x[0] - x[2]) % 32 * 8192 for x in p): err.append('ring address')
         if res[1] != gaps or res[4] != 1: err.append(f'{res[1]} gaps, end {res[4]}')
+        if (res[8] > 0) != bool(kw.get('wobble')): err.append(f'{res[8]} timer steps')
         longest = at = 0
         for k, (us, g) in enumerate(blocks):
             last = w[16 * k + 15][2] if len(w) >= 16 * k + 16 else 0; first = next((x for x in p[at:] if x[4] == g), None)      # (a word can come again, but not at once)
@@ -259,6 +265,10 @@ scase('the same gain again, with another number', 40, [(500, gain_word(1, 4, 8, 
 scase('words that are none', 40, [(500, 1), (700, 0x46100000), (900, 0x48ffffff), (1100, M32), (1300, STOPW ^ 1)], 3000)
 scase('a gain, then nothing, then the gain again', 40, [(500, gain_word(1, 2, 3, 5)), (900, 0), (1300, gain_word(2, 1, 1, -3))], 3000)
 scase('a long pause: one gap, gains before and after', 40, [(500, gain_word(1, 2, 3, 5)), (4000, gain_word(2, 1, 1, -3))], 6000, gaps=1, pause=(2000, 1200))
+for n in (2, 3, 7, 50): scase(f'TIMER 1 us back at every {n}. reading', 40, [], 5000, wobble=(n, -1))
+scase('TIMER 1 us back, two chains, 60 gains', 80, [G(n, 300 + 250 * n) for n in range(60)], 16000, guard=375, wobble=(7, -1))
+scase('TIMER an hour ahead for one reading', 40, [], 5000, wobble=(51, 1 << 31))
+scase('TIMER 1 us back and a long pause: that is still one gap', 40, [], 6000, gaps=1, pause=(2000, 1200), wobble=(7, -1))
 if a.vfio:          # the capture ring lasts 1.5 ms at 40 MS/s, the host's here 8 packets more, 0.4 ms
     scase('room for 8, a host in time', 40, [], 5000, host=(8, []))
     scase('room for 8, the host held up for 1 ms: nothing lost', 40, [], 6000, host=(8, [(2000, 3000)]))
