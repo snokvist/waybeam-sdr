@@ -32,7 +32,11 @@ struct Aic8800Config {
                          // clock: what it is off adds up in Block::sample from tune to tune, until a tune by a new start
   int still = -138;      // in_place: 240ths of a microsecond that the recorder stands still beyond what the program times.
                          // Measured on the chip (aic8800/FINDINGS.md): Stats::off_sum and on say what is left of it
-  unsigned renew = 256;  // in_place: after so many tunes one by a new start, which sets the count right. 0: never
+  unsigned renew = 256;  // in_place: after so many tunes one by a new start, which sets the count right. 0: never. What the
+                         // count is off until then (Stats::off_min, off_max; FINDINGS.md, "Where the limits are"): every
+                         // Block::sample is off by it; beyond 200 samples ahead or 256 behind, up to that many samples next
+                         // to a tune's hole are of the frequency on its other side; beyond 512 behind, old samples come at
+                         // the end of every 16384. Seen with an ExpressLRS link at 500 Hz: 57 behind to 210 ahead; 128 there
 };
 
 class Aic8800Rx {
@@ -52,7 +56,8 @@ public:
     uint32_t tuned = 0, refused = 0;             // of hop_now(): done, and not (tune_error says why of the last)
     uint32_t tune_error = 0;                     // 1: no frequency for it, 2: the chip's MAC did not come to rest in 1 ms (nothing changed)
     double idle_us = 0, tuned_us = 0, tune_us = 0; // the last one: until the MAC rested, until tuned, until it was back
-    uint32_t placed = 0, waited = 0; // tunes in place, and those of them that waited for a Wi-Fi frame (timed to 3 us only)
+    uint32_t placed = 0, waited = 0; // tunes in place, and those of them that waited for a Wi-Fi frame (timed to 3 us only:
+                                     // each leaves up to 62 samples in the count, and counts as 16 tunes towards `renew`)
     uint32_t stretches = 0;          // runs of tunes in place, each ended by a new start of the recorder or by the stream's
     int off_sum = 0, off_min = 0, off_max = 0; // end: how far the recorder was from the chip's count at those ends, in samples
     double off_rms = 0;              // (as `ring`: with what a stop takes), summed, the least and the most, rms around the mean

@@ -553,11 +553,14 @@ them, 45 to 47 C, the processor's clock on "ondemand"):
   - after `Aic8800Config::renew` tunes in place (256) the next one is done by a new start (its 0.6 ms of hole once in 2 s at
     125 tunes a second);
   - the part of 256 samples before the one the recorder stood in is left out too (the hole is 154 to 179 us in the emulator,
-    141 to 166 before), so up to 10 us off the blocks on both sides of a tune are still what they say;
-  - a half of the ring is taken 25 us after its end by the count, so up to 25 us off it is whole. Beyond that its end is old
-    samples again;
+    141 to 166 before), so with the recorder up to 200 samples ahead of the count or 256 behind it the blocks on both
+    sides of a tune are still what they say;
+  - a half of the ring is taken 512 samples (25.6 us) after its end by the count, so with the recorder up to 512 behind it
+    is whole. Beyond that its end is old samples again. Ahead does no harm there;
+  - (what lies between these, and what it does: "Where the limits are", below);
   - a tune that had to wait for a Wi-Fi frame is timed to some 3 us only (the program looks every 5.7 us while it packs
-    then, and takes the middle: 19 samples off rms, 57 at worst, by the second reader's runs): it counts as 16 towards the
+    then, and takes the middle: 19 samples off rms, 57 at worst, by the second reader's runs; with fpvNOW on the board 36
+  rms, up to 62, as every look is 6.2 us from the last while the program packs): it counts as 16 towards the
     next new start.
   Where the recorder really was is read at every new start after tunes in place and at the stream's end, when it is
   stopped (`off()`), and the program keeps how far that was from its count: how often, the sum, the squares, the least and
@@ -644,7 +647,36 @@ them, 45 to 47 C, the processor's clock on "ondemand"):
 
   In place: hole 0.17 ms in the middle, 2 to 10 of 700 to 2400 tunes a run not done, none of some 44000 packet counters out of
   time. But at the ends of the stretches the recorder was up to 124 samples from the count at 150 Hz, 160 at 250 and 210 at 500, always
-  on the plus side (162 taken off): more than the 200 the program allows for. So `renew` 256 is too long at 500 Hz; fpvNOW asks for 128.
+  on the plus side (162 taken off): more than the 200 up to which the parts left out at a tune are surely the right ones. fpvNOW asks
+  for `renew` 128 (two runs at 500 Hz: 57 behind to 170 ahead).
+- **Where the limits are** (`firmware/hop_test.py`, the program as it ran on the board: two tunes in place, the first sets the
+  recorder off the count, the second is looked at; and read from `look()` and `run()`). The numbers of all samples are
+  off by as much as the recorder is off, whatever else:
+
+  | the recorder | what the packets about the tune hold | emulator |
+  |---|---|---|
+  | up to 200 ahead of the count | what they say: 3400 samples (170 us) missing between the two frequencies, 2633 of them the standstill | 0, 150: so |
+  | 200 to 456 ahead | the same, or the block after the hole begins with samples of the old frequency (numbered 131 us late), by where in a part of 256 the recorder stopped: from 200 on in the worst place, from 456 on in every one; as many as it is beyond | 201, 300: none (this tune's place gives 304); 456: 152; 600: 296 |
+  | up to 256 behind | what they say | 100, 256: so |
+  | 256 to 512 behind | the same, or the block before the hole ends with samples of the new frequency (numbered 131 us early), likewise | 300: none (473 here); 500: 27 |
+  | more than 512 behind | that, and **old samples**: the end of every half of the ring from then on is what the round before left there, as many as it is beyond 512 | 520: 47 of the new frequency before the hole, 8 old ones at each half's end; 700: 227, and 188 at each (4152 in 45 ms) |
+
+  Nothing is out of order and nothing is there twice until the recorder is 512 behind; before that it is some samples of the
+  one frequency on the other's side of the hole, in what is the radio's silence for ExpressLRS. So 200 is where the blocks
+  begin to differ from what they say, not where samples go wrong; the line that matters is 512 behind, and everything measured
+  lies ahead (57 behind at the most).
+- How likely the lines are, by count (not measured): an hour at 500 Hz, 125 tunes a second, each tune +0.4 samples and a
+  sample or two either way, one that waited for a frame +20 and up to 62 either way, `renew` 128, 2000 such hours. With the
+  waits seen (3.7 % of the tunes): never more than 188 behind; more than 200 ahead at 0.8 % of the tunes (3700 an hour),
+  more than 304 at 42 an hour, more than 456 in 1 hour of 500. With three times the waits (11 %): never more than 233
+  behind; more than 200 ahead at 3.9 % of the tunes, more than 456 in one hour of three (one tune in two hours). With
+  `renew` 256 and the waits seen: more than 456 ahead at 92 tunes an hour, 249 behind at the most. 512 behind was in none.
+  The +20 for a wait and the +0.4 for a tune are two readings of the same numbers and are both put in, which is the worse
+  case for "ahead" and the better one for "behind". With neither, the spread of the waits alone: 322 behind at the most
+  in 2000 hours with the waits seen, 388 with three times as many; 512 in none.
+- The mend, should more room be needed: to look at the MAC's state every quarter part (1.3 us) while a tune waits for a
+  frame, where the program now looks every 6.2 us: some 8 lines in the packing loop, a wait then timed to 15 samples where it
+  is 62, and a new round on the board. Not done: it wins no packet today.
 - **The line at 2450.183 MHz is the board's own HDMI output**: 33 x 74.25 MHz, the pixel clock of 1280x720 at 60 Hz, with side lines at
   the line rate, 45 kHz. 45 dB over the floor; 1 to 2 dB with the output off or the cable out. At 1920x1080 and 100 Hz none was seen.
 

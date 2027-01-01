@@ -273,6 +273,58 @@ def samples(p):  # a packet's samples: the number of its first one, whether all 
     return 0, False, []
 
 
+def each(p):  # a packet's samples, also where they do not follow each other: each one's number (None: not to be told) and mark
+    n = p["parts"] * 64
+    w = struct.unpack(f"<{n}I", p["raw"][:4 * n])
+    b = [(x >> (28, 20, 24, 16)[j] & 15) << 4 | x >> (12, 4, 8, 0)[j] & 15 for x in w for j in range(4)]
+    out = [(None, 0)] * len(b)
+    for skip in range(4):
+        g = [(b[i] | b[i + 1] << 8 | b[i + 2] << 16, b[i + 3]) for i in range(skip, len(b) - 3, 4)]
+        j = 0
+        while j < len(g):  # fours that count on, eight or more of them: the recorder's (two can do so by chance, out of step)
+            e = j
+            while e + 1 < len(g) and g[e + 1][0] == g[e][0] + 1:
+                e += 1
+            if e - j >= 7:
+                for m in range(j, e + 1):
+                    for i in range(4):
+                        out[skip + 4 * m + i] = (4 * g[m][0] + i, g[m][1])
+            j = e + 1
+    return out
+
+
+def edge(x, c):
+    """Two tunes in place, the recorder x samples ahead of the program's count at the second one (behind: under 0): what the
+    packets about that tune hold. (old samples: delivered before; samples that cannot be told, which under 32 old ones in a
+    row are; samples of the old frequency in the packets after the hole; of the new one in those before it; the time that
+    is missing between the two frequencies, in samples; how far the numbers of the other samples are off)"""
+    if c.skipped:
+        return None
+    seen, old, dark, early, late, last, first, off, far = -1, 0, 0, 0, 0, -1, None, None, 0
+    for p in c.packets:
+        s = each(p)
+        if off is None:
+            off = p["chunk"] * 256 + p["sub"] - s[0][0]
+        for i, (k, f) in enumerate(s):
+            if k is None:
+                dark += p["tuned"] >= 1
+                continue
+            e = f & 0x7f
+            if p["tuned"] >= 1 and k < seen - 8:
+                old += 1
+            elif p["tuned"] >= 1 and e == p["tuned"] and abs(p["chunk"] * 256 + p["sub"] + i - k - off) > abs(far):
+                far = p["chunk"] * 256 + p["sub"] + i - k - off
+            early += p["tuned"] == 1 and e == 2
+            late += p["tuned"] == 2 and e == 1
+            last = max(last, k) if e == 1 else last
+            first = k if first is None and e == 2 else first
+            seen = max(seen, k)
+    r = (old, dark, late, early, first - last - 1, far)
+    print(f"     the recorder {abs(x)} samples {'ahead of' if x >= 0 else 'behind'} the count at a tune: {old} old samples, {dark} not to be told; {late} of the old frequency"
+          f" after the hole, {early} of the new one before it; {r[4]} samples of time missing between the two; the numbers of the rest off by {far}")
+    return r
+
+
 def check(name, c, tuned, refused=0, slip=False, whole=True, tol=1, starts=1, quiet=False):
     """tuned: tunes that are to be done; None: some are refused, how many is not known, but none is done wrongly.
     whole: each tune leaves one gap and there is no other, and the recorder started `starts` times. slip: the recorder is not
@@ -400,6 +452,20 @@ if not c.skipped:
     print(f"{'ok  ' if bad else 'FAIL'} 3 us longer each, 48 us behind: old samples get into a half, and the check {'says so' if bad else 'does not see it'}")
     ok &= bad
 ok &= check("the same, a new start after every 3", Chip(tunes=every(16, 4.1), ahead=12, ms=80, pause=lambda: 3, renew=3).run(), 16, whole=False, tol=3 * 70)
+# Where the limits are, with the recorder set off from the count by the first of two tunes (FINDINGS.md has the table). The
+# parts left out at a tune are the right ones up to 200 samples ahead and 256 behind, and further by where in a part the
+# recorder stops (here: 304 and 473); beyond, samples of the one frequency stand on the other's side of the hole. Old samples
+# come only when it is more than LATER (512 samples) behind: the end of every half of the ring from then on. (Some 50 samples
+# of a stream cannot be told at the packets' ends; under 32 old ones in a row cannot either.)
+print("the recorder off the count at a tune (the first of two sets it off, the second is looked at):")
+for x in (0, 150, 201, 300, 456, 600, -100, -256, -300, -500, -520, -700):
+    it = iter((-x / 20.0, 0.0, 0.0))
+    r = edge(x, Chip(tunes=[(5, 2405, "at", 20), (13.1, 2475, "at", 20)], ms=45, pause=lambda: next(it)).run())
+    if r:
+        old, dark, late, early, hole, far = r
+        good = (old + dark > 100) == (x < -512) and (late == 0 or x > 200) and (early == 0 or x < -256) and (late > 0 or x < 456) and (early > 0 or x > -512) and abs(far - x) <= 4
+        print(f"{'ok  ' if good else 'FAIL'} {'as' if good else 'NOT as'} the limits say")
+        ok &= good
 # 125 tunes a second for 60 s is hours here. What adds up is a sum, so by count: how far the recorder is from where the program
 # has it at worst, with the standstill off by up to 1 us each time, over 200 such streams
 if PART[0] == 0:
