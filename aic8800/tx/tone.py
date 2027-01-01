@@ -8,7 +8,7 @@
 #     --strong          with --output: bit 6, by wirenboard some 19 dB more. Not tried here
 #     --fast            the recorder at 40 MS/s, not 20
 #     --tap FILE        what the recorder heard inside the chip: 4096 samples, int16 I Q
-#     --long            the wave is @FILE of wifi.py, 24576 words at most: sent once, 9 cycles a word (0.92 ms). With --tap, for up to 8000 words:
+#     --long            the wave is @FILE of wifi.py, 24576 words at most: sent once, 9 cycles a word (0.92 ms). With --tap, for up to 2000 words:
 #                       what the recorder heard, 40 MS/s, from before its start to after its end
 #     --place 1 or 2    with --long: on another place of the transmitter's clock, to try it (TX.md, "The jumps of the phase")
 #     --repeat N        with --long: N times (600 at most), one every 102.4 ms, as an access point's beacons
@@ -18,7 +18,7 @@ import argparse, fcntl, json, os, struct, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import waves
 
-CODE, RES, WORDS, PAR, MAGIC, RING_END = 0x171000, 0x174000, 0x174600, 0x174800, 0x174FF0, 0x120000
+CODE, RES, WORDS, PAR, MAGIC, RING_END, HEARD = 0x171000, 0x174000, 0x174600, 0x174800, 0x174FF0, 0x120000, 0x172000
 VERSION, HOOK, ORIG, FILTER, SYNTH = 0x12001C, 0x152984, 0x152519, 0x40320060, 0x40342010
 TAP = 0x110000  # the ring's second half: the firmware writes into the first soon after a run
 CALL = 0xC0046101
@@ -64,7 +64,7 @@ def run(chip, code, want_mhz, words, period=240, turns=0, cycles=480000, rate=0x
     keep = chip.read(FILTER, 1)[0]
     chip.write(FILTER, 0)  # no Wi-Fi frames, which would land in the ring
     try:
-        at = RING_END - 4 * len(words) if once else WORDS
+        at = HEARD if once == 2 else RING_END - 4 * len(words) if once else WORDS
         chip.write(at, *words)
         if chip.read(at, len(words)) != tuple(words):
             sys.exit("the waveform did not arrive whole in the chip")
@@ -108,8 +108,8 @@ def main():
         words = struct.unpack("<%dI" % (len(b) // 4), b[: len(b) // 4 * 4])
         if a.period != 240 or a.turns or not 1 <= a.repeat <= 600 or len(words) < 2:
             sys.exit("--long goes with --output, --tap, --place and --repeat (1 to 600) only")
-        if a.tap and len(words) > 8000:
-            sys.exit("--tap: 8000 words at most")
+        if a.tap and len(words) > 2000:
+            sys.exit("--tap: 2000 words at most")
     else:
         words = waves.words(a.wave)
     if not 1 <= len(words) <= (24576 if a.long else 128) or a.repeat != 1 and not a.long:

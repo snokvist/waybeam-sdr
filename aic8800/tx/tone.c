@@ -10,18 +10,19 @@
 // PERIOD: cycles from one word to the next, by the clock; 0: as fast as it goes. TURNS, if not 0: so many turns of a delay loop between
 // them instead, which is more even. CYCLES: how long. RATE: the recorder's, as in stream.c. OUTPUT: 0, the output stage is not
 // touched; else its low byte. ONCE: 1, the long one, as fast as it goes (9 cycles a word), each word on a good place
-// of the transmitter's clock; 2: with the recorder, for up to 8000 words. SUM: its words' sum, or it is not sent. PLACE: 0, or 1 and 2 to try the others
+// of the transmitter's clock; 2: with the recorder, for up to 2000 words. SUM: its words' sum, or it is not sent. PLACE: 0, or 1 and 2 to try the others
 enum { P_COUNT, P_PERIOD, P_TURNS, P_CYCLES, P_RATE, P_OUTPUT, P_ONCE, P_SUM, P_PLACE };
 enum { R_DONE, R_STATE, R_CYCLES, R_END, R_WRITES, R_LATE, R_OUT0, R_OUT1, R_BACK, R_MARK, R_N = 16 };
 #define MAX_WORDS 128
 #define MAX_LONG 24576 // 0.92 ms
-#define MAX_HEARD 8000
+#define MAX_HEARD 2000
+#define HEARD ((v32 *)0x172000) // or here, with the recorder: while it runs, a read of its ring gives what was read last
 #define MAX_CYCLES 480000
 #define MAX_WAIT 48000 // the time is looked at once a word, or with TURNS once a round of the waveform: neither may last longer
 #define MAX_STEP 13 // of the gain: 14 and 15 are said to be broken
 
 #ifndef BURST_LEAD
-#define BURST_LEAD (LEAD - 5) // (points() loads four words first)
+#define BURST_LEAD 36 // as LEAD: with 34 to 38 the first is on its cycle (measured)
 #endif
 // N words from P on, the first at the cycle DUE, the others 9 cycles apart: as fast as the register takes them, and a multiple of 3, so that all have its place
 static __attribute__((noinline)) void burst(const v32 *p, u32 n, u32 due) {
@@ -42,10 +43,11 @@ static void run(void) {
   if (!count || count > (once == 2 ? MAX_HEARD : once ? MAX_LONG : MAX_WORDS) || once > 2 || (once && count < 2) || place > 2 || cycles > MAX_CYCLES || period > MAX_WAIT || turns > MAX_WAIT || (!once && count * (3 * turns + 9) > MAX_WAIT) ||
       (output && ((output & 63) > MAX_STEP || (output & ~0x7fu) != 0x80)))
     return;
+  v32 *const words = once == 2 ? HEARD : LONG(count);
   if (once) {
     u32 sum = 0;
     for (i = 0; i < count; i++)
-      sum += LONG(count)[i];
+      sum += words[i];
     if (sum != PAR[P_SUM])
       return;
   }
@@ -59,7 +61,7 @@ static void run(void) {
   if (STATE & 15)
     RES[R_DONE] = 0x1d1e; // the MAC did not come to rest: nothing is changed
   else {
-    for (i = 0; i < 32768 - (once ? count : 0) && once != 1; i++)
+    for (i = 0; i < 32768 && once != 1; i++)
       RING[i] = 0xdeadbeef;
     const u32 was = *tone;
     for (i = 0; i < NSET; i++) {
@@ -92,6 +94,8 @@ static void run(void) {
       R(OUT) = (out & ~0xffu) | 0x700000 | output;
       wait_us(20);
     }
+    if (once == 2 && !output)
+      *tone = ON | 1000u << 12 | 0x100; // (with no tone at its start the recorder hears nothing later either)
     if (once != 1)
       CTL = 0x301 | rate;
     if (once == 2)
@@ -102,7 +106,7 @@ static void run(void) {
         u32 due = NOW + 300;
         while ((due - found) % 3 != place)
           due++;
-        burst(LONG(count), count, due);
+        burst(words, count, due);
         n = count;
       }
     } else if (turns) {

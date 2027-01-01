@@ -21,7 +21,7 @@ CODE, RES, WORDS, PAR, ARG, BACK, ORIG = 0x171000, 0x174000, 0x174600, 0x174800,
 RING_END, SYSTICK, LIVE = 0x120000, 0xE000E018, 0x40342238
 TONE, OUT, STATE, CY, US, END = 0x4034206C, 0x40344088, 0x40320038, 0x4032011C, 0x40320120, 0x40342228
 JUMP = int(next(l for l in subprocess.run(["nm", os.path.join(here, "build", "tone.elf")], capture_output=True, text=True).stdout.splitlines() if l.endswith(" burst_jump")).split()[0], 16)
-ENTRY = 22  # cycles that the way into burst() takes longer than a cycle an instruction: with 20 to 24 the first word is in its place
+ENTRY = 27  # cycles that the way into burst() takes longer than a cycle an instruction: with 24 to 30 the first word is in its place
 TICK = 12  # cycles that pass with each look at a clock
 
 
@@ -38,7 +38,7 @@ def run(words, par, rests=True, flip=0, clock=0):  # CLOCK: the bad place agains
     u.mem_write(ORIG, b"\x70\x47")
     par = (*par, 0, 0, 0)[:9]
     u.mem_write(SYSTICK - 4, struct.pack("<I", 0x1387F))
-    u.mem_write(RING_END - 4 * len(words) if par[6] else WORDS, struct.pack("<%dI" % len(words), *words))
+    u.mem_write(0x172000 if par[6] == 2 else RING_END - 4 * len(words) if par[6] else WORDS, struct.pack("<%dI" % len(words), *words))
     u.mem_write(PAR, struct.pack("<9I", *par))
     u.mem_write(ARG, struct.pack("<I", 0x174FF0))
     now, looks = [1000], [0]
@@ -127,12 +127,12 @@ def main():
                   and not any(at == 0x40342004 and v & 0x300 for _, at, v in log[o[0] :]))
     starts = [(sent(run(w2, (4500, 0, 0, 480000, 0x40, 0, 1, total, p), clock=c)[1])[0][0] - c - p) % 3 for c in (0, 1, 2) for p in (0, 1, 2)]
     good &= check("   on the place asked for, wherever the transmitter's clock is", len(set(starts)) == 1)
-    r, log, same, state = run(w2, (4500, 0, 0, 480000, 0x40, 0, 2, total))
-    good &= check("   with the recorder: the same, and it runs meanwhile", r[0] == 0x600D and same and [v for _, v in sent(log)] == w2 and [v for _, at, v in log if at == 0x40342004] == [0x341, 0x349, 0, 0x341, 0x349, 0])
+    r, log, same, state = run(w2[:2000], (2000, 0, 0, 480000, 0x40, 0, 2, sum(w2[:2000]) & 0xFFFFFFFF))
+    good &= check("   with the recorder: the same, and it runs meanwhile", r[0] == 0x600D and same and [v for _, v in sent(log)][1:] == w2[:2000] and [v for _, at, v in log if at == 0x40342004] == [0x341, 0x349, 0, 0x341, 0x349, 0])
     r, log, same, state = run(w2, (4500, 0, 0, 480000, 0x40, 0x81, 1, total), clock=3)
     good &= check("   its clock not found: nothing sent, the output stage not touched, all put back", r[0] == 0x1D1F and same and state == 3 and not any(at == OUT and v != 0x01000000 for _, at, v in log) and not sent(log))
     for name, par in (("a long one that did not arrive whole", (4500, 0, 0, 480000, 0x60, 0x81, 1, total ^ 1)), ("a long one of over 24576 words", (24577, 0, 0, 480000, 0x60, 0x81, 1, total)), ("129 words that are not a long one", (129, 0, 0, 480000, 0x60, 0x81, 0, total)),
-                      ("a long one of one word", (1, 0, 0, 480000, 0x60, 0x81, 1, w2[-1])), ("a fourth place", (4500, 0, 0, 480000, 0x60, 0x81, 1, total, 3)), ("over 8000 words with the recorder", (8001, 0, 0, 480000, 0x40, 0, 2, total))):
+                      ("a long one of one word", (1, 0, 0, 480000, 0x60, 0x81, 1, w2[-1])), ("a fourth place", (4500, 0, 0, 480000, 0x60, 0x81, 1, total, 3)), ("over 2000 words with the recorder", (2001, 0, 0, 480000, 0x40, 0, 2, total))):
         r, log, same, _ = run(w2, par)
         good &= check("refused: " + name, r[0] == 0 and not log)
     r, log, same, _ = run(w, (1, 240, 0, 480000, 0x60, 0x81), rests=False)
