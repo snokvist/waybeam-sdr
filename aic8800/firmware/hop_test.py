@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# Offline check of stream.c as a whole: its machine code in an emulator (Python's unicorn: pip install unicorn) with a model of
+# what it talks to: the clock, the recorder and its ring, the SDIO part with a host that fetches packets and writes digits, the
+# MAC's state and the firmware's phy_set_channel (which here only takes its time). The recorder writes each sample's own number
+# into the ring, and whether it was taken while the chip tuned, so that a packet shows which samples it has.
+# It checks what the program does and when, in the model's time. It cannot check the chip: what a tune does to a recorder that
+# runs is the board's to show (FINDINGS.md, "Tunes at a sample").
+#   hop_test.py [stream.elf]      (without: builds stream.c with build.sh, which then also writes src/aic8800_fw.h anew)
+import bisect, os, struct, subprocess, sys, tempfile
+
+try:
+    from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_BLOCK, UC_HOOK_CODE, UC_HOOK_MEM_READ
+    from unicorn.arm_const import UC_CPU_ARM_CORTEX_M4, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_SP, UC_ARM_REG_LR
+except ImportError:
+    print("hop_test: no unicorn here (pip install unicorn): not checked")
+    sys.exit(77)
+
+here = os.path.dirname(os.path.abspath(__file__))
+C = os.environ.get("CROSS", "arm-linux-gnueabihf-")
+tmp = tempfile.mkdtemp()
+elf = sys.argv[1] if len(sys.argv) > 1 else os.path.join(tmp, "stream.elf")
+if len(sys.argv) < 2:
+    subprocess.run([os.path.join(here, "build.sh")], check=True, env=dict(os.environ, KEEP=elf), stdout=subprocess.DEVNULL)
+subprocess.run([C + "objcopy", "-O", "binary", elf, os.path.join(tmp, "bin")], check=True)
+code = open(os.path.join(tmp, "bin"), "rb").read()
+sym = {l.split()[2]: int(l.split()[0], 16) for l in subprocess.run([C + "nm", elf], check=True, capture_output=True, text=True).stdout.splitlines() if len(l.split()) == 3}
+
+US = 240  # cycles of the chip's counter in a microsecond
+RES, PAR, ID, ARG, MAGIC, BACK = 0x174000, 0x174800, 0x1748fc, 0x174f00, 0x174ff0, 0x300000
+PHY, GAIN, ORIG = 0x12321c, 0x1237dc, 0x152518
+H = dict(number=1, chunk=2, id=3, whole=4, cycles=5, mhz=6, tuned=7, gain=8, parts=9, age=10, sub=11)
+LEVEL = [((0x60 + 4 * v) ^ 0x80) << 4 for v in range(16)]  # a 12-bit sample that pack() turns into the 4 bits v (pack_test.py)
+
+
+class Chip:
+    """One stream. fast: 40 MS/s; place, parts: PAR's; tunes: what the host asks for, (ms after the first packet, MHz, how:
+    'at' its sample `ahead` ms later, or 'now'); gap: us between two digits; rest: us the MAC takes to come to rest, per tune;
+    pause: the recorder stands still while the chip tunes (a chip that did that would be found by what the program says at its end)."""
+
+    def __init__(self, fast=False, place=1, parts=0, tunes=(), ahead=20, gap=300, rest=(), pause=False, ms=60, fetch=480):
+        self.tps = 6 if fast else 12  # cycles a sample
+        self.fp = 0  # time, in 1/256 cycle
+        self.mu = mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+        mu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M4)
+        for at, size in ((0x100000, 0x100000), (0x20000000, 0x10000), (BACK, 0x1000)):
+            mu.mem_map(at, size)
+        mu.mmio_map(0x40000000, 0x600000, self.rd, None, self.wr, None)
+        mu.mem_write(sym["entry"] & ~1, code)
+        for a in (PHY, GAIN, ORIG):
+            mu.mem_write(a, b"\x70\x47")  # bx lr
+        mu.hook_add(UC_HOOK_BLOCK, self.block)
+        mu.hook_add(UC_HOOK_CODE, self.phy, begin=PHY, end=PHY)
+        mu.hook_add(UC_HOOK_CODE, lambda *a: self.spend(5 * US), begin=GAIN, end=GAIN)
+        mu.hook_add(UC_HOOK_MEM_READ, self.ring_read, begin=0x100000, end=0x11ffff)
+        par = [0xffffffff, 0xffffffff, 0xf10010, 0x40 if fast else 0x60, 16384 * self.tps, 0, 0, 2440, 255, parts, place]
+        mu.mem_write(PAR, struct.pack("<11I", *par))
+        mu.mem_write(ID, struct.pack("<I", 0x1d))
+        mu.mem_write(ARG, struct.pack("<I", MAGIC))
+        self.reg = {0x40320038: 3}
+        # the recorder
+        self.on, self.own, self.t0, self.n0, self.made, self.busy, self.last, self.stolen, self.denied = False, 0, 0, 0, 0, 0, 0, 0, 0
+        self.tuning = []  # (from, to) in cycles; a sample in one of them is marked
+        self.epoch = [(0, 0)]  # (from cycle, tunes done)
+        self.mhz = [2440]  # after each tune
+        self.pause, self.paused = pause, 0
+        # the MAC
+        self.mac, self.mac_to, self.mac_at, self.rest, self.rests = 3, 3, 0, list(rest), []
+        # the host
+        self.offer, self.taken, self.fetch, self.packets, self.message = None, False, fetch, [], False
+        self.bits, self.digits, self.gap, self.ahead = 0, [], gap, ahead
+        self.plan, self.asked, self.end = sorted(tunes), [], ms * 1000 * US
+        self.first = None
+
+    # --- time
+    def now(self):
+        return self.fp >> 8
+
+    def block(self, mu, address, size, _):
+        self.fp += size * 90  # 0.352 cycles a byte: pack()'s loop then takes the 38 cycles for 8 samples that it takes on the chip
+
+    def spend(self, cycles):
+        self.fp += cycles << 8
+
+    # --- the recorder: what it has written so far goes into the ring when somebody could look
+    def word(self, n, t):
+        k = n >> 2
+        i = bisect.bisect_right(self.tuning, (t, 1 << 62)) - 1
+        flag = (bisect.bisect_right(self.epoch, (t, 1 << 30)) - 1) & 0x7f | (0x80 if i >= 0 and t < self.tuning[i][1] else 0)
+        v = (k & 0xff, k >> 8 & 0xff, k >> 16 & 0xff, flag)[n & 3]
+        return LEVEL[v >> 4] << 20 | LEVEL[v & 15] << 4
+
+    def record(self):
+        if not self.on:
+            return
+        upto = (self.now() - self.t0 - self.paused) // self.tps
+        while self.made < upto:
+            at = self.made % 32768
+            n = min(upto - self.made, 16384 - at % 16384)
+            if self.own >> (at >> 14) & 1:
+                words = [self.word(self.n0 + self.made + j, self.t0 + (self.made + j) * self.tps) for j in range(n)]
+                self.mu.mem_write(0x100000 + 4 * at, struct.pack(f"<{n}I", *words))
+            else:
+                self.denied += n
+            self.made += n
+        self.last = (self.made - 1) % 32768
+
+    def ctl(self, v):
+        self.record()
+        if v & 8 or not v & 1:
+            if self.on and v & 8:
+                self.busy = self.now() + 20 * US
+            self.on = False
+        elif not self.on:  # from the ring's start; its samples are numbered by the time since the very first start
+            self.on, self.t0, self.made, self.paused = True, self.now(), 0, 0
+            if self.first is None:
+                self.first = self.t0
+            self.n0 = -(-(self.t0 - self.first) // self.tps)
+            self.t0 = self.first + self.n0 * self.tps
+        self.own = v >> 8 & 3
+
+    def ring_read(self, mu, access, address, size, value, _):
+        if self.on and self.own >> (address - 0x100000 >> 16) & 1:
+            self.stolen += 1
+
+    # --- the firmware's phy_set_channel: 0.13 ms at 2.4 GHz, 0.15 at 5 (measured on the chip: FINDINGS)
+    def phy(self, mu, address, size, _):
+        mhz = struct.unpack("<H", mu.mem_read(mu.reg_read(UC_ARM_REG_R0) + 2, 2))[0]
+        if self.mac:
+            self.errors.append("phy_set_channel with the MAC not at rest")
+        self.record()
+        t = self.now()
+        self.spend((130 if mhz < 4000 else 150) * US)
+        self.tuning.append((t, self.now()))
+        self.epoch.append((self.now(), len(self.mhz)))
+        self.mhz.append(mhz)
+        if self.pause and self.on:
+            self.paused += self.now() - t
+
+    # --- registers
+    def rd(self, mu, off, size, _):
+        a, t = 0x40000000 + off, self.now()
+        if a == 0x4032011c:
+            return t & 0xffffffff
+        if a == 0x40320120:
+            return t // US & 0xffffffff
+        if a == 0x40320038:
+            if self.mac != self.mac_to and t >= self.mac_at:
+                self.mac = self.mac_to
+            return self.mac | self.mac_to << 4
+        if a == 0x40342228:
+            return self.last | (t < self.busy) << 31
+        if a == 0x4024001c:
+            return self.host(t)
+        if a == 0x40240120:
+            while self.digits and self.digits[0][0] <= t:
+                self.bits |= self.digits.pop(0)[1]
+            return self.bits
+        if a == 0x4033b200:
+            return 50
+        return self.reg.get(a, 0)
+
+    def wr(self, mu, off, size, v, _):
+        a, t = 0x40000000 + off, self.now()
+        if a == 0x40342004:
+            self.ctl(v)
+        elif a == 0x40320038:
+            self.mac_to = v >> 4 & 15
+            if self.mac_to != self.mac:
+                us = 1
+                if not self.mac_to:
+                    us = self.rest.pop(0) if self.rest else 1
+                    self.rests.append(t)
+                self.mac_at = t + us * US
+        elif a == 0x40240120:
+            self.bits &= ~v
+        elif a == 0x40240018:
+            if v & 0x800:
+                self.taken = False
+        elif a == 0x4024016c:  # a packet for the host: it has it `fetch` us later (asked for, read, 61 blocks in 355 us)
+            d = struct.unpack("<3I", mu.mem_read(self.reg[0x40240168], 12))
+            self.offer = (t + self.fetch * US * (d[2] & 0xffff) // 31232, d[0], d[2] & 0xffff, t)
+        else:
+            self.reg[a] = v
+
+    # --- the host: takes the packet it was offered, and says when to tune
+    def host(self, t):
+        if self.offer and t >= self.offer[0]:
+            at, addr, size, offered = self.offer
+            raw = bytes(self.mu.mem_read(addr, size))
+            h = struct.unpack("<16I", raw[:64])
+            self.packets.append(dict(at=at, offered=offered, raw=raw[64:], size=size, **{k: h[i] for k, i in H.items()}))
+            self.offer, self.taken = None, True
+            if len(self.packets) == 1:
+                self.began = at
+            ms = (at - self.began) / US / 1000
+            while self.plan and self.plan[0][0] <= ms:
+                _, mhz, how, *ahead = self.plan.pop(0)
+                start = max(at + 100 * US, self.digits[-1][0] + self.gap * US if self.digits else 0)
+                if how == "now":
+                    digits = base6(mhz, 5)
+                else:  # so many ms after the end of the packet it has just got
+                    place = h[H["chunk"]] + h[H["parts"]] + int((ahead or [self.ahead])[0] * 1000 * US) // (256 * self.tps) if how != "past" else h[H["chunk"]] - 2000
+                    digits = base6(place & 0x7fff, 6) + base6(mhz, 5)
+                    self.asked.append((place, mhz))
+                digits = [-sum(d - 1 for d in digits) % 6 + 1] + digits
+                if how == "lose":  # one digit does not arrive
+                    digits = digits[:3] + digits[4:]
+                for i, d in enumerate(digits + [7]):
+                    self.digits.append((start + i * self.gap * US, (d & 6) << 1 | d & 1))
+            if at - self.began >= self.end:
+                self.message = True
+        return (0x800 if self.taken else 0) | (0x100 if self.message else 0)
+
+    def run(self):
+        self.errors = []
+        mu = self.mu
+        for r, v in ((UC_ARM_REG_R0, 0), (UC_ARM_REG_R1, ARG), (UC_ARM_REG_SP, 0x20010000), (UC_ARM_REG_LR, BACK | 1)):
+            mu.reg_write(r, v)
+        mu.emu_start(sym["entry"] | 1, BACK)
+        self.res = struct.unpack("<32I", mu.mem_read(RES, 128))
+        return self
+
+
+def base6(v, n):
+    return [v // 6 ** (n - 1 - i) % 6 + 1 for i in range(n)]
+
+
+def samples(p):  # a packet's samples: the number of its first one, whether all follow each other, and the marks of each four
+    n = p["parts"] * 64
+    w = struct.unpack(f"<{n}I", p["raw"][:4 * n])
+    b = [(x >> (28, 20, 24, 16)[j] & 15) << 4 | x >> (12, 4, 8, 0)[j] & 15 for x in w for j in range(4)]
+    for skip in range(4):  # (the recorder's fours need not begin where a packet does)
+        g = [(b[i] | b[i + 1] << 8 | b[i + 2] << 16, b[i + 3]) for i in range(skip, len(b) - 3, 4)]
+        if all(g[i + 1][0] == g[i][0] + 1 for i in range(len(g) - 1)):
+            return 4 * g[0][0] - skip, True, [f for _, f in g]
+    return 0, False, []
+
+
+def check(name, c, tuned, refused=0, slip=False, whole=True):
+    """tuned: tunes that are to be done; None: some are refused, how many is not known, but none is done wrongly.
+    whole: each tune leaves one gap and there is no other. slip: the recorder is not where the clock says, and only that is looked at."""
+    r, tps, bad = c.res, c.tps, list(c.errors)
+    if r[0] != 0x600d or r[9] != 2:
+        bad.append(f"ended with {r[0]:#x}, why {r[9]}")
+    if c.mac_to != 3:
+        bad.append("the MAC is left at rest")
+    if tuned is None:
+        tuned, refused = r[11] & 0xffff, r[11] >> 16
+        if not refused or tuned >= len(c.asked) or any(m not in (2405, 2475) for m in c.mhz[1:]):
+            bad.append("no tune was refused, or one went elsewhere than asked")
+    if (r[11] & 0xffff, r[11] >> 16, r[4], r[3]) != (tuned, refused, 0, 0):
+        bad.append(f"tuned {r[11] & 0xffff}, refused {r[11] >> 16}, late {r[4]}, dropped {r[3]}: expected {tuned}, {refused}, 0, 0")
+    if c.stolen or c.denied:
+        bad.append(f"{c.stolen} words read from a half that was the recorder's, {c.denied} samples the recorder could not write")
+    off, run, sub, gaps, holes, ages, delays, marked, wrong_mhz, nxt, starts = None, None, None, 0, [], [], [], 0, 0, None, 0
+    for p in c.packets:
+        first, follow, marks = samples(p)
+        gap = p["chunk"] != nxt
+        if gap and nxt is not None:
+            gaps += 1
+            holes.append(((p["chunk"] - nxt) * 256 * tps / US, p["tuned"], nxt, p["chunk"]))
+        if not follow:
+            bad.append(f"packet {p['number']}: its samples do not follow each other")
+        o = p["chunk"] * 256 + p["sub"] - first  # the number it says, against the one its first sample has
+        if off is None:
+            off = o
+        if gap and (o != run or p["sub"] != sub):  # (a new start of the recorder: it begins within a sample of where the clock says)
+            run, sub = o, p["sub"]
+            starts += 1
+        if o != run or abs(o - off) > 1:
+            bad.append(f"packet {p['number']}: its samples are {o - off} from where its number says")
+        marked += sum(f >> 7 for f in marks)
+        wrong_mhz += sum(c.mhz[f & 0x7f] != p["mhz"] for f in marks)
+        nxt = p["chunk"] + p["parts"]
+        ages.append(p["age"] / US)
+        taken = c.first + first * tps  # when its first sample was taken; its last
+        delays.append(((p["at"] - taken) / US, (p["at"] - taken - p["parts"] * 256 * tps) / US))
+    if marked or wrong_mhz:
+        bad.append(f"{marked} groups of samples taken while the chip tuned, {wrong_mhz} from another frequency than their packet says")
+    if whole and (gaps != tuned or starts != 1):
+        bad.append(f"{gaps} gaps and {starts} starts of the recorder, expected {tuned} and 1")
+    # when each tune began, against the place that was asked for
+    errs = []
+    if c.asked and len(c.tuning) == len(c.asked) == len(c.rests) and off is not None:
+        first = c.packets[0]
+        for (place, mhz), (t, _), rested in zip(c.asked, c.tuning, c.rests):
+            full = first["chunk"] + ((place - first["chunk"]) & 0x7fff)
+            t_place = c.first + (full * 256 - off) * tps
+            errs.append(((rested - t_place) / US, (t - t_place) / US))
+    ring = (r[18] & 0x7fff) - (r[19] & 0x7fff)
+    ring = (ring + 16384) % 32768 - 16384
+    if slip:
+        bad = [] if abs(ring) > 300 else ["the recorder stood still, and the program's end does not show it"]
+    elif abs(ring) > 2:
+        bad.append(f"the recorder ended {ring} samples from where the clock says")
+    out = f"{'ok  ' if not bad else 'FAIL'} {name}: {len(c.packets)} packets, {r[11] & 0xffff} tunes"
+    if holes:
+        hs = [h[0] for h in holes]
+        out += f", holes of {min(hs):.0f} to {max(hs):.0f} us"
+    if errs:
+        out += f"; the MAC asked {min(e[0] for e in errs):+.1f} to {max(e[0] for e in errs):+.1f} us from its sample, tuning from {min(e[1] for e in errs):+.1f} to {max(e[1] for e in errs):+.1f}"
+    d0, d1 = [d[0] for d in delays[2:]], [d[1] for d in delays[2:]]
+    out += f"; a sample is with the host {min(d1):.0f} to {max(d0):.0f} us after it was taken, {(sum(d0) + sum(d1)) / 2 / len(d0):.0f} on average"
+    out += f" (with the chip {sum(ages[2:]) / len(ages[2:]):.0f} us from a packet's first sample until it is offered, {max(ages[2:]):.0f} at most)"
+    out += f"; a half packed {r[5] / US:.0f} us after its end at worst; ring {ring:+d}"
+    print(out)
+    for b in bad[:6]:
+        print("     " + b)
+    return not bad
+
+
+every = lambda n, ms, first=5.3, how="at": [(first + i * ms, (2405, 2475)[i & 1], how) for i in range(n)]
+ok = True
+ok &= check("no tune", Chip(ms=30).run(), 0)
+ok &= check("no tune, short packets", Chip(ms=30, parts=64).run(), 0)
+ok &= check("no tune, 40 MS/s", Chip(ms=20, fast=True, fetch=430).run(), 0)
+ok &= check("at once (as before), 3", Chip(tunes=every(3, 15.1, how="now"), ms=55).run(), 3, whole=False)
+ok &= check("at a sample, by a new start, 24 of them 4.13 ms apart", Chip(place=0, tunes=every(24, 4.13), ms=125).run(), 24, whole=False)
+ok &= check("at a sample, in place, 12 of them 8.13 ms apart", Chip(tunes=every(12, 8.13), ms=125).run(), 12)
+ok &= check("the same, short packets", Chip(tunes=every(12, 8.13), ms=125, parts=64).run(), 12)
+ok &= check("in place, 4.1 ms apart", Chip(tunes=every(12, 4.1), ahead=12, ms=70).run(), 12)
+ok &= check("in place, two 0.5 ms apart (the second waits until the first is packed)", Chip(tunes=[(5, 2405, "at", 20), (9, 2475, "at", 16.5)], ms=40).run(), 2)
+ok &= check("in place, the MAC in a frame for 0.3, 2 and 0.05 ms", Chip(tunes=every(3, 9.77), rest=[300, 2000, 50], ms=50).run(), 3)
+ok &= check("in place, the MAC in a frame until after the stream's end", Chip(tunes=every(1, 9.77), rest=[90000], ms=40).run(), 0)
+ok &= check("a digit lost; a place that has passed", Chip(tunes=[(5, 2405, "lose"), (12, 2475, "past")], ms=40).run(), 1, refused=1)
+ok &= check("digits 0.02 ms apart (they run into each other: refused, none done wrongly)", Chip(tunes=every(6, 4.1), gap=20, ahead=8, ms=45).run(), None)
+ok &= check("5 GHz asked at a sample: refused", Chip(tunes=[(5, 5745, "at")], ms=30).run(), 0, refused=1)
+ok &= check("40 MS/s, at a sample: by a new start", Chip(fast=True, fetch=430, tunes=every(3, 8.13), ms=50).run(), 3, whole=False)
+ok &= check("in place, then at once, which drops the two that wait, then in place", Chip(tunes=[(5, 2405, "at"), (14, 2475, "at"), (18, 2420, "now"), (30, 2470, "at")], ms=70).run(), 2, whole=False)
+ok &= check("a recorder that stood still while the chip tuned: seen at the end", Chip(tunes=every(4, 8.13), ms=50, pause=True).run(), 4, slip=True)
+sys.exit(0 if ok else 1)

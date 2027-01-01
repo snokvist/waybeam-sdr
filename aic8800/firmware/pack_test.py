@@ -24,7 +24,8 @@ if len(sys.argv) < 2:
 subprocess.run([C + "objcopy", "-O", "binary", elf, os.path.join(tmp, "bin")], check=True)
 code = open(os.path.join(tmp, "bin"), "rb").read()
 sym = {l.split()[2]: int(l.split()[0], 16) for l in subprocess.run([C + "nm", elf], check=True, capture_output=True, text=True).stdout.splitlines() if len(l.split()) == 3}
-BASE, RING, OUT, STACK, BACK = 0x171000, 0x100000, 0x1a8000, 0x200000, 0x300000
+RING, OUT, STACK, BACK = 0x100000, 0x1a8000, 0x200000, 0x300000
+BASE = sym["entry"] & ~1 # (the program's first function: link.ld)
 
 
 def nibble(byte):  # the top 8 of a sample's 12 bits, two's complement: clipped to +-512 of +-2048, in steps of 64

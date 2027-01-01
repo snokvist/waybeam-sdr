@@ -424,3 +424,79 @@ ask again: the command had been sent, nothing was waiting, and the second one wa
   | 2 | 20 MS/s | 0, 0 |
   | 3 | 10 MS/s | 159, 200 |
   | 4 | 5 MS/s | 9, 5 (some 15 % of the samples came) |
+
+## Tunes at a sample, sample numbers that stay right, shorter packets (2027-01-01: built, NOT on the board yet)
+
+Nothing in this section was run on the chip. What is marked "emulator" is `firmware/hop_test.py`: the program's machine code with a
+model of the clock, the recorder, the SDIO part, a host and the MAC, in which the firmware's `phy_set_channel` only takes its
+time. It shows what the program does and when. It cannot show what the chip does: that is the list at the end, and
+`tools/hop-test.sh` is the order to try it in.
+
+What limited a hop before this (ExpressLRS at 2.4 GHz leaves 0.49 ms between two packets at 500 Hz, 0.67 at 250):
+
+| | | from |
+|---|---|---|
+| the host's part | `hop_now()` returns after 2.9 to 3.5 ms: six bytes, 0.1 ms apart, then 2 ms with the bus kept | measured (fpvNOW's ExpressLRS runs, 2.4 GHz) |
+| when the tune ends, against what was asked | -0.08 ms in the middle, -0.33 to +0.44 ms for 5 to 95 % | measured, the same runs |
+| the hole | 1.09 ms in the middle, 2.09 at 95 % | measured, the same runs |
+| of it: the packet begun, not sent | 0 to 1.54 ms | read (`told:`) |
+| of it: what the ring held, not sent | 0.33 to 1.15 ms: the half being recorded, and what is not packed of the one before | read |
+| of it: the recorder stopped, the MAC at rest, the tune, 10 us | up to 0.2 ms (a bound in the code; what a stop takes was never timed), 0 to 1 us, 0.13 ms, 10 us | measured above, but for the stop |
+| refused | 4 of 465: the MAC was in a Wi-Fi frame for more than the 1 ms the program waits | measured, the same runs |
+| the number of the first sample after | short by 4.4 to 4.8 us a tune, adding up: the beat of a link against `Block::sample` was off by -70 ppm at 16 tunes a second and -480 ppm at 500 Hz | measured, the same runs; the two divisions by 256 samples in `lost:` cut off 5.2 us on average, by count |
+| from the air to the program | 0.85 to 2.84 ms, 1.85 on average: the ring's half (0 to 0.82 ms), its packing (0.33), the packet's other parts (up to 1.55), the fetch (0.48 taken) | emulator; the host's steps are measured above ("where the host's time goes") |
+
+Read from the firmware for this (likely, unless it says otherwise):
+
+- `phy_hw_set_channel` (`0x1226e0`) works in software double precision (some 40 calls of `0x169528` to `0x169f00`), writes about a
+  hundred registers, and at its start `0x120a64` holds `0x40340018` at 17 for ten ticks of `0x40501010` and at 0 for ten more. At
+  2.4 GHz `0x121580` then loads the second gain table (`0x1237dc(1, ...)`, twice 16 entries) at every call, not the first one,
+  which a fixed gain is in. Which of all this a hop within one part of a band could do without is not known, so a shorter tune
+  than the firmware's own was not built: its 0.13 ms fit into the 0.49.
+- **Within 2.4 GHz no clock is switched.** `0x1213c0` writes the clock's multiplier (`0x4050900c` bits 5 to 9) and switches the
+  source over (`0x40509000` bits 6 and 7, sixteen `nop` between) only when the multiplier becomes another; `0x121580` always asks
+  for the same (14). At 5 GHz `0x121848` asks for one of two, by the frequency. So the silence on the bus that `aicsdr_tell()`
+  keeps is for a change of band or into 5270 to 5320 and 5550 to 5650 MHz; within 2.4 GHz there is nothing to keep it for.
+  That is the reason `hop_at()` takes 2350 to 2850 MHz only.
+- The vendor's driver reads register 2 back after it has written bit 0, until the chip has taken it (`aicwf_sdio_wakeup()`). An
+  answer for each digit could be had that way. Not used.
+- henkwiedig's notes: "Free chip RAM is only 0x170000-0x175800", with the same firmware build (his program checks the same
+  version word), and his first program kept its settings, its results and the saved pool headers at 0x170000 to 0x171000. The
+  program lies at 0x170800 now: with the tunes it has 5372 bytes where 4096 were the limit.
+
+What was built:
+
+- **Sample numbers.** A new start of the recorder is placed in the stream to the cycle: the cycles since the end of the ring's
+  half that the last start was in, with the rest under 256 samples carried on and never rounded (`again:`). A packet says that
+  rest (`H_SUB`), and `Block::sample` has it. What the recorder needs from the program's write to its first sample is not
+  known; it is in every start alike, the first one too, so it moves all numbers of a stream and not one against another, if it
+  is the same each time. Emulator: the numbers are right to one sample over 24 starts.
+- **`hop_at(by, mhz)`**: the chip tunes by itself when its recorder is 0.2 ms before the sample `by` (to 256 samples, 12.8 us).
+  The host sends it ahead: a check digit, six digits for the sample / 256 (its low 15 bits: 0.31 s at 20 MS/s), five for the
+  MHz, a 7; 250 us apart with the bus free between them (`AICSDR_SEND`), about 4 ms a tune, from a thread of `Aic8800Rx`. Six
+  can wait in the chip. The packet that was begun is sent, short (`H_PARTS`, `Block::samples`).
+- **Two ways to do it.** By a new start of the recorder, as a tune at once: what the ring held is lost, the hole is 0.5 to
+  0.9 ms in the emulator (with 20 us for the stop; up to 1.3 by count). Or with `Aic8800Config::in_place`: the recorder runs on, the program asks
+  the MAC to rest, tunes, and leaves out of the packets the parts of 256 samples that were recorded meanwhile. Emulator:
+  **the MAC is asked within 0.7 us of the sample, the tune begins 1.3 to 2.0 us after it, the hole is 154 us** (0.13 ms of
+  tune, 10 us, whole parts), a half of the ring is packed 0.52 ms after its end at worst (it has 0.82). A MAC in a Wi-Fi frame
+  makes the tune late by the rest of the frame, and nothing is refused. 20 MS/s only: at 40 the packing leaves no 0.15 ms.
+- **Short packets** (`Aic8800Config::short_packets`): 64 parts, 33 blocks on the bus, one packet for each half of the ring.
+  Emulator: a sample is with the program after 0.6 to 1.4 ms, 1.0 on average, for 1221 packets a second where 646 were.
+- A packet says how old its first sample was when the host was offered it (`Block::age_us`), and a stream's end says where the
+  recorder stopped against where the clock puts it (`Stats::ring`): the same few samples every time, unless something stopped
+  or reset the recorder. In the emulator a recorder that stands still for each tune ends 10401 samples away.
+
+Not tried, each a step of `tools/hop-test.sh`, the ones that can hang the chip marked there:
+
+1. The program at 0x170800.
+2. The host fetching packets and writing digits while the chip tunes, within 2.4 GHz.
+3. A tune with the recorder running. AVATAR-SBC-VRX saw the recorder pause while the chip sent; whether it runs on with the MAC
+   at rest and through the firmware's tune is the question. `Stats::ring` and the samples say.
+4. A half of the ring taken over late, by up to 0.15 ms: when a tune lies over the half's end.
+5. A fixed gain put back with the recorder running (`gain()` after such a tune).
+6. Packets of 33 blocks.
+
+Left out: a tune lighter than the firmware's (above). The MAC held at rest for a whole stream, which would take the Wi-Fi
+frames out of it: whether the receiver records then is not known. What the ring held, packed before a new start. `in_place`
+at 5 GHz and at 40 MS/s. A tune's start finer than 256 samples. An answer for each digit.
