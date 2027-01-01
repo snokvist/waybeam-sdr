@@ -26,18 +26,17 @@ The firmware's player for I/Q from memory, if there is one, was not found: nothi
 
 ## Measured
 
-**Inside the chip**, by its own recorder on the tap behind the transmitter's digital side (source `f70010`), output stage off. 128 random words, amplitudes of 64 to 511 and +-5 MHz, over and over;
-the match is the mean of the correlations of amplitude and of frequency with the words sent, in pieces of 2 us:
+**Inside the chip**, by its own recorder on the tap behind the transmitter's digital side (source `f70010`), output stage off. 128 random words, amplitudes of 64 to 511 and +-5 MHz, over and over,
+at 40 MS/s. Two rounds in one piece against the intended waveform, its phase included; only the level, the moment and the pause after each round (28 to 30 cycles) are fitted:
 
-| Words a second | Match | The same words in another order |
-|---|---|---|
-| 1 M | 100 of 100 words looked at in their order, amplitude and frequency right | |
-| 4.5 M | 0.98 | 0.58 |
-| 8 M | 0.97 | 0.45 |
-| 13.4 M | 0.95 | 0.37 |
-| 21.6 and 27 M | 0.59 and 0.79: the recorder has under 2 samples a word there and cannot tell | 0.33 and 0.30 |
+| Words a second | All that is not the intended waveform |
+|---|---|
+| 4.4 M, 8 M and 13.3 M (`--turns` 15, 7 and 3) | 44 dB below it |
+| 26.7 M (`--period 0`, 9 cycles a word: as fast as the CPU writes) | 32 dB below it |
+| 1 M, by the clock | 100 of 100 words looked at in their order; their times are uneven by up to 0.4 us |
+| some 21 M (`--turns 1`) | does not fit: this loop is uneven, not explained. Take 3 or more |
 
-The CPU writes the register up to 26 M times a second. A tone alone: a line 50 dB over all else in 20 MHz.
+With the same words in another order the match is 0.19 to 0.26, in place of over 0.999. A tone alone: a line 50 dB over all else in 20 MHz.
 
 **On the air**, antennas, 5805 MHz, output step 1 without bit 6, tone amplitude 0x100, bursts of 2 ms. An RTL8812BU nearby, 20 MS/s, gain 30 dB (`tx/hear.py`):
 
@@ -49,7 +48,7 @@ The CPU writes the register up to 26 M times a second. A tone alone: a line 50 d
 | A line 34 dB below it, at the place of a third harmonic folded into the recording | the chip's or the receiver's: not told apart |
 | The carrier | hidden under the receiver's own line, 38 dB below the tone |
 | Chirp, 1 MHz in 128 us, 1 M words/s | match 0.999 with the intended one over a round |
-| 128 random words, amplitudes of 64 to 256 and 2.5 to 5.5 MHz, 1 M words/s | match 0.90; in another order 0.20. Word by word the level follows with a correlation of 0.98, the frequency with 0.997. What is missing is likely the time of the words, up to 0.4 us late by the clock's slow reads (`--turns` is more even) |
+| 128 random words, amplitudes of 64 to 256 and 2.5 to 5.5 MHz, 1 M words/s | match 0.91; in another order 0.20. Word by word the level follows with a correlation of 0.98, the frequency with 0.997. What is missing is likely the time of the words, up to 0.4 us late by the clock's slow reads (`--turns` is more even) |
 
 ## What had to be found out
 

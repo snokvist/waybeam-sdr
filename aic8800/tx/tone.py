@@ -4,7 +4,7 @@
 #   tone.py 5805 tone:4:0x100                       inside the chip only: the output stage stays off
 #   tone.py 5805 chirp:3.5:4.5:0x100 --output 1     ON THE AIR, gain step 1 (the least that was tried) of 13
 #     --period CYCLES   from word to word, of 240 MHz (default 240: 1 M words/s); 0: as fast as it goes
-#     --turns N         instead: N turns of a delay loop between words, 3 N + 9 cycles, more even
+#     --turns N         instead: N turns of a delay loop between words, 3 N + 9 cycles, more even; 3 or more (TX.md)
 #     --strong          with --output: bit 6, by wirenboard some 19 dB more. Not tried here
 #     --fast            the recorder at 40 MS/s, not 20
 #     --tap FILE        what the recorder heard inside the chip: 4096 samples, int16 I Q
