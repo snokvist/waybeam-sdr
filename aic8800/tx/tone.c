@@ -2,7 +2,8 @@
 // Runs on the AIC8800D80's Cortex-M4 beside its Wi-Fi firmware, as ../firmware/stream.c does and in its place: makes a waveform for at
 // most 2 ms by writing the test tone's register again and again, a word being an amplitude and a frequency, and records meanwhile
 // what comes to the transmitter's digital side. What the registers are and how it is known: ../TX.md.
-// Interrupts are off and the MAC is at rest until the end; every register is put back as it was.
+// Interrupts are off and the MAC is at rest until the end; every register is put back as it was, but for the
+// recorder's control, which ends at 0: stopped.
 #include "tone.h"
 #include "place.h"
 #define WORDS ((v32 *)0x174600) // the waveform, over and over
@@ -51,8 +52,17 @@ static void run(void) {
     if (sum != PAR[P_SUM])
       return;
   }
+  for (i = 0; i < count; i++)
+    if ((once ? words : WORDS)[i] & ~0x13ffffffu) // amplitude, frequency and bit 28: what the others do is not known
+      return;
+  const u32 out = R(OUT);
+  if (out & 0x700000) { // the output stage is on already, by somebody else's hand: this would be on the air unasked, and the stage on afterwards
+    RES[R_OUT0] = out;
+    RES[R_DONE] = 0x1d20;
+    return;
+  }
   __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(m));
-  const u32 st = STATE & 15, out = R(OUT);
+  const u32 st = STATE & 15;
   RES[R_OUT0] = out;
   STATE = 0;
   t = US;

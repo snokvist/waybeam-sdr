@@ -8,7 +8,7 @@
 //   vtx --dump FILE --frames N [--bars]      the packets into a file, on any machine
 // --amp: the tone's amplitude, 1 to 0x200 (0x100): the power. --offset: MHz between the chip's own frequency and the picture's carrier (0). --mono: no colour.
 // --tap FILE: what the recorder heard inside the chip at the end, 16384 samples at 40 MS/s. The newest picture is the one that is sent: one that is late is shown
-// twice, one too many not at all. 10 s at most, by the chip's program. Which rules apply to sending is for you to know.
+// twice, one too many not at all; after the last one it stays until the time is over. Exit 0: all sent, or ended by hand. 10 s at most, by the chip's program. Which rules apply to sending is for you to know.
 #include <fcntl.h>
 #include <poll.h>
 #include <sched.h>
@@ -16,11 +16,13 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -72,14 +74,39 @@ public:
     uint32_t v = kMagic;
     return ::ioctl(_f, kCall, &v) == 0;
   }
+  void begin() { _begun = false; }
   bool feed(const uint8_t *p, int n) { // false: the program takes no more
     Feed a{reinterpret_cast<uint64_t>(p), static_cast<uint32_t>(n), 0};
-    return ::ioctl(_f, kFeed, &a) == 0;
+    for (int i = 0; ::ioctl(_f, kFeed, &a) != 0; i++) {
+      if (errno != EAGAIN || _begun || i == 300) // (the call's thread may not be there yet)
+        return false;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return _begun = true;
   }
 
 private:
   int _f;
+  bool _begun = false;
 };
+
+// A receiver has /dev/aiciq open, and so has another run of this or of ../tx/tone.py. Without it this would wait for their end, and send then
+struct Alone {
+  int f = ::open("/dev/aiciq", O_RDWR | O_CLOEXEC);
+  Alone() {
+    if (f < 0)
+      throw Fail{errno == EBUSY ? "a receiver or another run has the chip" : "no /dev/aiciq: ../tools/sdr-up.sh, as root"};
+  }
+  ~Alone() { ::close(f); }
+};
+
+std::string interface() { // the chip's, which another adapter may have kept from being wlan0
+  std::error_code e;
+  for (const auto &d : std::filesystem::directory_iterator("/sys/class/net", e))
+    if (std::filesystem::canonical(d.path() / "device/driver", e).filename() == "aicwf_sdio")
+      return d.path().filename();
+  throw Fail{"no interface of the chip's: ../tools/sdr-up.sh"};
+}
 
 using Image = std::vector<uint8_t>;
 
@@ -243,7 +270,7 @@ struct Setup {
   uint32_t lines, output, amp, rate;
   double offset;
 };
-constexpr const char *kWhy[] = {"?", "all lines sent", "stopped by a message", "the host's lines did not come", "no lines came at all", "the SDIO part was not as expected", "the processor's timer does not count 240 MHz", "the transmitter's clock was not found"};
+constexpr const char *kWhy[] = {"refused: the settings", "all lines sent", "stopped by a message", "the host's lines did not come", "no lines came at all", "the SDIO part was not as expected", "the processor's timer does not count 240 MHz", "the transmitter's clock was not found", "refused: the output stage is on already, sdr-down.sh"};
 
 // One run: the program's results
 std::vector<uint32_t> run(Chip &c, const Setup &s, const Pal &pal, Pictures &pictures, const Form &form) {
@@ -252,13 +279,19 @@ std::vector<uint32_t> run(Chip &c, const Setup &s, const Pal &pal, Pictures &pic
   c.write(kRes, std::vector<uint32_t>(24, 0));
   c.write(kHook, {kCode | 1});
   bool answered = false;
+  c.begin();
   std::thread call([&] { answered = c.call(); });
   std::this_thread::sleep_for(std::chrono::milliseconds(5));
   stream(pal, pictures, form, s.lines / kLines + 3, [&](const uint8_t *b, int n) { return c.feed(b, n); });
   call.join();
+  if (!answered) {
+    try {
+      c.write(kHook, {kOrig});
+    } catch (const Fail &) {
+    }
+    throw Fail{s.output ? "the chip does not answer: THE CARRIER MAY BE ON. sdr-down.sh now; if that fails, take the board's power away" : "the chip does not answer: sdr-down.sh"};
+  }
   c.write(kHook, {kOrig});
-  if (!answered)
-    throw Fail{"the chip did not answer after the run: sdr-down.sh"};
   return c.read(kRes, 24);
 }
 
@@ -317,12 +350,13 @@ int main(int argc, char **argv) {
   }
   int r = 1;
   try {
+    Alone alone;
     Chip c;
     if (c.read(kVersion, 1)[0] != 0x06090101 || c.read(kHook - 4, 1)[0] != 0x400)
       throw Fail{"another firmware than the one this knows: sdr-up.sh"};
     if (c.read(kHook, 1)[0] != kOrig)
       throw Fail{"a receiver has the chip, or was killed: sdr-up.sh again"};
-    if (std::system(("iw dev wlan0 set freq " + std::to_string(std::lround(mhz)) + " HT20").c_str()))
+    if (std::system(("iw dev " + interface() + " set freq " + std::to_string(std::lround(mhz)) + " HT20").c_str()))
       throw Fail{"no such channel"};
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
     const double at = c.read(kSynth, 1)[0] / 4194304. * 1.25;
@@ -352,9 +386,10 @@ int main(int argc, char **argv) {
         const std::vector<uint32_t> q = run(c, s, pal, pictures, form);
         std::printf("{\"ran\": %s, \"on_air\": %s, \"ended\": \"%s\", \"lines\": %u, \"with_picture\": %u, \"black\": %u, \"too_late\": %u, \"sync_late\": [%u, %u], \"points_late\": [%u, %u], \"first_point_late\": %u, \"waiting\": [%u, %u], \"work_cycles\": %u, "
                     "\"clock\": %u, \"output_before\": \"%08x\", \"output_after\": \"%08x\", \"mac_back\": %s, \"buffers\": [%u, %u], \"pictures\": %u}\n",
-                    q[0] == 0x600D ? "true" : "false", output ? "true" : "false", kWhy[q[5] < 8 ? q[5] : 0], q[1], q[2], q[3], q[4], q[6], q[7], q[8], q[9], q[21], q[10], q[11], q[12], q[19], q[13], q[14], q[15] ? "true" : "false", q[16], q[17], pictures.count() - before);
-        r = q[0] == 0x600D && q[13] == q[14] && q[15] && q[16] == q[17] ? 0 : 1;
-        if (r)
+                    q[0] == 0x600D ? "true" : "false", output && q[1] ? "true" : "false", q[0] == 0x1D1E ? "the MAC did not come to rest" : kWhy[q[5] < 9 ? q[5] : 0], q[1], q[2], q[3], q[4], q[6], q[7], q[8], q[9], q[21], q[10], q[11], q[12], q[19], q[13], q[14], q[15] ? "true" : "false", q[16], q[17], pictures.count() - before);
+        const bool as_before = (q[0] != 0x600D || q[13] == q[14]) && (!q[0] || q[15]) && q[16] == q[17];
+        r = as_before && (q[5] == 1 || (g_stop && (q[5] == 2 || q[5] == 3))) ? 0 : 1; // all sent, or ended by hand
+        if (!as_before)
           std::fprintf(stderr, "the chip is not as it was before: sdr-down.sh\n");
         if (!tap.empty()) {
           const std::vector<uint32_t> w = c.read(kTap, 16384);

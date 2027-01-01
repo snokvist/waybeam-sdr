@@ -1,6 +1,6 @@
 # AIC8800D80 as a transmitter
 
-**It sends a waveform of one's own, 2 ms at a time**: tones, chirps, random patterns and modulated signals up to 10 MHz wide, at up to 26.7 M points a second, were sent at 5805 MHz and
+**It sends a waveform of one's own, up to 128 points that are repeated for 2 ms**: tones, chirps, random patterns and modulated signals up to 10 MHz wide, at up to 26.7 M points a second, were sent at 5805 MHz and
 received with an RTL8812BU. [Analog video](video/README.md) goes out as a stream, and so do whole Wi-Fi packets at once (below). Nobody has measured its power. Experimental; 2027-01-01, one board, a Radxa Zero 3W.
 
 ```sh
@@ -17,7 +17,7 @@ Which rules apply to sending is for you to know.
 
 The transmitter has a test tone. One register, `0x4034206c`, holds its amplitude (bits 0 to 11), its frequency beside the carrier (bits 12 to 25, signed, 4.88 kHz a step, +-40 MHz) and its
 switch (bit 28). The phase goes on without a step when the word changes, so word after word it is a polar modulator: an amplitude and a frequency at a time make any I/Q, as
-fast as the words come. `tx/tone.c` writes them from the chip's own CPU, with interrupts off and the MAC at rest, and puts every register back.
+fast as the words come. `tx/tone.c` writes them from the chip's own CPU, with interrupts off and the MAC at rest, and puts every register back but the recorder's control, which ends stopped.
 
 That this works was found by [wirenboard](https://github.com/wirenboard/aic8800-zigbee-rcp) (MIT), who send Zigbee with it at 2 M words/s, by frequency alone; the switching of the output stage is after
 theirs. New here: with the firmware build of this receiver, amplitude and frequency together, faster, and checked inside the chip and on the air.
@@ -43,7 +43,7 @@ false line at -3 times the signal's frequency, 14 dB below it. These are at 3 to
 
 | Sent | Points a second | All that is not the intended waveform |
 |---|---|---|
-| Random amplitudes (0x60 to 0x100) and frequencies (1 to 7 MHz) | 1 M / 4.4 M / 8 M / 13.3 M / 26.7 M | 26 / 25 / 22 / 20 / 19 dB below it |
+| Random amplitudes (0x60 to 0x100) and frequencies (1 to 7 MHz) | 1 M / 4.4 M / 8 M / 13.3 M / 26.7 M (`--turns` 77, 15, 7 and 3, `--period 0`) | 26 / 25 / 22 / 20 / 19 dB below it. 1 M by the clock, as without `--turns`, is much less even (below) |
 | Noise, 2 MHz wide (I/Q of any kind: `noise:` of `waves.py`) | 4.4 M / 13.3 M / 26.7 M | 24 / 25 / 25 dB |
 | 5 MHz wide | 13.3 M / 26.7 M | 20 / 22 dB |
 | 10 MHz wide | 13.3 M | 15 dB |
@@ -60,10 +60,10 @@ false line at -3 times the signal's frequency, 14 dB below it. These are at 3 to
 
 That the amplitude and the frequency of a word act at the same moment: moving one against the other by 8 to 80 ns made no recording fit clearly better.
 
-**From the host**, output stage off, with a test call in the driver that is not in this repository: blocks of 20 packets of 1536 bytes, each written when the chip says that it has room, and a program in the chip
+**From the host**, output stage off, with a test program (the driver's `AICSDR_FEED` came after it): blocks of 20 packets of 1536 bytes, each written when the chip says that it has room, and a program in the chip
 that looks at each packet's number and gives its buffer back. 40000 packets, 61 MB, in 1.27 s: **48 MB/s, none lost, none wrong**, and the chip never had the host wait. 4 packets a block: 27 MB/s, so a
 larger block should give more, some 60 MB/s by that. With data coming in at 45 MB/s the chip wrote exactly as many points in 2 ms as without, and inside the chip they looked the same. So a stream of some
-12 M points/s (4 bytes each) is within reach of the bus. Playing what comes is not written.
+12 M points/s (4 bytes each) is within reach of the bus. [video/](video/README.md) plays what comes, 2 bytes a point.
 
 **The first round**, 20 MS/s, gain 30 dB, tone amplitude 0x100:
 
@@ -137,7 +137,10 @@ Analog video has no such limit: it is frequency alone. [video/](video/README.md)
 ## What keeps it off the air
 
 - Without `--output` the output stage is not touched.
-- The chip's program refuses more than 2 ms, a gain step over 13 (wirenboard found 14 and 15 broken), and settings with which it would look at the time too seldom.
+- This is for `tone.py`; what the video keeps to is in [video/](video/README.md). The chip's program refuses more than 2 ms (it looks at the time once a word or round, so the stage can be on for up to 2.2), a gain step over 13 (wirenboard found 14 and 15 broken), settings with which it would look at the time too
+  seldom, words with bits whose meaning is not known, and to begin while the output stage is on already. The amplitude is not limited: over 0x200 nothing was tried.
+  A long waveform (`--long`) is sent once, 0.92 ms at most; `--repeat` sends it up to 600 times in a minute.
+- `tone.py` takes `/dev/aiciq`, as a receiver does, so the two cannot run at once. If the chip does not answer after a run with `--output`, it says that the carrier may be on.
 - The amplitude is 0 when the stage goes on, and the stage goes off before anything else is put back. `tx/tone_test.py` checks that in an emulator.
 - **If the chip hangs in a burst, the carrier stays** until its power goes: `sdr-down.sh` takes it away, a restart should. It did not happen in more than 150 runs, over 70 of them on the air.
 

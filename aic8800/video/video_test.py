@@ -8,7 +8,7 @@ from unicorn import *
 from unicorn.arm_const import *
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))  # (build.sh first)
-SD, TONE, OUT, STATE = 0x40240000, 0x4034206C, 0x40344088, 0x40320038
+SD, TONE, OUT, STATE, CTL = 0x40240000, 0x4034206C, 0x40344088, 0x40320038, 0x40342004
 POOL, DSC, N = 0x1A0000, 0x19E000, 127
 BLANK, SYNC, EDGES = 100, 20, (88, 60, 32)
 LINE = 15360
@@ -22,7 +22,7 @@ PLACE = 2  # where the transmitter's clock is against the processor's, modulo 3
 
 
 class Chip:
-    def __init__(self, send, lines, output=0x81, amp=0x100, message_at=None, stuck=False, hold=None):
+    def __init__(self, send, lines, output=0x81, amp=0x100, message_at=None, stuck=False, hold=None, rate=0, clock=True, hz=240, stage=0x01000000):
         u = self.u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         u.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M4)
         for a, n in ((0x100000, 0x100000), (0x200000, 0x10000), (0x300000, 0x1000), (0x40200000, 0x200000), (0xE000E000, 0x1000)):
@@ -34,11 +34,13 @@ class Chip:
         self.put(0x1879D4, DSC + 16 * (N - 1)), self.put(SD + 0x150, DSC), self.put(SD + 0x154, N)
         for i in range(0x40342000, 0x40342300, 4):
             self.put(i, 0x5A000000 | i & 0xFFFF)
-        self.put(0x40342228, 0), self.put(OUT, 0x01000000), self.put(STATE, 3), self.put(0x40340010, 0), self.put(0xE000E010, 0), self.put(0xE000E014, 0x1387F)
+        self.put(0x40342228, 0), self.put(OUT, stage), self.put(STATE, 0x33), self.put(0x40340010, 0), self.put(0xE000E010, 0), self.put(0xE000E014, 0x1387F)
         self.send, self.now, self.next, self.pend, self.log, self.err, self.locks = send, 0, 0, [], [], [], set()
         self.message_at, self.stuck, self.full, self.over, self.exact, self.wrote, self.looks, self.last, self.after = message_at, stuck, None, False, False, 0, 0, 0, 0
-        u.mem_write(0x174800, struct.pack("<9I", lines, output, amp, 0, BLANK, SYNC, *EDGES))
+        u.mem_write(0x174800, struct.pack("<9I", lines, output, amp, rate, BLANK, SYNC, *EDGES))
         self.put(0x174F00, 0x174FF0)
+        self.clock, self.hz, self.open = clock, hz, 0  # (whether the transmitter's is to be found; the processor's; writes to the transmitter with interrupts on)
+        self.idle = self.asked = None
         self.hold, self.held = hold, []  # (the SDIO part is in the way of a group's read: by how many cycles)
         self.before = {a: self.get(a) for a in list(range(0x40342000, 0x40342300, 4)) + [OUT, 0x40340010]}
         u.hook_add(UC_HOOK_CODE, self.step, begin=TURN, end=TURN)
@@ -127,11 +129,11 @@ class Chip:
             self.put(a, self.now)
         elif a == 0x40320120:
             self.now += 40
-            self.put(a, self.now // 240)
+            self.put(a, self.now // self.hz)
         elif a == 0x40342238:
             self.looks += 1
             self.now += self.looks * self.looks % 5  # (the chip's reads do not take the same time each)
-            self.put(a, 0x10001 if (self.now + 7) % 3 == PLACE else 0x1230456)
+            self.put(a, 0x10001 if self.clock and (self.now + 7) % 3 == PLACE else 0x1230456)
         elif a == SD + 0x1C:
             if 1 not in self.locks:
                 self.deliver()
@@ -150,8 +152,13 @@ class Chip:
         self.exact = False
         if a == TONE:
             self.wrote = self.now
-        if a in (TONE, OUT):
+        if a in (TONE, OUT, CTL):
             self.log.append((self.now, a, v))
+            self.open += not self.u.reg_read(UC_ARM_REG_PRIMASK)
+        elif a == 0x40328070:
+            self.idle = v
+        elif a == STATE:
+            self.asked = v
         elif a == SD + 0x148:
             self.locks.add(v)
         elif a == SD + 0x14C:
@@ -282,6 +289,22 @@ def case(name):
         ok(max(max(x) for x in late) > 5 and sum(x[0] > 0 for x in late) > 50, "nothing was late: this tests nothing")
         ok(all(not any(x[2:]) for x in late if x[0] <= 10), "a group is late beyond its second point: %s" % [x for x in late if any(x[2:]) and x[0] <= 10][:2])
         ok(all(min(b - a for a, b in zip(when[k : k + 703], when[k + 1 : k + 704])) >= 9 for k in range(0, len(when), 704)), "two writes less than 9 cycles apart")
+    elif name == "with the recorder on":
+        c = Chip(sender(), 40, rate=0x40)
+        ok(c.res[2] == 40 and c.res[5] == 1, "shown %d, why %d" % (c.res[2], c.res[5]))
+        ok([v for _, r, v in c.log if r == CTL][-3:] == [0x341, 0x349, 0], "the recorder: %s" % [hex(v) for _, r, v in c.log if r == CTL])
+    elif name == "the transmitter's clock is not found":
+        c = Chip(sender(until=90), 100, clock=False)
+        ok(c.res[5] == 7 and not c.res[1] and len(c.sent()) <= 1, "why %d, %d lines, %d words" % (c.res[5], c.res[1], len(c.sent())))  # (the blank's word, inside the chip)
+        ok(all(v == 0x01000000 for _, r, v in c.log if r == OUT), "the output stage was switched")
+    elif name == "the processor at another speed":
+        c = Chip(sender(until=90), 100, hz=160)
+        ok(c.res[5] == 6 and not c.log, "why %d, %d writes" % (c.res[5], len(c.log)))
+    elif name == "the output stage is on already":
+        for output in (0, 0x81):
+            c = Chip(sender(until=90), 100, output=output, stage=0x01700081)
+            ok(c.res[5] == 8 and not c.log and c.get(OUT) == 0x01700081, "why %d, %d writes" % (c.res[5], len(c.log)))
+        return name, bad
     elif name == "lines lost on the way":
         lost = {30, 31, 90, 200}
         c = Chip(sender(lost=lost), 250)
@@ -316,7 +339,7 @@ def case(name):
     if len(o) == 2 and o[0][1] & 0x700000:
         ok(c.log[o[0][0] - 1][2] & 0xFFF == 0 and c.log[o[1][0] - 1][2] & 0xFFF == 0, "the output stage is switched with the tone on")
         ok(o[1][1] == 0x01000000, "the output stage stays on")
-    elif c.log and "not asked" not in name:
+    elif c.log and "not asked" not in name and "not found" not in name:
         bad.append("the output stage: %s" % o)
     for a, v in c.before.items():
         if a not in (0x40342004, 0x40342228, 0x40342238) and c.get(a) != v:
@@ -325,11 +348,17 @@ def case(name):
     n, sound = c.free()
     ok(sound and not c.pend, "%d of %d buffers went back" % (n, N))
     ok(not c.err, str(c.err[:2]))
+    ok(not c.locks, "the SDIO part stays locked: %s" % c.locks)
+    ok(not c.open and not c.u.reg_read(UC_ARM_REG_PRIMASK), "interrupts: %d writes with them on, %d at the end" % (c.open, c.u.reg_read(UC_ARM_REG_PRIMASK)))
+    ctl = [v for _, r, v in c.log if r == CTL]
+    ok(not ctl or ctl[-1] == 0, "the recorder runs on")
+    if c.res[0]:  # (the MAC was touched)
+        ok(c.res[15] == 1 and c.asked == 0x30 and c.idle == 4, "the MAC: back %d, its interrupt %s" % (c.res[15], c.idle))
     ok(c.res[16] == c.res[17], "taken %d, given %d" % c.res[16:18])
     return name, bad
 
 
-CASES = ["a frame and a half", "the sender's own packets", "the SDIO part holds the reads up", "lines lost on the way", "the host stops", "the host is late for 60 lines, then goes on", "a message ends it", "no lines at all", "the MAC does not come to rest",
+CASES = ["a frame and a half", "the sender's own packets", "the SDIO part holds the reads up", "with the recorder on", "the transmitter's clock is not found", "the processor at another speed", "the output stage is on already", "lines lost on the way", "the host stops", "the host is late for 60 lines, then goes on", "a message ends it", "no lines at all", "the MAC does not come to rest",
          "the output stage not asked for", "refused: 11 s", "refused: gain step 5", "refused: stronger", "refused: amplitude"]
 if __name__ == "__main__":
     with Pool(8) as pool:

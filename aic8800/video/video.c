@@ -13,7 +13,7 @@ enum { P_LINES, P_OUTPUT, P_AMP, P_RATE, P_BLANK, P_SYNC, P_EDGE1, P_EDGE2, P_ED
 // 1128 cycles the most that its work took; SysTick's cycles in 1000 us; mark()'s place;
 // the most that a line's first point was late
 enum { R_DONE, R_LINES, R_SHOWN, R_EMPTY, R_OLD, R_WHY, R_LATE, R_UNEVEN, R_POINTS, R_SLOW, R_FEW, R_MANY, R_WORK, R_OUT0, R_OUT1, R_BACK, R_TAKEN, R_GIVEN, R_BADCHAIN, R_CLOCK, R_MARK, R_START, R_N = 24 };
-enum { W_LINES = 1, W_MESSAGE, W_STARVED, W_NOTHING, W_CHAIN, W_CLOCK, W_MARK };
+enum { W_LINES = 1, W_MESSAGE, W_STARVED, W_NOTHING, W_CHAIN, W_CLOCK, W_MARK, W_STAGE };
 #define MAX_LINES 156250 // 10 s
 #define MAX_STEP 4       // of the gain
 #define MAX_AMP 0x200
@@ -96,7 +96,8 @@ static void give(void) {
 }
 
 static u32 late;
-static u32 flank[2][10]; // the sync's two edges, 0.25 us: a half word that is not used, eight frequencies, and what points() reads beyond them
+#define flank ((u32(*)[10])0x174100) // (beside the results, as the program's own 4 KiB are nearly full)
+// the sync's two edges, 0.25 us: a half word that is not used, eight frequencies, and what points() reads beyond them
 static inline int edge(u32 due, u32 on, int down) { // its middle at DUE
   return points((const volatile unsigned short *)flank[down] + 2, on, due - 27, 1) - LATE;
 }
@@ -213,6 +214,10 @@ static void run(void) {
   if (!PAR[P_LINES] || PAR[P_LINES] > MAX_LINES || !amp || amp > MAX_AMP || (rate & ~0x60u) ||
       (output && ((output & 63) > MAX_STEP || (output & ~0x3fu) != 0x80)))
     return;
+  if (R(OUT) & 0x700000) { // the output stage is on already, by somebody else's hand: not with it, and not put back so
+    RES[R_WHY] = W_STAGE;
+    return;
+  }
   for (u32 down = 0; down < 2; down++)
     for (i = 0; i < 20; i++) {
       const u32 k = i < 1 ? 0 : i - 1;

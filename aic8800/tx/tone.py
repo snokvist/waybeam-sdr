@@ -13,7 +13,7 @@
 #     --place 1 or 2    with --long: on another place of the transmitter's clock, to try it (TX.md, "The jumps of the phase")
 #     --repeat N        with --long: N times (600 at most), one every 102.4 ms, as an access point's beacons
 # Prints a line of JSON. Exit 3, only without --output: the recorder missed it (TX.md: it happens; try again). Which rules apply to sending is for you to know.
-import argparse, fcntl, json, os, struct, subprocess, sys, time
+import argparse, errno, fcntl, json, os, struct, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import waves
@@ -68,7 +68,10 @@ def run(chip, code, want_mhz, words, period=240, turns=0, cycles=480000, rate=0x
         chip.write(at, *words)
         if chip.read(at, len(words)) != tuple(words):
             sys.exit("the waveform did not arrive whole in the chip")
-        chip.write(PAR, len(words), period, turns, cycles, rate, output, once, sum(words) & 0xFFFFFFFF, place)
+        par = (len(words), period, turns, cycles, rate, output, once, sum(words) & 0xFFFFFFFF, place)
+        chip.write(PAR, *par)
+        if chip.read(PAR, len(par)) != par:  # (among them whether it goes on the air)
+            sys.exit("the settings did not arrive whole in the chip")
         due = time.monotonic()
         for i in range(repeat):
             chip.write(RES, 0)
@@ -121,15 +124,25 @@ def main():
     dev = [n for n in os.listdir("/sys/class/net") if os.path.realpath("/sys/class/net/%s/device/driver" % n).endswith("/aicwf_sdio")]
     if not dev or not os.path.exists("/dev/aicsdr"):
         sys.exit("no AIC8800D80 with the driver of aic8800/: sdr-up.sh")
+    try:
+        alone = os.open("/dev/aiciq", os.O_RDWR)  # a receiver has it open, and so does another run of this: without it this would wait for their end and send then
+    except OSError as e:
+        sys.exit("a receiver or another run has the chip" if e.errno == errno.EBUSY else "/dev/aiciq: %s" % e.strerror)
     subprocess.run(["iw", "dev", dev[0], "set", "freq", str(a.mhz), "HT20"], check=True)
     time.sleep(0.5)
     output = 0x80 | a.strong << 6 | a.output if a.output else 0
     code = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "build", "tone.bin"), "rb").read()
-    r, tap = run(Chip(), code + b"\0" * (-len(code) % 4), a.mhz, words, 0 if a.long else a.period, a.turns, 480000, 0x40 if a.fast or a.long else 0x60, output, (2 if a.tap else 1) if a.long else 0, a.repeat, a.place)
+    try:
+        r, tap = run(Chip(), code + b"\0" * (-len(code) % 4), a.mhz, words, 0 if a.long else a.period, a.turns, 480000, 0x40 if a.fast or a.long else 0x60, output, (2 if a.tap else 1) if a.long else 0, a.repeat, a.place)
+    except OSError as e:
+        if output:
+            sys.exit("the chip does not answer (%s): THE CARRIER MAY BE ON. sdr-down.sh now; if that fails, take the board's power away" % (e.strerror or e))
+        sys.exit("the chip does not answer (%s): sdr-down.sh" % (e.strerror or e))
+    os.close(alone)
     if a.tap:
         open(a.tap, "wb").write(struct.pack("<%dI" % len(tap), *tap))
     if r[0] != 0x600D:
-        sys.exit("not run: " + ("the MAC did not come to rest" if r[0] == 0x1D1E else "the transmitter's clock was not found" if r[0] == 0x1D1F else "the program refused the settings"))
+        sys.exit("not run: " + {0x1D1E: "the MAC did not come to rest", 0x1D1F: "the transmitter's clock was not found", 0x1D20: "the output stage is on already: sdr-down.sh"}.get(r[0], "the program refused the settings"))
     recorded = a.long and not a.tap or len(set(tap)) > 1  # the recorder at times hears nothing; the waveform goes out all the same
     print(json.dumps({"recorded": recorded, "on_air": bool(output), "us": round(r[2] / 240, 1), "words": r[4], "late_max_ns": round(r[5] / 0.24),
                       "output_before": "%08x" % r[6], "output_after": "%08x" % r[7], "mac_back": r[8] == r[1]}))

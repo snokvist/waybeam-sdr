@@ -37,5 +37,5 @@ ffmpeg ... | ./vtx 5805 --seconds 2 --output 1                                  
 
 ## Open
 
-- One of some 40 runs got none of the host's lines at the start and ended by itself, with nothing sent. Not explained.
+- One of some 40 runs got none of the host's lines at the start and ended by itself, with nothing sent. Likely `vtx` was ahead of its own call to the chip, which the driver took for the end: that is mended, but whether it was this is not known.
 - Real goggles. NTSC. Sound.
