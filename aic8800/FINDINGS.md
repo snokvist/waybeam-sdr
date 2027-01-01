@@ -530,33 +530,49 @@ them, 45 to 47 C, the processor's clock on "ondemand"):
 
 - **In place, one every 100 ms: 30 of 30, the hole is 149 us (166 at most)**, the MAC at rest after 0 us, tuned after 124 us, the
   block before a tune ends 5 us after the tune's sample on average (-11 to 366: one waited for a Wi-Fi frame), nothing wrong,
-  nothing lost elsewhere. The host fetched meanwhile.
-- **But the recorder does not run through a tune, and this build does not know it.** It ended 13623 samples behind the clock,
-  where it ends 162 ahead of it in every other run: 13785 samples in 30 tunes. The ring is 32768 long and the end is one
-  number, so that is 460 samples a tune (23 us), or 1552 (78 us), or 2644 (132 us), if the recorder stands still at each tune
-  and goes on where it was; or nothing that can be divided, if a tune puts it back to the ring's start. Which of these is not
-  known. 132 us is the MAC's rest (124 us) and the 8 us that a stop takes; 23 us would fit the reset that the firmware holds at
-  the start of its tune (`0x120a64`: `0x40340018`, in the block of registers the recorder is in). The recorder's place cannot
-  be read while it runs (`0x40342228` reads 0 then). `tools/hop-test.sh 4b` measures it with the build as it is: one tune at
-  three places of the ring, then 3, 5 and 10, then three other distances.
-- What it does to the samples (read from the code; the emulator shows the same with a recorder that stands still, under its own
-  guess that the recorder cannot write to a half the program has): the program takes a half of the ring when the clock says it
-  is full. The recorder is not there yet, so the end of every half after a tune is what the round before left there, 1.6 ms
-  older, and longer by the standstill with every tune: after the 30 tunes 84 % of each half at the least. What lies before
-  that end is numbered too early by as much. That has the sign of the old way's loss (numbers short by 4.4 to 4.8 us a tune)
-  and 5 to 28 times its size: 2.9 to 16.5 ms a second at 125 tunes a second. The host taking a number off for each tune would
-  set the numbers right and leave the halves as they are. **`in_place` is not to be used with this build.** Step 4 passed by its exit code; the
-  script now fails it, and 5 to 7, on where the recorder ended.
-- What sets it right: the program counts the standstill in at the tune. The ring's halves end that much later (`h.t0`), and
-  what is recorded after it is numbered that much higher (`h.sub`, and the parts). A draft (some 30 lines changed, 72 bytes;
-  not in the tree) in the emulator, with a recorder that stands still for the whole tune and 8 us, for 23 us, or for the tune
-  less 50 us, and the standstill given to the program as a number or as "the tune as timed, and a number": the samples follow
-  each other, none is old, their numbers are right to a sample over 12 tunes, and the recorder ends where it does without a
-  tune. With the wrong one of the two rules it is 2 samples off after 12 tunes. So the rule has to be the recorder's own, to
-  a fraction of a sample a tune, as what is off adds up: the program can time the MAC's rest, and it cannot see the recorder.
-  The tune took 124, 126, 128 and 130 us in four runs here: if the standstill follows it, a fixed number is 20 to 120 samples
-  off a tune. If step 4b shows one that differs from tune to tune by more than the rule explains, the count has to be set
-  right by a new start of the recorder every so many tunes (its 0.6 ms of hole then), or `in_place` goes out again.
+  nothing lost elsewhere. The host fetched meanwhile. (The build of that morning: `in_place` was not to be used with it.)
+- **But the recorder stands still while the MAC rests, and that build did not know it.** It ended 13623 samples behind the
+  clock, where it ends 162 ahead of it in every other run. Step 4b (nine runs, one to ten tunes, three places in the ring,
+  1 and 80 MHz apart, none hung) says what it is: **2595 to 2759 samples behind for each tune, 20 times that tune's "tuned
+  after" in microseconds (126 to 138) within -2 to +15 samples**, which is as near as a time in whole microseconds can say.
+  No jump (the three places give the same), nothing from the distance, nothing fixed: the tune takes 126 to 138 us from one
+  time to the next. Step 4's 30 tunes were 2644 each, twice round the ring. The recorder's place cannot be read while it runs
+  (`0x40342228` reads 0 then).
+- What that did to the samples (read from the code; the emulator shows the same): the program took a half of the ring when
+  its clock said it was full. The recorder was not there yet, so the end of every half after a tune was what the round before
+  had left there, and more of it with every tune; what lay before that end was numbered too early by as much. That has the
+  sign of the old way's loss (numbers short by 4.4 to 4.8 us a tune) and 28 times its size: 16.5 ms a second at 125 tunes a
+  second. The host taking a number off for each tune would set the numbers right and leave the halves as they are.
+- **The program now counts the standstill in** (`look()`): it times the MAC's rest by the cycle counter, from the look that
+  finds it at rest until the firmware's tune has put it back, and takes the recorder to stand still for that long and
+  `Aic8800Config::still` cycles more (a fixed number, for what the two ends of that time are off; 0 until step 5 has found
+  it). By that much the ring's halves end later, and what is recorded from then on is numbered higher. The sample numbers
+  themselves are the program's clock; what a tune can put wrong is only where the program has the recorder, and so which
+  samples get which numbers. That is off by what the timing is off, and it adds up from tune to tune, until a tune by a new
+  start of the recorder, which is exact: nothing is carried over it. So:
+  - after `Aic8800Config::renew` tunes in place (256) the next one is done by a new start (its 0.6 ms of hole once in 2 s at
+    125 tunes a second);
+  - the part of 256 samples before the one the recorder stood in is left out too (the hole is 154 to 179 us in the emulator,
+    141 to 166 before), so up to 10 us off the blocks on both sides of a tune are still what they say;
+  - a half of the ring is taken 25 us after its end by the count, so up to 25 us off it is whole. Beyond that its end is old
+    samples again;
+  - a tune that had to wait for a Wi-Fi frame is timed to some 3 us only (the program looks every 5 us then, and takes the
+    middle): it counts as 16 towards the next new start.
+  What a tune is off by, read from the code: the steps in which the program sees the MAC's state, at both ends, a sample or
+  two (emulator: 1 to 3 samples over 12 tunes, 27 over three that waited for frames), and the number's half cycle, 1/24
+  sample. Not known before step 5: whether the chip's recorder follows the MAC's state that closely.
+- Emulator (its recorder stands still while the MAC rests, as the chip's; `P_STILL` found as step 5 finds it): all scenarios
+  pass, the numbers right to a sample where the standstill is what is timed. Off by up to 1 us each, 16 tunes: 22 samples,
+  nothing wrong. 0.5 us longer than counted each: 158 samples (8 us) after 16, nothing wrong. 3 us longer each: old samples in
+  a half after 48 us, which the check sees; with a new start after every 3, none. 125 tunes a second for 60 s is hours in the
+  emulator, so by count, 200 streams of 7500 tunes: off by up to 1 us each (more than is expected: the timing is in cycles)
+  157 us at worst without a new start, 40 with one after every 256, 10 with one after every 16; off by up to 0.1 us each, 16
+  us without, 3.6 with one after every 256. So if the chip were off by a microsecond a tune, in place would need a new start
+  every 16 tunes and be worth little; step 5's third run (7500 tunes, none by a new start) says which it is.
+- `tools/hop-check.py` looks at a recording with tunes by what is on the air (step 7): a steady line's phase has no step
+  within a run of blocks (samples in order; it sees 32 old samples or more), and a transmitter's bursts begin on a beat
+  whose rate is the same with few and with many tunes a second (numbers right; 0.1 us a tune is 12 ppm at 125 tunes a
+  second). `--selftest`: made-up recordings, whole and with each fault.
 - Step 3 again: 1228 of 1250 done, 17 left out (1 the first time), the hole 642 us on average and 1325 at most, the recorder's
   end 162. The 17 are commands that did not come whole (the chip's count; no error of a tune). They are not tunes refused for
   a frame: each of those leaves some 32000 samples lost elsewhere, and there were none. Nor too many at a time: five wait, six

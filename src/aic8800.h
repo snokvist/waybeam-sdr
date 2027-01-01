@@ -26,9 +26,13 @@ struct Aic8800Config {
   uint32_t source = 0x00f10010; // where in the receiver the samples are taken (FINDINGS)
   uint32_t width = 0xffffffff;  // its bandwidth word; all ones: as the driver tuned it
   bool count = false;  // a test: a number in place of the first four of every 256 samples (aic8800_count_ok)
-  bool in_place = false; // hop_at() with the recorder running: only the 0.16 ms of the tune itself are missing. 20 MS/s only.
-                         // NOT YET SHOWN ON A BOARD (aic8800/FINDINGS.md, "Tunes at a sample"): off, a tune at its sample starts
-                         // the recorder anew and loses what its ring held, 0.5 to 1.3 ms
+  bool in_place = false; // hop_at() without a new start of the recorder: only the 0.15 ms of the tune are missing. 20 MS/s
+                         // only. Off: a tune at its sample starts the recorder anew and loses what its ring held, 0.5 to 1.3 ms.
+                         // The recorder stands still while the chip tunes, and the chip's program counts that in by its own
+                         // clock: what it is off adds up in Block::sample from tune to tune, until a tune by a new start
+  int still = 0;         // in_place: 240ths of a microsecond that the recorder stands still beyond what the program times.
+                         // Found on the chip (aic8800/FINDINGS.md): Stats::ring says what is left of it
+  unsigned renew = 256;  // in_place: after so many tunes one by a new start, which sets the count right. 0: never
 };
 
 class Aic8800Rx {
@@ -48,8 +52,8 @@ public:
     uint32_t tuned = 0, refused = 0;             // of hop_now(): done, and not (tune_error says why of the last)
     uint32_t tune_error = 0;                     // 1: no frequency for it, 2: the chip's MAC did not come to rest in 1 ms (nothing changed)
     double idle_us = 0, tuned_us = 0, tune_us = 0; // the last one: until the MAC rested, until tuned, until it was back
-    int ring = 0; // samples between where the recorder stopped and where the clock says it was then: the same few in every
-                  // stream. Another number after in_place tunes: they disturb the recorder, and the blocks are not to be trusted
+    int ring = 0; // samples between where the recorder stopped and where the chip's count has it then: the same few in every
+                  // stream (what a stop takes). After in_place tunes: that, and what the count is off since the last new start
   };
   struct Block {
     uint64_t sample = 0; // its first one's number, to the sample also after a hop: more than the last block's end where packets

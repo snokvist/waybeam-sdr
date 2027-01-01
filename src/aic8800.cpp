@@ -251,8 +251,9 @@ void Aic8800Rx::start(const Aic8800Config &c) {
 
 void Aic8800Rx::begin(const Aic8800Config &c) {
   prepare(c);
-  const uint32_t par[10] = {0xffffffff, c.width, c.source, c.fast ? 0x40u : 0x60u, static_cast<uint32_t>(16384 * kClock / rate_of(c.fast)), c.count ? 1u : 0u, 0,
-                            static_cast<uint32_t>(std::lround(c.mhz)), c.gain < 16 ? c.gain : 255, c.in_place ? 1u : 0u};
+  const uint32_t par[12] = {0xffffffff, c.width, c.source, c.fast ? 0x40u : 0x60u, static_cast<uint32_t>(16384 * kClock / rate_of(c.fast)), c.count ? 1u : 0u, 0,
+                            static_cast<uint32_t>(std::lround(c.mhz)), c.gain < 16 ? c.gain : 255, c.in_place ? 1u : 0u,
+                            static_cast<uint32_t>(c.still), c.renew};
   put(kPar, par, sizeof par);
   _id = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
   put(kId, _id);

@@ -17,6 +17,7 @@ int main(int argc, char **argv) {
   wsdr::Aic8800Config c;
   std::vector<std::string> a;
   double every = 8, ahead = 20; // ms, of hopat
+  bool timed = false;           // rec: tunes by turns, as hopat's
   for (int i = 1; i < argc; i++) {
     const std::string s = argv[i];
     if (s == "--fast")
@@ -24,9 +25,13 @@ int main(int argc, char **argv) {
     else if (s == "--place")
       c.in_place = true;
     else if (s == "--every" && i + 1 < argc)
-      every = std::atof(argv[++i]);
+      every = std::atof(argv[++i]), timed = true;
     else if (s == "--ahead" && i + 1 < argc)
       ahead = std::atof(argv[++i]);
+    else if (s == "--still" && i + 1 < argc)
+      c.still = std::atoi(argv[++i]);
+    else if (s == "--renew" && i + 1 < argc)
+      c.renew = static_cast<unsigned>(std::atoi(argv[++i]));
     else if (s == "--gain" && i + 1 < argc)
       c.gain = static_cast<unsigned>(std::atoi(argv[++i]));
     else if (s == "--source" && i + 1 < argc)
@@ -38,11 +43,14 @@ int main(int argc, char **argv) {
   }
   if (a.size() < 2 || (a[0] == "rec" && a.size() < 4)) {
     std::fprintf(stderr, "wsdr_aic8800 test MHZ [SECONDS]      is the stream whole? a number at the start of every 256 samples\n"
-                         "wsdr_aic8800 rec MHZ SECONDS FILE [MHZ2]  I/Q, signed 8 bits; MHZ2: a hop to it at half time (says where; with --place as hopat's)\n"
+                         "wsdr_aic8800 rec MHZ SECONDS FILE [MHZ2]  I/Q, signed 8 bits; MHZ2: a hop to it at half time (says where; with --place as hopat's),\n"
+                         "                                     or with --every MS by turns as hopat. FILE.idx: where the blocks stop following each\n"
+                         "                                     other: the sample of the file, its number in the stream, MHz (tools/hop-check.py)\n"
                          "wsdr_aic8800 rate MHZ                measures the sample rate\n"
                          "wsdr_aic8800 hop MHZ MHZ2 [SECONDS]  one stream, by turns on the two, 0.2 s each\n"
                          "wsdr_aic8800 hopat MHZ MHZ2 [SECONDS]  the same by the chip itself at samples it is given (2350..2850 MHz), one every --every MS (8),\n"
-                         "                                     told --ahead MS (20); --place: with the recorder running (aic8800/FINDINGS.md)\n"
+                         "                                     told --ahead MS (20); --place: without a new start of the recorder, --still N and\n"
+                         "                                     --renew N as Aic8800Config's (aic8800/FINDINGS.md)\n"
                          "  --fast: 40 MS/s, not 20   --gain 0..15: fixed, the least to the most (MHZ2 under 256: the same)   --source HEX   --width HEX (aic8800/README.md)\n");
     return 2;
   }
@@ -160,9 +168,13 @@ int main(int argc, char **argv) {
     }
     const bool test = a[0] == "test";
     const double sec = a.size() > 2 ? std::atof(a[2].c_str()) : 10;
-    std::FILE *f = test ? nullptr : std::fopen(a[3].c_str(), "wb");
-    if (!test && !f)
+    std::FILE *f = test ? nullptr : std::fopen(a[3].c_str(), "wb"), *idx = test ? nullptr : std::fopen((a[3] + ".idx").c_str(), "w");
+    if (!test && (!f || !idx))
       throw std::runtime_error(a[3] + " cannot be written");
+    const double mhz2[2] = {c.mhz, a.size() > 4 ? std::atof(a[4].c_str()) : 0};
+    const auto step = static_cast<uint64_t>(every * 1e-3 * rx.rate_of(c.fast)), far = static_cast<uint64_t>(ahead * 1e-3 * rx.rate_of(c.fast));
+    uint64_t by = 0, filed = 0;
+    unsigned tuned = 0, tunes = 0, at = 0, was = 0;
     c.count = test;
     rx.start(c);
     std::vector<int8_t> iq(2 * rx.kPacket);
@@ -180,14 +192,25 @@ int main(int argc, char **argv) {
       idle = 0, last = std::chrono::steady_clock::now();
       if (!got++)
         first = last;
-      if (!test && a.size() > 4 && !hopped && std::chrono::duration<double>(last - t0).count() >= sec / 2)
+      if (!test && a.size() > 4 && timed) { // tunes by turns, each told `ahead` of its sample
+        if (got == 1)
+          by = b.sample + far;
+        for (; b.sample + b.samples + far >= by; by += step)
+          at ^= 1, rx.hop_at(by, mhz2[at]);
+      } else if (!test && a.size() > 4 && !hopped && std::chrono::duration<double>(last - t0).count() >= sec / 2)
         hopped = 1, std::printf("hop asked at block %llu: %s\n", static_cast<unsigned long long>(got - 1), // (--place: by the chip, --ahead ms later)
                                 (c.in_place ? rx.hop_at(b.sample + b.samples + static_cast<uint64_t>(ahead * 1e-3 * rx.rate_of(c.fast)), std::atof(a[4].c_str())) : rx.hop_now(std::atof(a[4].c_str()))) ? "told" : "NOT TOLD");
-      if (hopped == 1 && b.tuned) // (the hop's own hole is not a loss)
+      if (idx && (got == 1 || b.sample != next || b.mhz != was))
+        std::fprintf(idx, "%llu %llu %u\n", static_cast<unsigned long long>(filed), static_cast<unsigned long long>(b.sample), b.mhz);
+      was = b.mhz, filed += b.samples;
+      if (timed && got > 1 && b.tuned != tuned) // (a tune's own hole is not a loss)
+        tunes++, hole += b.sample - next;
+      else if (hopped == 1 && b.tuned)
         hopped = 2, hole = b.sample - next, std::printf("first block at %u MHz, gain %u: block %llu of the file, %llu samples after the last one's end\n", b.mhz, b.gain,
                                                         static_cast<unsigned long long>(got - 1), static_cast<unsigned long long>(hole));
       else if (b.sample != next)
         gaps++, lost += b.sample - next;
+      tuned = b.tuned;
       if (got == 1)
         samples = 0; // (the rate is counted from the first block's end)
       else
@@ -199,8 +222,10 @@ int main(int argc, char **argv) {
         throw std::runtime_error(a[3] + ": disk full?");
     }
     if (f)
-      std::fclose(f);
+      std::fclose(f), std::fclose(idx);
     const auto s = rx.stop();
+    if (timed && tunes)
+      std::printf("%u tunes, %.0f us of hole each; ", tunes, static_cast<double>(hole) / tunes * 1e6 / rx.rate_of(c.fast));
     const double dt = std::chrono::duration<double>(last - first).count();
     std::printf("%llu packets, %.3f MS/s (asked: %.3f); lost %llu samples in %llu gaps", static_cast<unsigned long long>(got),
                 dt > 0 ? static_cast<double>(samples + lost + hole) / dt / 1e6 : 0, rx.rate_of(c.fast) / 1e6, static_cast<unsigned long long>(lost), static_cast<unsigned long long>(gaps));

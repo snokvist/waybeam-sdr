@@ -23,8 +23,9 @@
 //
 // A tune at once (told:) starts the recorder anew: what the ring held and the packet begun are not sent. One at its place, within
 // 2.4 GHz only (no clock of the chip is switched there: FINDINGS), ends the packet where it is, short (H_PARTS), and with P_PLACE
-// the recorder runs on through it: only the samples taken while it tuned are left out (look(), and "a tune that the recorder went
-// through" in run()).
+// the recorder is not started anew: it stands still while the MAC rests for the tune, and only that time and the part of 256
+// samples around it are missing (look(), and "a tune that the recorder went through" in run()). P_STILL: cycles that it stands
+// still beyond what the program times, a number found on the chip. P_RENEW: after so many such tunes one by a new start (0: never).
 typedef unsigned int u32;
 typedef volatile u32 v32;
 #define R(a) (*(v32 *)(a))
@@ -45,7 +46,7 @@ typedef volatile u32 v32;
 enum { H_SDIO, H_NUMBER, H_CHUNK, H_ID, H_WHOLE, H_CYCLES, H_MHZ, H_TUNED, H_GAIN, H_PARTS, H_SUB, H_WORDS = 16 };
 // PAR; RATE 0x60: 20 MS/s, 0x40: 40; CYCLES: a half of the ring lasts; PROBE 2: tune to MHZ and no more; PLACE 1: a tune at its
 // place with the recorder running (20 MS/s only: at 40 there is no time for it)
-enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_COUNT, P_PROBE, P_MHZ, P_GAIN, P_PLACE };
+enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_COUNT, P_PROBE, P_MHZ, P_GAIN, P_PLACE, P_STILL, P_RENEW };
 // What the recorder runs on, the low bits here: 0, the receiver's own clock, with samples in two's complement; 80 MS/s, of which RATE takes
 // every fourth or second, at any frequency. (2, the converter's clock: the carrier / 62.5 or / 58.75, offset binary: FINDINGS)
 #define CLOCK R(0x4034202c)
@@ -60,16 +61,20 @@ enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_COUNT, P_PROBE, P_MHZ, 
 #define slot(i) ((u32 *)(((i) % NS < NS / 2 ? 0x1a8000 : 0x1c4000) + (i) % (NS / 2) * SLOT))
 #define QN 6 // tunes that can wait for their place
 #define SOON 10500 // cycles: longer than a run of packing
+#define LATER 6144 // cycles after a half's end, by the count, at which it is taken with P_PLACE: two parts, for what the count is off (look())
 static struct { u32 fill, iss, done, t, maxs, maxq, w0; } g; // (w0: the firmware's own width word)
 static struct {
   u32 lo, hi, n, sum, mhz, at; // the host's digits (word()): the last five, those before them, how many, their sum; mhz and at: as
                           // the last 7 left them
   u32 p0, t0, per, sub;   // the recorder's place, in parts of 256 samples, at the cycle t0; the cycles of a part; the cycles by
                           // which its parts begin after a multiple of 256 samples of the stream
+  u32 base;               // the part the ring began with at the recorder's last start
   u32 place, mac, gain, cur; // P_PLACE; the MAC's state, as it was when the recorder first started; the fixed gain; the MHz the
                           // receiver is tuned to
   u32 qn, asked, refused; // tunes that wait; the MAC was asked to rest for the first of them
   u32 cut, at0, at1, mhz1; // one done while the recorder ran, which the packing has not come to: the parts at0 up to at1 are left out
+  u32 jump, still, renew, since, seen; // the parts by which those after it are numbered higher; P_STILL, P_RENEW; such tunes
+                          // since the recorder's last start; the cycle of the last look that found the MAC not at rest
   struct { u32 at, mhz; } q[QN];
 } h;
 
@@ -211,10 +216,16 @@ static void pop(void) {
 // words, and a tune whose place has come. 1: the host sent a message. 2: the MAC did not come back from a tune. 4: h.mhz at once,
 // a tune or a gain. 8: the tune of h.q[0] now, by a new start of the recorder.
 // With P_PLACE that tune is done here, while the recorder runs: the MAC is asked to rest, and at the first look that finds it so
-// (the same one, unless a Wi-Fi frame is on the air) the firmware tunes, some 0.15 ms in which nothing else is done. The packing
-// is told which parts to leave out. Not tried before this: a tune with the recorder running, and the host fetching meanwhile.
+// (the same one, unless a Wi-Fi frame is on the air) the firmware tunes, some 0.15 ms in which nothing else is done.
+// The recorder stands still while the MAC rests, and goes on where it was (measured: FINDINGS). Its place cannot be read while
+// it runs, so the rest is timed here and counted in: the ring's halves end that much later (h.t0), and what is recorded from
+// then on is numbered that much higher (h.jump parts, h.sub). The packing is told which parts to leave out: the one the
+// recorder stood in, the one before it, and those of the 10 us after. What the timing is off adds up from tune to tune, in
+// where the program has the recorder and in the numbers alike: up to 10 us of it the parts left out are the right ones, up
+// to LATER a half of the ring is whole when it is taken. So after P_RENEW such tunes the next one is done by a new start of
+// the recorder, which is exact and begins the count anew.
 __attribute__((optimize("Os"), noinline)) static u32 look(void) {
-  u32 r = service() & SD_MESSAGE ? 1 : 0, t;
+  u32 r = service() & SD_MESSAGE ? 1 : 0, t, w0;
   const u32 w = word();
   if (w == 4)
     return r | 4;
@@ -228,19 +239,29 @@ __attribute__((optimize("Os"), noinline)) static u32 look(void) {
     h.refused++;
   if (!h.qn || h.cut || due() > 0)
     return r;
-  if (!h.place)
+  if (!h.place || (h.renew && h.since >= h.renew))
     return r | 8;
-  if (!h.asked) // (it rests within a microsecond, unless a frame is on the air: measured)
-    for (STATE = 0, h.asked = 1, t = CY; (STATE & 15) && CY - t < 720;)
+  w0 = h.asked;
+  if (!w0) { // (it rests within a microsecond, unless a frame is on the air: measured)
+    for (STATE = 0, h.asked = 1, h.seen = CY; (STATE & 15) && CY - h.seen < 720;)
       ;
-  if (STATE & 15)
+    t = CY;
+  } else // after a frame: it came to rest between the last look, which found it busy, and this one
+    t = h.seen + (CY - h.seen) / 2;
+  if (STATE & 15) {
+    h.seen = CY;
     return r;
-  h.at0 = now();
+  }
+  h.at0 = h.p0 - 65 + (h.seen - h.t0 + 64 * h.per) / h.per; // the part before the one the recorder was in when it still ran
+  h.since += w0 ? 16 : 1; // (after a frame the time is known to some 3 us only)
   RES[12] = tune(h.q[0].mhz, h.gain < 16 ? h.gain : 256, 0, h.mac);
+  t = CY - t + h.still; // the recorder stood still for this long
+  h.t0 += t, t += h.sub;
   width();
-  for (t = US; US - t < 10;) // (as after a tune at once)
+  for (w0 = US; US - w0 < 10;) // (as after a tune at once)
     ;
   h.at1 = now() + 1, h.mhz1 = h.cur = h.q[0].mhz, h.cut = 1, h.asked = 0;
+  h.jump = t / h.per, h.sub = t % h.per, h.base += h.jump, h.p0 += h.jump;
   pop();
   return RES[12] ? r | 2 : r;
 }
@@ -303,7 +324,7 @@ static void __attribute__((noinline)) probe(void) {
 
 static void run(void) {
   u32 m, i, j, n = 0, k, t, late = 0, drop = 0, part = 0, skip = 0, chunk = 0, mx = 0, why = 0, s0, s1, t1;
-  u32 base = 0, run, hop = 0, sum = 0, halves = 0, taken = 0, heard;
+  u32 sub = 0, run, hop = 0, sum = 0, halves = 0, taken = 0, heard;
   u32 *o = 0;
   u32 mhz = PAR[P_MHZ], tuned = 0, refused = 0;
   const u32 rate = PAR[P_RATE], cycles = PAR[P_CYCLES], count = PAR[P_COUNT], id = ID;
@@ -314,7 +335,7 @@ static void run(void) {
     ((u32 *)&g)[i] = 0;
   for (i = 0; i < sizeof h / 4; i++)
     ((u32 *)&h)[i] = 0;
-  h.per = cycles / 64, h.place = PAR[P_PLACE] && rate == 0x60, h.gain = PAR[P_GAIN], h.cur = mhz;
+  h.per = cycles / 64, h.place = PAR[P_PLACE] && rate == 0x60, h.gain = PAR[P_GAIN], h.cur = mhz, h.still = PAR[P_STILL], h.renew = PAR[P_RENEW];
   for (i = 0; i < NS; i++)
     for (j = 0; j < SLOT / 4; j++) {
       const u32 a = (u32)(slot(i) + j), w = R(a);
@@ -342,14 +363,14 @@ again: // the recorder from the ring's start, a packet from its start
   if (k) { // not the first start: where in the stream this one is, to the cycle, counted on from the end (t) of the half that the
            // last one was in. Nothing is rounded away: the sample numbers stay right over any number of starts
     const u32 u = (u32)((int)(j - t) + (int)(h.sub + cycles));
-    base += 64 * (k - 1) + u / h.per, h.sub = u % h.per;
+    h.base += 64 * (k - 1) + u / h.per, h.sub = u % h.per;
   }
   t = j;
   part = 0;
-  chunk = base;
+  chunk = h.base, sub = h.sub, h.since = 0;
   for (k = 1;; k++) {
     t += cycles;
-    h.p0 = base + 64 * (k - 1), h.t0 = t - cycles;
+    h.p0 = h.base + 64 * (k - 1), h.t0 = t - cycles;
     if ((int)(CY - t) > 0) { // the recorder came to the half that it had not been given back yet: what it holds now is not known
       late++;
       goto lost;
@@ -361,7 +382,7 @@ again: // the recorder from the ring's start, a packet from its start
       why = 1;
       goto out;
     }
-    while ((int)(CY - t) < 720)
+    while ((int)(CY - (t = h.t0 + cycles)) < (int)(h.place ? LATER : 720)) // (a tune in place moves the half's end)
       if ((j = look()) > 1)
         goto did;
     CTL = (k & 1 ? 0x201 : 0x101) | rate; // the recorder has the one half, this the other
@@ -369,7 +390,9 @@ again: // the recorder from the ring's start, a packet from its start
     for (i = 0; i < 64; i += run, p += 256 * run, chunk += run) {
       while (h.qn && !h.cut && !h.asked && (u32)(due() - 1) < SOON) // a tune's place comes within this run: it is waited for
         ;
-      if ((j = look()) & 1) {
+      j = look();
+      t = h.t0 + cycles;
+      if (j & 1) {
         why = 2;
         goto out;
       }
@@ -378,14 +401,16 @@ again: // the recorder from the ring's start, a packet from its start
       run = PARTS - part < 64 - i ? PARTS - part : 64 - i; // parts in one go: to the packet's end or the half's, RUN at most
       if (run > RUN)
         run = RUN;
+      if (h.asked) // (the MAC is in a frame: when it comes to rest is to be seen closely)
+        run = 1;
       if (h.cut) { // a tune that the recorder went through: the packet ends before it, and the next one begins after it
         if (chunk - h.at0 < h.at1 - h.at0) {
           if (part && !skip)
             DONE(part);
           part = 0;
           run = h.at1 - chunk < 64 - i ? h.at1 - chunk : 64 - i;
-          if (chunk + run == h.at1)
-            h.cut = 0, mhz = h.mhz1, tuned++;
+          if (chunk + run == h.at1) // (the parts after it are numbered on from the time the recorder stood still)
+            h.cut = 0, mhz = h.mhz1, tuned++, chunk += h.jump, sub = h.sub;
           continue;
         }
         if (h.at0 - chunk < run)
@@ -407,7 +432,7 @@ again: // the recorder from the ring's start, a packet from its start
           o[H_MHZ] = mhz;
           o[H_TUNED] = tuned;
           o[H_GAIN] = h.gain | (R(0x4033b200) & 0xff) << 8; // and what the AGC last chose, dB
-          o[H_SUB] = h.sub / (cycles >> 14);
+          o[H_SUB] = sub / (cycles >> 14);
           o += H_WORDS;
         }
       }
@@ -492,7 +517,7 @@ out:
   while ((R(0x40342228) >> 31) && CY - t < 48000)
     ;
   RES[18] = R(0x40342228); // where the recorder stopped, and where the clock says it was when it was told to: for who
-  RES[19] = (h.p0 - base) * 256 + (t - h.t0) / (cycles >> 14); // wants to know whether it ran evenly (samples, of the ring's 32768)
+  RES[19] = (h.p0 - h.base) * 256 + (t - h.t0) / (cycles >> 14); // wants to know whether it ran evenly (samples, of the ring's 32768)
   CTL = 0;
   R(0x40342000) = s0;
   CLOCK = s1;
