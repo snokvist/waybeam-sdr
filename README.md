@@ -71,8 +71,8 @@ OEM-branded 8812BU: the **TP-Link Archer T3U Plus** (`2357:0138`), **Archer T4U 
 USB 2 and 40 MS/s continuous on USB 3, Intel Alder Lake xHCI) are RTL8812BUs under TP-Link's vendor id and work as the
 8812BU rows above. The **Archer T5U Plus** (`2357:0116`) is taken as one too: Linux's 8822BU driver lists its id, but
 nobody has tested it here yet. So are the **Buffalo WI-U3-866DHP** (`0411:03d0`) and the **ASUS USB-AC58** (`0b05:19aa`), for
-the same reason and as untested here. The **Linksys WUSB6300 V2** (`13b1:0045`) is taken on the word of
-[FPV-PitScope](https://github.com/Pwn3dP4nd4/FPV-PitScope), untested here too; the V1 (`13b1:003f`) is an RTL8812AU and doesn't work. Select them as `--pid 0xb812` (the
+the same reason and as untested here. So is the **Linksys WUSB6300 V2** (`13b1:0045`; Linux's driver calls it WUSB3600 v2, and
+[FPV-PitScope](https://github.com/Pwn3dP4nd4/FPV-PitScope) takes it too); the V1 (`13b1:003f`) is an RTL8812AU and doesn't work. Select them as `--pid 0xb812` (the
 alias table in `src/session.h`), not by the id that `lsusb` shows; each needs its own line in `tools/70-wsdr.rules`.
 
 Not supported: the **RTL8812AU** (`0bda:8812`, RTL8812A, Jaguar1) and the RTL8821AU have no LA block

@@ -44,7 +44,7 @@ inline constexpr UsbAlias kUsbAliases[] = {
     {0x2357, 0x0116, kPid8812bu}, // TP-Link Archer T5U Plus (Linux's rtw88_8822bu takes this id; not yet tested)
     {0x0411, 0x03d0, kPid8812bu}, // Buffalo WI-U3-866DHP (as the T5U Plus; tried in gilankpam/kepyur, by fpvDROID's word)
     {0x0b05, 0x19aa, kPid8812bu}, // ASUS USB-AC58 (as the T5U Plus)
-    {0x13b1, 0x0045, kPid8812bu}, // Linksys WUSB6300 V2 (by FPV-PitScope, which takes it; not yet tested. The V1, 13b1:003f, is an RTL8812AU)
+    {0x13b1, 0x0045, kPid8812bu}, // Linksys WUSB6300 V2 (as the T5U Plus; Linux calls it WUSB3600 v2. The V1, 13b1:003f, is an RTL8812AU)
 };
 
 // The Realtek pid a USB descriptor stands for: its own pid under 0bda, an alias's, else 0.

@@ -42,7 +42,23 @@ async function scene(name, { shuffle, aborts, runs }) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${got} packets, ${bad} out of order, ${errors} errors, ${noack} stops not acknowledged`);
   return ok;
 }
+// A read a stop left posted, from a run with slots of 64 bytes, completes in one with slots of 16: an error, and nothing past the slot
+async function smaller() {
+  const HEAP32 = new Int32Array(new SharedArrayBuffer(1 << 17)), HEAPU8 = new Uint8Array(HEAP32.buffer), posted = [];
+  const dev = { opened: true, vendorId: 0x0bda, productId: 0xb812, clearHalt: async () => {}, claimInterface: async () => {}, releaseInterface: async () => {},
+    transferIn: (_, n) => new Promise((ok) => posted.push(() => ok({ status: 'ok', data: new DataView(new Uint8Array(n).fill(7).buffer) }))) };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { usb: { getDevices: async () => [dev] } } });
+  const r = wsdrBulkIn(() => ({ HEAP32, HEAPU8 })), start = (b, bytes) => r.wsdrBulkStart(b, b + 64, b + 320, b + 576, b + 832, 64, 4, bytes);
+  start(1024, 64); await sleep(20);
+  r.wsdrBulkStop(1024); while (Atomics.load(HEAP32, 256) !== 1) await sleep(5);
+  start(65536, 16); await sleep(20);
+  posted[0](); await sleep(20);
+  const flagged = HEAP32[(65536 + 64) >> 2] === 1 && HEAP32[(65536 + 576) >> 2] === 1, past = HEAPU8.subarray(65536 + 832, 65536 + 832 + 64 * 16 + 64).some((x) => x);
+  console.log(`${flagged && !past ? 'ok  ' : 'FAIL'} a larger read carried over: ${flagged ? 'an error' : 'no error'}, ${past ? 'written past its slot' : 'nothing written'}`);
+  return flagged && !past;
+}
 let ok = true;
 for (const shuffle of [false, true]) for (const aborts of [true, false])
   ok = await scene(`${shuffle ? 'settled out of order' : 'in order'}, ${aborts ? 'a stop aborts the reads' : 'a stop leaves the reads posted'}`, { shuffle, aborts, runs: 3 }) && ok;
+ok = await smaller() && ok;
 process.exit(ok ? 0 : 1);

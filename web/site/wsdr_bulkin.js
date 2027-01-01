@@ -152,6 +152,7 @@ export function wsdrBulkIn(getModule, log = () => {}) {
             return fail(`transfer ${r.res.status}`);
           }
           const d = r.res.data;
+          if (d.byteLength > slotBytes) return fail(`a read of ${d.byteLength} bytes for a slot of ${slotBytes}`); // (carried over from a run with larger ones)
           put(landed++ % ring, new Uint8Array(d.buffer, d.byteOffset, d.byteLength), 0);
           pump();
         },
