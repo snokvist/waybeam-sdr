@@ -86,6 +86,9 @@ likely the adder of the phase is caught before its carries are through; that par
 - **The program can find the place:** `0x40342238`, the recorder's sample of the moment, reads `0x10001` at one of the three, in every run that was looked at. Counted from there, two places gave no jump in 85 runs, and the third gave them in 51 of 57.
   The place is another one each time the transmitter's side is switched on, and neither SysTick nor the counter at `0x4032011c` tells it.
 - **Exact cycles are hard to have:** a gap of 18 instructions lasts 18 cycles only if it is a multiple of 8 bytes long, and after a write no read begins for some 9 cycles. `tx/place.h` does both, and corrects itself once in eight writes.
+- **Video: weak colour in every second picture, and dots at the left edge.** In a recording from the air the points of each line began some 50 cycles late in one field and 58 in the other, and made up 8 in each group of eight: too much
+  was done between the sync's end and the first point, and reads of the host's packets seem to take some 20 cycles each. The colour burst fell into that time, and the places changed with it. The same delay in a simulation makes the
+  colour alternate in the same way. The emulator's test had taken reads as free. A corrected program passes the test and the simulation; it has not run on the chip yet.
 - Wirenboard saw lost packets at 240 MHz and none with the processor at 160, and did not know why: with that there is one place only. Not tried here.
 
 ## Wi-Fi packets, and how wide a signal can be (2027-01-01)
@@ -102,9 +105,16 @@ beside a modulated signal is the waveform's own, not a fault. By the model, with
 **So 20 MHz is the widest Wi-Fi signal there is to be had.** `tx/wifi.py` makes whole packets, a beacon among them, which fit in the chip's memory (0.92 ms) and are sent once at full speed (`tone.py 5805 @OUT.bin --long`).
 In the model two receivers of this repository, written apart from it, take them with the right checksum: 6, 12, 24 and 36 Mbit/s with `evidence/shaped-tx/rx11a.py`, 6, 24, 48 and 54 with `examples/cyberether/wifi_decoder.py`. 
 
-**On the air** (5805 MHz, gain step 1, peak amplitude 0x200): a beacon at 6 Mbit/s was received with the right checksum by an RTL8812BU and this repository's decoder, 23 of 30 at 19.5 dB, and **an ordinary Wi-Fi card (an MT7922 under Linux) listed the
-network in 6 of 6 scans**, at -48 dBm. Beacons at 24, 36, 48 and 54 Mbit/s: 4, 8, 8 and 5 of 10 each arrived right, so **54 Mbit/s gets through**, and what is lost does not depend on the rate: likely the
-jumps of the phase below: a packet's words are 9 cycles apart, a multiple of 3, so a whole packet has one place, and one place of three is bad. What is beside the channel is too strong for the standard's mask (11 to 13 dB below at 11 MHz where it asks for 20, 24 to 25 at 30 MHz where it asks for 40): a thing for a bench, weak and short.
+**On the air** (5805 MHz, gain step 1, peak amplitude 0x200, at close range, received by an RTL8812BU and this repository's decoder; one session each):
+
+| Packets that arrived right | 6 Mbit/s | 24 | 36 | 48 | 54 |
+|---|---|---|---|---|---|
+| the words wherever they fell | 23 of 30 | 4 of 10 | 8 of 10 | 8 of 10 | 5 of 10 |
+| the words on a good place (`tx/place.h`) | 30 of 30 | 30 of 30 | 30 of 30 | 30 of 30 | 30 of 30 |
+
+The jumps of the phase above were what was lost: a packet's words are 9 cycles apart, a multiple of 3, so a whole packet has one place, and one place of three is bad. Recorded inside the chip, 9 of 9 usable recordings at 24 to 54 Mbit/s
+match the intended packet at 40 to 42 dB (3 more heard nothing); on the bad place they are ruined. **An ordinary Wi-Fi card (an MT7922 under Linux) lists the network**, at 6 Mbit/s and at 54, at -48 and -49 dBm.
+What is beside the channel is too strong for the standard's mask (11 to 13 dB below at 11 MHz where it asks for 20, 24 to 25 at 30 MHz where it asks for 40): a thing for a bench, weak and short.
 
 Analog video has no such limit: it is frequency alone. [video/](video/README.md) sends it, as a stream from the host.
 
@@ -115,6 +125,7 @@ Analog video has no such limit: it is frequency alone. [video/](video/README.md)
 - **The recorder misses some runs**: the tap shows a constant, in 5 of 20 runs in a row, and in about half of an earlier 25. The waveform is sent all the same: an RTL8812BU heard it. Why is not known. `tone.py` says `recorded`
   false, and without `--output` ends with 3.
 - **After a run the firmware writes into the first 16 KiB of the ring**: the tap is read from its second half.
+- **While the recorder runs, a read of its ring gives no data of one's own**: a packet that is to be recorded lies at `0x172000` (2000 words at most), not in the ring.
 - **The output stage's bits (`0x40344088`, 20 to 22) are a switch by hand.** They are off while the chip receives as usual, so they do not say whether the amplifier is off: the listening with the stage off does.
 - **`0x40342278` is no second way**, as far as seen: the firmware's calibration of the carrier's rest sets an I and a Q there (12 bits each), which would be plain I/Q. Changed every 10 us while a tone ran, it left nothing on
   the taps `f70010` and `44f20010`. It may act behind them.
@@ -130,6 +141,5 @@ Analog video has no such limit: it is frequency alone. [video/](video/README.md)
 
 - The power in dBm, harmonics, and what is sent more than some 50 MHz away.
 - Amplitudes over 0x200, bit 6 of the output stage (`--strong`), and 2.4 GHz.
-- `tone.c` and `wifi.py` do not use `tx/place.h` yet: see "The jumps of the phase".
 - A stream of both amplitude and frequency: [video/](video/README.md) streams frequency alone.
 - The floor beside a modulated signal, and the pause after each round.
