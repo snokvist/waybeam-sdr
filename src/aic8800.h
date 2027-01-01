@@ -30,8 +30,8 @@ struct Aic8800Config {
                          // only. Off: a tune at its sample starts the recorder anew and loses what its ring held, 0.5 to 1.3 ms.
                          // The recorder stands still while the chip tunes, and the chip's program counts that in by its own
                          // clock: what it is off adds up in Block::sample from tune to tune, until a tune by a new start
-  int still = 0;         // in_place: 240ths of a microsecond that the recorder stands still beyond what the program times.
-                         // Found on the chip (aic8800/FINDINGS.md): Stats::ring says what is left of it
+  int still = -138;      // in_place: 240ths of a microsecond that the recorder stands still beyond what the program times.
+                         // Measured on the chip (aic8800/FINDINGS.md): Stats::off_sum and on say what is left of it
   unsigned renew = 256;  // in_place: after so many tunes one by a new start, which sets the count right. 0: never
 };
 

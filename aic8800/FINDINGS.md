@@ -599,6 +599,41 @@ them, 45 to 47 C, the processor's clock on "ondemand"):
   default, more where tunes wait for frames) wait as before, and can lose a command or be refused as before (the second
   reader: 1 of 14 in a run with frames).
 
+**That build on the board** (fb48e5b, the same day; `tools/hop-test.sh` 0 to 7b, none hung):
+
+- The fixed number: **`still` is -138** (the recorder stands still 11.5 samples, 0.58 us, less than the program times), found
+  at 2520 and 2560 MHz from 30 stretches of 16 tunes; it is the default now. With it, 32 such stretches: the count's error
+  at their ends 12 samples rms (5 of the 467 tunes had waited for a frame, also there).
+- 1243 tunes at 2520 and 2560 MHz, a new start after every 256: at the ends of six stretches the recorder was 27 to 79
+  samples ahead of the count. 7465 tunes at 2400 and 2480 MHz, 46 of them waited for a frame: 32 stretches, 111 behind to 78
+  ahead; 2 left out, 1 refused; the hole 171 us on average. All within the 200 (10 us) that the program allows for.
+- **The recorder stands still for the whole of the MAC's rest, also while a gain's table is loaded**: with a fixed gain
+  (the hole 272 us) 10 tunes ended 3 samples from the count; 621 tunes, three stretches, 16 to 65 behind.
+- What is left for a tune differs from one kind of run to another, and the cause is not known: +0.25 samples a tune (2520
+  and 2560, 256 to a stretch), -0.05 (2400 and 2480), -0.19 (2420 and 2460, fixed gain), +0.54 (2427 and 2433, 61 tunes,
+  a recording), -0.13 and +0.75 (the same with a radio on, 61 and 8 tunes). Within one run the stretches agree (16 to 20
+  samples rms), so these are not chance. At 256 tunes to a stretch the largest is 138 samples, 6.9 us of the 10: it holds,
+  with less to spare than reckoned. Not separated: the frequency, the gain, how far apart the tunes are, recording or not.
+- **By the samples themselves** (`tools/hop-check.py`, written anew for it):
+  - Old samples, the fault of the build before: none in a recording with 61 tunes and no radio, none in the two with a
+    radio, none in one with no tune at all. The test: 32 or more samples in a row that equal, to the bit, those one round
+    of the ring before (less the parts a tune leaves out), ending where a part ends. Put into the recording with no tune
+    by hand, 32, 128 and 1000 at the end of five halves: found each time (24 too; at 16 one place by chance). The first
+    check, the phase of a steady line, was of no use: the line at 2429.93 MHz was not there, and a stronger one at
+    2430.18 with side lines every 45 kHz failed it with no tune at all. That line also makes up to 35
+    samples equal one round before by chance, at one distance (29440), ending anywhere: hence "where a part ends".
+  - An ExpressLRS radio at 500 Hz, its packets chosen by width and length and timed by their chirps (to 0.5 us), a tune
+    every 8 ms against one every 64 ms, 0.5 s each: 54 and 87 packets whole between tunes; within 12 us of one beat 100
+    and 97 %; the packets at its densest place 0.44 and 0.49 us rms; the middles of the runs between tunes 0.37 us rms
+    (25 runs, -0.9 to +0.6); the beat's rate 2.6 ppm apart, +- 4.5 (0.1 us a tune would be 12); a preamble of 12 and 16
+    of 20 symbols on the chirps' grid in 96 and 97 %. The marks were put down before the recording with many tunes was
+    looked at. What it would see: the same step at every tune from 0.12 us; steps that go both ways from some 2 us; six
+    samples or more missing in a packet; not: fewer than 32 old samples outside a packet.
+  - The radio itself sends one packet in four 7.8 us later than the rest, and a few 51 and 99 us later: by their chirps,
+    with a whole preamble, and alike in both recordings. Where a packet's level rises says its start to some 10 us only,
+    and twice for some: the first check took every rise of every sender, and failed for that.
+- Not done: the radio's packets read to their checksum across the tunes (fpvNOW's reader on such a stream).
+
 Left out: packets of one half of the ring (64 parts, 33 blocks; built at first and taken out again: a sample would be with the
 program after 1.0 ms on average where it is 1.85, for 1221 packets a second where 646 are; nothing needs it yet, and it was a
 second length in the driver's receive path). A tune lighter than the firmware's (above). The MAC held at rest for a whole stream, which would take the Wi-Fi
