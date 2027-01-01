@@ -41,12 +41,11 @@ typedef volatile u32 v32;
 // A packet's header: SDIO's own word; the packet's number; its first sample / 256 (also over packets that were dropped, so a gap has
 // its length; the rest of that division is H_SUB, the same in all packets until the recorder is started anew); ID; how many packets were whole when the host was offered this one (more than NUMBER + 1: it is behind); a packet's
 // time in cycles; the MHz its samples were taken at (0: the host did not say); how often the stream was tuned so far; the gain;
-// how many times 256 samples it has (fewer than a packet holds: a tune at its place ended it); the cycles from its first sample
-// until the host was offered it; H_SUB
-enum { H_SDIO, H_NUMBER, H_CHUNK, H_ID, H_WHOLE, H_CYCLES, H_MHZ, H_TUNED, H_GAIN, H_PARTS, H_AGE, H_SUB, H_WORDS = 16 };
-// PAR; RATE 0x60: 20 MS/s, 0x40: 40; CYCLES: a half of the ring lasts; PROBE 2: tune to MHZ and no more; PARTS: of 256 samples in
-// a packet, 0: all that fit; PLACE 1: a tune at its place with the recorder running (20 MS/s only: at 40 there is no time for it)
-enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_COUNT, P_PROBE, P_MHZ, P_GAIN, P_PARTS, P_PLACE };
+// how many times 256 samples it has (fewer than a packet holds: a tune at its place ended it); H_SUB
+enum { H_SDIO, H_NUMBER, H_CHUNK, H_ID, H_WHOLE, H_CYCLES, H_MHZ, H_TUNED, H_GAIN, H_PARTS, H_SUB, H_WORDS = 16 };
+// PAR; RATE 0x60: 20 MS/s, 0x40: 40; CYCLES: a half of the ring lasts; PROBE 2: tune to MHZ and no more; PLACE 1: a tune at its
+// place with the recorder running (20 MS/s only: at 40 there is no time for it)
+enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_COUNT, P_PROBE, P_MHZ, P_GAIN, P_PLACE };
 // What the recorder runs on, the low bits here: 0, the receiver's own clock, with samples in two's complement; 80 MS/s, of which RATE takes
 // every fourth or second, at any frequency. (2, the converter's clock: the carrier / 62.5 or / 58.75, offset binary: FINDINGS)
 #define CLOCK R(0x4034202c)
@@ -61,13 +60,14 @@ enum { P_PACKETS, P_WIDTH, P_SOURCE, P_RATE, P_CYCLES, P_COUNT, P_PROBE, P_MHZ, 
 #define slot(i) ((u32 *)(((i) % NS < NS / 2 ? 0x1a8000 : 0x1c4000) + (i) % (NS / 2) * SLOT))
 #define QN 6 // tunes that can wait for their place
 #define SOON 10500 // cycles: longer than a run of packing
-static struct { u32 fill, iss, done, t, maxs, maxq, len, w0; } g; // (len: a packet's bytes; w0: the firmware's own width word)
+static struct { u32 fill, iss, done, t, maxs, maxq, w0; } g; // (w0: the firmware's own width word)
 static struct {
   u32 lo, hi, n, sum, mhz, at; // the host's digits (word()): the last five, those before them, how many, their sum; mhz and at: as
                           // the last 7 left them
   u32 p0, t0, per, sub;   // the recorder's place, in parts of 256 samples, at the cycle t0; the cycles of a part; the cycles by
                           // which its parts begin after a multiple of 256 samples of the stream
-  u32 place, mac, gain, cur; // P_PLACE; the MAC's state; the fixed gain; the MHz the receiver is tuned to
+  u32 place, mac, gain, cur; // P_PLACE; the MAC's state, as it was when the recorder first started; the fixed gain; the MHz the
+                          // receiver is tuned to
   u32 qn, asked, refused; // tunes that wait; the MAC was asked to rest for the first of them
   u32 cut, at0, at1, mhz1; // one done while the recorder ran, which the packing has not come to: the parts at0 up to at1 are left out
   struct { u32 at, mhz; } q[QN];
@@ -108,11 +108,21 @@ __attribute__((optimize("Os"), noinline)) static void gain(u32 e) {
   }
 }
 
+// The MAC to its state `st` again, after it was asked to rest, whether it came to rest or not. 0: it is there
+__attribute__((optimize("Os"), noinline)) static u32 back(u32 st, u32 wait) {
+  const u32 t = US;
+  STATE = st << 4;
+  while ((STATE & 15) != st && US - t < wait)
+    ;
+  R(0x40328070) = 4; // the MAC's "idle" interrupt: the firmware did not ask for it
+  return (STATE & 15) != st;
+}
+
 // `e`: gain() of it after the tune, which may have loaded the firmware's table again; 256: no
 __attribute__((optimize("Os"), noinline)) static u32 tune(u32 mhz, u32 e, u32 wait, u32 st) {
   const struct chan c = {mhz > 4000, 0, (unsigned short)mhz, (unsigned short)mhz, 0, (signed char)ENV[8], 0};
   const u32 t = US;
-  u32 err = 0, t2;
+  u32 err = 0, gone;
   if (mhz < 2350 || mhz > 6150 || (mhz > 2850 && mhz < 4850)) // where the synthesizer locks, less some 30 MHz at each end (FINDINGS)
     return 1;
   STATE = 0; // what its hal_machw_idle_req() (0x14d874) writes; the timer that one sets is not needed
@@ -129,13 +139,9 @@ __attribute__((optimize("Os"), noinline)) static u32 tune(u32 mhz, u32 e, u32 wa
     NEST--;
     RES[14] = US - t;
   }
-  STATE = st << 4;
-  t2 = US;
-  while ((STATE & 15) != st && US - t2 < (wait > TUNE_WAIT ? wait : TUNE_WAIT))
-    ;
-  R(0x40328070) = 4; // the MAC's "idle" interrupt: the firmware did not ask for it
+  gone = back(st, wait > TUNE_WAIT ? wait : TUNE_WAIT);
   RES[15] = US - t;
-  return err ? err : (STATE & 15) != st ? 3 : 0;
+  return err ? err : gone ? 3 : 0;
 }
 
 // What the host wrote to register 2, if anything. After a 7: 4, h.mhz at once; 5, h.mhz at the sample 256 * h.at; 6, a number that
@@ -171,10 +177,9 @@ static u32 service(void) {
   if (g.fill == g.iss)
     return st;
   slot(g.iss)[H_WHOLE] = g.fill;
-  slot(g.iss)[H_AGE] = CY - h.t0 - (slot(g.iss)[H_CHUNK] - h.p0) * h.per;
   DESC[0] = (u32)slot(g.iss);
   DESC[1] = 0;
-  DESC[2] = 0x80000000 + g.len;
+  DESC[2] = 0x80000000 + SLOT;
   g.iss++;
   g.t = CY;
   __asm__ volatile("dsb");
@@ -302,7 +307,6 @@ static void run(void) {
   u32 *o = 0;
   u32 mhz = PAR[P_MHZ], tuned = 0, refused = 0;
   const u32 rate = PAR[P_RATE], cycles = PAR[P_CYCLES], count = PAR[P_COUNT], id = ID;
-  const u32 parts = PAR[P_PARTS] - 1 < PARTS ? PAR[P_PARTS] : PARTS;
   __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(m));
   for (i = 0; i < 32; i++)
     RES[i] = 0;
@@ -310,8 +314,7 @@ static void run(void) {
     ((u32 *)&g)[i] = 0;
   for (i = 0; i < sizeof h / 4; i++)
     ((u32 *)&h)[i] = 0;
-  g.len = (64 + 256 * parts + 511) & ~511u;
-  h.per = cycles / 64, h.place = PAR[P_PLACE] && rate == 0x60, h.mac = STATE & 15, h.gain = PAR[P_GAIN], h.cur = mhz;
+  h.per = cycles / 64, h.place = PAR[P_PLACE] && rate == 0x60, h.gain = PAR[P_GAIN], h.cur = mhz;
   for (i = 0; i < NS; i++)
     for (j = 0; j < SLOT / 4; j++) {
       const u32 a = (u32)(slot(i) + j), w = R(a);
@@ -329,6 +332,8 @@ static void run(void) {
   t = US;
   while (US - t < 2000)
     ;
+  h.mac = STATE & 15; // (now, not at the start: there it may still be on its way from the tune before the stream, and every
+                      // tune of the stream would leave it where it was seen then)
   heard = t1 = US;
   k = 0;
 again: // the recorder from the ring's start, a packet from its start
@@ -370,7 +375,7 @@ again: // the recorder from the ring's start, a packet from its start
       }
       if (j)
         goto did;
-      run = parts - part < 64 - i ? parts - part : 64 - i; // parts in one go: to the packet's end or the half's, RUN at most
+      run = PARTS - part < 64 - i ? PARTS - part : 64 - i; // parts in one go: to the packet's end or the half's, RUN at most
       if (run > RUN)
         run = RUN;
       if (h.cut) { // a tune that the recorder went through: the packet ends before it, and the next one begins after it
@@ -395,10 +400,10 @@ again: // the recorder from the ring's start, a packet from its start
           drop++;
         } else {
           o = slot(g.fill);
-          o[H_SDIO] = 0x1f0000 + g.len - 4;
+          o[H_SDIO] = 0x1f0000 + SLOT - 4;
           o[H_CHUNK] = chunk;
           o[H_ID] = id;
-          o[H_CYCLES] = cycles * parts / 64;
+          o[H_CYCLES] = cycles * PARTS / 64;
           o[H_MHZ] = mhz;
           o[H_TUNED] = tuned;
           o[H_GAIN] = h.gain | (R(0x4033b200) & 0xff) << 8; // and what the AGC last chose, dB
@@ -414,10 +419,10 @@ again: // the recorder from the ring's start, a packet from its start
         o += 64 * run;
       }
       part += run;
-      if (part == parts || (parts <= 64 && i + run == 64)) { // whole; or a short one at the half's end: it is not to wait for the next
-        if (!skip)
-          DONE(part);
+      if (part == PARTS) {
         part = 0;
+        if (!skip)
+          DONE(PARTS);
       }
     }
     CTL = 0x301 | rate;
@@ -433,8 +438,11 @@ again: // the recorder from the ring's start, a packet from its start
     }
     if (j & 4) { // at once: tunes that wait are dropped
       h.qn = 0;
-      if (h.asked)
-        STATE = h.mac << 4, h.asked = 0;
+      if (h.asked && back(h.mac, TUNE_WAIT)) {
+        why = 3;
+        goto out;
+      }
+      h.asked = 0;
     } else { // at its place: the packet that was begun is sent as far as it came
       if (part && !skip)
         DONE(part);
@@ -477,8 +485,8 @@ again: // the recorder from the ring's start, a packet from its start
   }
 out:
   t1 = US - t1;
-  if (h.asked) // (for a tune that is not done now)
-    STATE = h.mac << 4;
+  if (h.asked && back(h.mac, TUNE_WAIT) && !why) // the MAC was asked to rest for a tune that is not done now
+    why = 3;
   CTL = 0x309 | rate;
   t = CY;
   while ((R(0x40342228) >> 31) && CY - t < 48000)

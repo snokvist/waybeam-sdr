@@ -329,7 +329,7 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
  		AICWFDBG(LOGSDPWRC, "%s s\n", __func__);
  		if (sdiodev->chipid == PRODUCT_ID_AIC8800D80 || sdiodev->chipid == PRODUCT_ID_AIC8800D80X2) {
  			if (aicwf_sdio_writeb(sdiodev, sdiodev->sdio_reg.wakeup_reg, 0x02) < 0) {
-@@ -2776,6 +2777,116 @@
+@@ -2776,6 +2777,108 @@
  
  #define SDIO_OTHER_INTERRUPT (0x1ul << 7)
  
@@ -345,36 +345,30 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 +u8 *aiciq_slot(void);
 +void aiciq_slot_done(const u8 *p, bool more);
 +#define AICIQ_BLOCKS 61
-+#define AICIQ_SHORT 33	/* a stream of short packets (P_PARTS in aic8800/firmware/stream.c): 64 + 16384 bytes */
 +enum { AICIQ_NUMBER = 1, AICIQ_WHOLE = 4, AICIQ_CYCLES = 5 };	/* words of a packet's header: aic8800/firmware/stream.c */
 +static unsigned long aiciq_fast, aiciq_polls, aiciq_enter;	/* packets, questions for one, times this began */
 +module_param(aiciq_fast, ulong, 0644);
 +module_param(aiciq_polls, ulong, 0644);
 +module_param(aiciq_enter, ulong, 0644);
 +
-+static bool aiciq_blocks(u8 st)
-+{
-+	return st == AICIQ_BLOCKS || st == AICIQ_SHORT;
-+}
-+
-+static void aiciq_other(struct aic_sdio_dev *sdiodev, const u8 *p, unsigned int len)
++static void aiciq_other(struct aic_sdio_dev *sdiodev, const u8 *p)
 +{
 +#ifdef CONFIG_PREALLOC_RX_SKB
 +	struct rx_buff *b = aicwf_prealloc_rxbuff_alloc(&sdiodev->rx_priv->rxbuff_lock);
 +
 +	if (!b)
 +		return;
-+	memcpy(b->data, p, len);
-+	b->len = len;
++	memcpy(b->data, p, AICIQ_BLOCKS * SDIOWIFI_FUNC_BLOCKSIZE);
++	b->len = AICIQ_BLOCKS * SDIOWIFI_FUNC_BLOCKSIZE;
 +	b->start = b->read = b->data;
 +	b->end = b->data + b->len;
 +#else
-+	struct sk_buff *b = __dev_alloc_skb(len, GFP_KERNEL);
++	struct sk_buff *b = __dev_alloc_skb(AICIQ_BLOCKS * SDIOWIFI_FUNC_BLOCKSIZE, GFP_KERNEL);
 +
 +	if (!b)
 +		return;
-+	memcpy(b->data, p, len);
-+	b->len = len;
++	memcpy(b->data, p, AICIQ_BLOCKS * SDIOWIFI_FUNC_BLOCKSIZE);
++	b->len = AICIQ_BLOCKS * SDIOWIFI_FUNC_BLOCKSIZE;
 +#endif
 +	aicwf_sdio_enq_rxpkt(sdiodev, b);
 +	complete(&sdiodev->bus_if->busrx_trgg);
@@ -391,16 +385,14 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
 +
 +	aiciq_enter++;
 +	while (1) {
-+		if (aiciq_blocks(st) && (p = aiciq_slot())) {
-+			const unsigned int len = st * SDIOWIFI_FUNC_BLOCKSIZE;	/* as many as the chip said, never more */
-+
++		if (st == AICIQ_BLOCKS && (p = aiciq_slot())) {
 +			st = 0;
-+			if (sdio_readsb(sdiodev->func, p, sdiodev->sdio_reg.rd_fifo_addr, len)) {
++			if (sdio_readsb(sdiodev->func, p, sdiodev->sdio_reg.rd_fifo_addr, AICIQ_BLOCKS * SDIOWIFI_FUNC_BLOCKSIZE)) {
 +				sdio_err("stream read failed\n");
 +				break;
 +			}
 +			if (p[2] != 0x1f || p[3]) {
-+				aiciq_other(sdiodev, p, len);
++				aiciq_other(sdiodev, p);
 +				break;
 +			}
 +			/* the next one: a packet's time (in cycles of 240 MHz) after this one was asked for; at once if the chip has it */
@@ -446,7 +438,7 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
  void aicwf_sdio_hal_irqhandler(struct sdio_func *func)
  {
  	struct aicwf_bus *bus_if = dev_get_drvdata(&func->dev);
-@@ -2796,6 +2907,7 @@
+@@ -2796,6 +2899,7 @@
  	}
  
  	//AICWFDBG(LOGDEBUG, "fdrv %s enter \r\n", __func__);
@@ -454,11 +446,11 @@ diff -ruN a/aic8800_fdrv/aicwf_sdio.c b/aic8800_fdrv/aicwf_sdio.c
      rwnx_wakeup_lock(sdiodev->rwnx_hw->ws_irqrx);
  
  
-@@ -2855,6 +2967,8 @@
+@@ -2855,6 +2959,8 @@
              sdio_err("ret=%d, intstatus=%x\r\n",ret, intstatus);
              return;
          } while (1);
-+        if (aiciq_blocks(intstatus) && aiciq_slot())
++        if (intstatus == AICIQ_BLOCKS && aiciq_slot())
 +            intstatus = aiciq_direct_rx(sdiodev, intstatus);
          if (intstatus & SDIO_OTHER_INTERRUPT) {
              u8 int_pending;

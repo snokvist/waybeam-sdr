@@ -33,7 +33,7 @@ constexpr uint32_t kFilter = 0x40320060; // 0: no Wi-Fi frames, which would land
 constexpr double kClock = 240e6;
 constexpr uint32_t kId = 0x1748fc; // a number of ours that the chip puts into every packet of the stream
 constexpr size_t kHeader = 64, kSlot = 32768, kSlots = 64; // a packet's header (its words: stream.c); the driver's ring
-enum { H_NUMBER = 1, H_CHUNK, H_ID, H_MHZ = 6, H_TUNED, H_GAIN, H_PARTS, H_AGE, H_SUB };
+enum { H_NUMBER = 1, H_CHUNK, H_ID, H_MHZ = 6, H_TUNED, H_GAIN, H_PARTS, H_SUB };
 constexpr unsigned long kCall = _IOWR('a', 1, uint32_t), kTell = _IOW('a', 2, uint64_t), kSend = _IOW('a', 3, uint64_t[2]);
 
 // A number for the chip's program as it takes it (stream.c): digits of base 6, the first first, each as 1..6 in bits 3, 2 and 0 of
@@ -251,8 +251,8 @@ void Aic8800Rx::start(const Aic8800Config &c) {
 
 void Aic8800Rx::begin(const Aic8800Config &c) {
   prepare(c);
-  const uint32_t par[11] = {0xffffffff, c.width, c.source, c.fast ? 0x40u : 0x60u, static_cast<uint32_t>(16384 * kClock / rate_of(c.fast)), c.count ? 1u : 0u, 0,
-                            static_cast<uint32_t>(std::lround(c.mhz)), c.gain < 16 ? c.gain : 255, c.short_packets ? 64u : 0u, c.in_place ? 1u : 0u};
+  const uint32_t par[10] = {0xffffffff, c.width, c.source, c.fast ? 0x40u : 0x60u, static_cast<uint32_t>(16384 * kClock / rate_of(c.fast)), c.count ? 1u : 0u, 0,
+                            static_cast<uint32_t>(std::lround(c.mhz)), c.gain < 16 ? c.gain : 255, c.in_place ? 1u : 0u};
   put(kPar, par, sizeof par);
   _id = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
   put(kId, _id);
@@ -274,7 +274,7 @@ void Aic8800Rx::begin(const Aic8800Config &c) {
 
 const uint8_t *Aic8800Rx::next(Block &b) {
   const uint8_t *p = nullptr;
-  uint32_t h[12];
+  uint32_t h[11];
   do { // a packet of the stream before this one can still come: not ours
     uint32_t slot = 0;
     pollfd f{_iq, POLLIN, 0};
@@ -289,7 +289,6 @@ const uint8_t *Aic8800Rx::next(Block &b) {
   _last = h[H_CHUNK];
   b.packet = h[H_NUMBER], b.sample = _blocks * 256 + h[H_SUB], b.samples = h[H_PARTS] * 256, b.mhz = h[H_MHZ], b.tuned = h[H_TUNED];
   b.gain = static_cast<uint8_t>(h[H_GAIN]), b.agc = static_cast<uint8_t>(h[H_GAIN] >> 8);
-  b.age_us = static_cast<float>(h[H_AGE] / (kClock / 1e6));
   _began = true;
   return p + kHeader;
 }

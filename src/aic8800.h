@@ -29,8 +29,6 @@ struct Aic8800Config {
   bool in_place = false; // hop_at() with the recorder running: only the 0.16 ms of the tune itself are missing. 20 MS/s only.
                          // NOT YET SHOWN ON A BOARD (aic8800/FINDINGS.md, "Tunes at a sample"): off, a tune at its sample starts
                          // the recorder anew and loses what its ring held, 0.5 to 1.3 ms
-  bool short_packets = false; // 16384 samples a packet, not 30976: a sample is with the program about 0.8 ms sooner, for nearly
-                              // twice the packets
 };
 
 class Aic8800Rx {
@@ -56,13 +54,12 @@ public:
   struct Block {
     uint64_t sample = 0; // its first one's number, to the sample also after a hop: more than the last block's end where packets
                          // were lost, where the chip did not keep up (Stats::late), or after a hop
-    uint32_t samples = kPacket; // fewer: short_packets, or hop_at() ended it
+    uint32_t samples = kPacket; // fewer: hop_at() ended it
     uint32_t packet = 0;
     uint32_t mhz = 0;    // where its samples were taken: all of them, a hop begins a block
     uint32_t tuned = 0;  // hops and changes of gain done before it
     uint8_t gain = 255;  // as Aic8800Config::gain, for its samples
     uint8_t agc = 0;     // what the chip's AGC last chose, dB (with a fixed gain it still chooses, to no effect)
-    float age_us = 0;    // from its first sample until the chip offered it to the host (which then fetches it: some 0.4 ms more)
   };
   struct Rate {
     double msps[8]; // measured over 8 lengths of time, each twice the one before
