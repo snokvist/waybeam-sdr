@@ -502,6 +502,30 @@ Not tried, each a step of `tools/hop-test.sh`, the ones that can hang the chip m
 4. A half of the ring taken over late, by up to 0.15 ms: when a tune lies over the half's end.
 5. A fixed gain put back with the recorder running (`gain()` after such a tune).
 
+**On the board, 2027-01-01, by the session that has it** (`tools/hop-test.sh`, steps 0 to 3; none hung; nothing ran beside
+them, 45 to 47 C, the processor's clock on "ondemand"):
+
+- The place 0x170800 to 0x171000 did not change over streams of the old build (also over 80 s), and the program runs from there:
+  the old tests as before.
+- **A stop of the recorder takes 8 us**: it ended 162 samples from the clock at 20 MS/s, 322 at 40, 161 in the steps with tunes.
+- A tune at a sample by a new start, the host fetching meanwhile, one every 100 ms: 30 of 30, the MAC at rest after 0 us, tuned
+  after 128 us, the block before a tune ends 0.72 to 0.75 ms before its sample (the ring's content), the hole is 0.88 ms, and
+  the new frequency is there 47 us before it was asked for at worst. So from the tune's start to the first sample after it
+  0.15 ms pass.
+- One every 8 ms for 10 s, the digits 0.25 ms apart: 1244 of 1250 done, 1 left out (refused by the chip: its digits ran into
+  each other; one tune of the run took 0.3 ms longer, the MAC in a Wi-Fi frame), the other five still waiting at the end; the
+  hole 0.63 ms on average, 0.93 at most; nothing wrong, nothing lost elsewhere.
+- **The digits 0.6 ms apart are too slow for a tune every 8 ms, and that run said nothing about the chip.** A command is 13
+  bytes and took 11 ms then (909 in 10 s). They piled up in the host (341 not taken: 8 waited), reached the chip after
+  their sample and were done at once, up to tens of ms late; the tool compared each with a later one of those it had asked for
+  ("394 elsewhere": an artifact, as the two frequencies no longer came by turns). Emulator, 0.75 ms a byte: each tune 1.7 ms
+  later than the one before, 25 ms after 16, all at the frequency asked. The "64592 samples lost elsewhere" are two tunes that
+  the chip refused because the MAC did not come to rest within 1 ms: the recorder was stopped for them, and started again
+  without a tune, a hole of 1.6 ms each (emulator: 1664 us). A stop needs no more than the 0.25 ms anyway (8 us, above).
+- A command that comes after its sample is done at once if it is up to 0.1 s late (at 20 MS/s). Later than that it would be
+  taken for one 0.42 s further on: with the driver's 0.25 ms, 8 that wait in the host are 34 ms, far from it. A command with a
+  digit missing or two run together is not done: its count or its check digit is wrong.
+
 Left out: packets of one half of the ring (64 parts, 33 blocks; built at first and taken out again: a sample would be with the
 program after 1.0 ms on average where it is 1.85, for 1221 packets a second where 646 are; nothing needs it yet, and it was a
 second length in the driver's receive path). A tune lighter than the firmware's (above). The MAC held at rest for a whole stream, which would take the Wi-Fi

@@ -11,16 +11,14 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 W=$here/wsdr_aic8800
-gap=/sys/module/aic8800_fdrv/parameters/aicsdr_gap
-was=
 E=
-trap 'c=$?; [ -z "$was" ] || echo "$was" > $gap; echo; echo "$E"; [ $c = 0 ] && echo "== step done" || echo "== STEP FAILED, exit $c"; dmesg | tail -4; exit $c' EXIT
+trap 'c=$?; echo; echo "$E"; [ $c = 0 ] && echo "== step done" || echo "== STEP FAILED, exit $c"; dmesg | tail -4; exit $c' EXIT
 run() { echo "# $*"; "$@" || exit $?; }
 case ${1:-} in
 0)	echo "== HANG (the program lies at 0x170800 now, 0x171000 before): the new driver, then what worked before"
 	E="EXPECTED: as before. 'lost 0 samples in 0 gaps, 0 packets wrong', 'late 0', 'ended when told'; 20.0000 MS/s.
 NEW in the chip's line: 'the recorder ended N samples from the clock'. N is what a stop takes, in samples: note it. It has to
-be the same within a few samples in every run of every step below.
+be the same within a few samples in every run of every step below (on the board of FINDINGS.md: 161 or 162, 322 at 40 MS/s).
 FAILS at the first stream: the place is not free after all. Then nothing else here can be tried before the program is built
 at 0x171000 again, with all of stream.c at -Os (it does not fit there otherwise)."
 	run "$here/sdr-up.sh" "$here"
@@ -39,24 +37,27 @@ Whether the sample numbers are right now needs a beat: see step 7."
 	E="EXPECTED: some 28 tunes asked, as many done but the last one or two, 0 left out, 0 elsewhere, 0 wrong, 0 lost elsewhere,
 refused 0, late 0. The hole 0.5 to 1.3 ms, the block before it ends 0.3 to 1.2 ms before the sample (what the ring held is lost
 this way), 'the new frequency is there' between 0.05 ms before it was asked for and 0.2 after (a negative number).
-EXIT 3, tunes left out and nothing else wrong: a Wi-Fi frame on the air for more than 1 ms (last error 2), or digits that
-ran into each other; step 3 says which, go on to it.
+EXIT 3, tunes left out and nothing else wrong: a Wi-Fi frame on the air for more than 1 ms, or digits that ran into each
+other while the chip waited for one: see step 3, and go on to it.
 HANGS: the bus has to be quiet for a tune within 2.4 GHz too. Then hop_at() is of no use as it is."
 	run "$W" hopat 2420 2460 3 --every 100 ;;
-3)	echo "== the same every 8 ms, 10 s: once with the digits 0.25 ms apart, once 0.6"
-	E="EXPECTED: some 1240 tunes each. Left out in the first run and not in the second: the stop of the recorder and the tune
-keep the program from looking for more than 0.25 ms, and digits run into each other (nothing is done wrongly then, the tune is
-left out): without in_place the gap has to be 600. In place (step 4 on) the program looks away for 0.15 ms only.
-Left out in the second run too: not the digits. The chip's line says why the last one was refused."
-	was=$(cat $gap) || exit 1
-	echo "# $W hopat 2420 2460 10 --every 8 --ahead 40   (tunes may be left out in this run: exit 3)"
-	"$W" hopat 2420 2460 10 --every 8 --ahead 40 || [ $? = 3 ] || exit 1
-	echo 600 > $gap
-	run "$W" hopat 2420 2460 10 --every 8 --ahead 40 ;;
+3)	echo "== the same every 8 ms, 10 s"
+	E="EXPECTED: some 1250 tunes asked, all done but the five that still wait at the end and a few 'left out' (exit 3 is a pass
+here): the chip refuses a tune when the MAC is in a Wi-Fi frame for more than 1 ms (then the recorder was stopped for nothing:
+some 32000 'samples lost elsewhere' for each), and it loses a command whose digits ran into each other while it waited for such
+a frame. 0 elsewhere, 0 wrong, late 0. The hole 0.5 to 1.0 ms.
+On the board of FINDINGS.md: 1244 of 1250 done, 1 left out, hole 628 us on average.
+MANY left out, or 'elsewhere' above 0: the commands do not reach the chip in time. One is 13 bytes, 0.33 ms each with the
+driver's aicsdr_gap of 250: 4.3 ms. (With a gap of 600 a command takes 11 ms, more than the 8 ms between two tunes: they pile
+up in the host, reach the chip after their sample and are done at once, late; the tool then compares each with the wrong one
+of those it asked for. That was this step's second run at first, and it showed nothing about the chip.)"
+	echo "# $W hopat 2420 2460 10 --every 8 --ahead 40   (a few tunes may be left out: exit 3)"
+	"$W" hopat 2420 2460 10 --every 8 --ahead 40 || [ $? = 3 ] || exit 1 ;;
 4)	echo "== HANG (a tune with the recorder running): in place, every 100 ms"
 	E="EXPECTED: 'the block before one ends' between 26 us before and 2 us after 'the sample the tune was to begin at' (-26 to
 2; later where a Wi-Fi frame was on the air: by the rest of that frame), 'the hole is 150 to 180 us', 'there 20 to 70 us before
 it was asked for', 0 left out, 0 wrong, 0 lost elsewhere, refused 0, late 0, and THE RECORDER ENDED WHERE IT DID IN STEP 0.
+EXIT 3 with one or two left out and the rest as said: as in step 3, go on.
 ANOTHER NUMBER there (the tool cannot know step 0's: compare by eye): the tune stops or resets the recorder, and the blocks
 after it are not what their numbers say. in_place is not to be used then, and is to be taken out of the code again; steps 5
 and 6 fall away, hop_at() without it stays.
