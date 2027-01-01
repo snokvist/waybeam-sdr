@@ -16,6 +16,9 @@ Measured on one board, an Eachine ground, 2026-12-31 ([FINDINGS.md](FINDINGS.md)
 | Tuning | any whole MHz of 2350 to 2850 and 4850 to 6150: all the synthesizer reaches, less some 30 MHz at each end (measured). Another one in a running stream, in either band: `hop_now()`, tuned in 0.15 ms, a hole of about 1 ms in the samples (with the begun packet and what the ring held; at 40 MS/s 1.5 ms more are lost), settled from the first sample, 6 to 7 ms from the asking to the first block ([FINDINGS.md](FINDINGS.md)) |
 | Gain | the chip's own AGC, or one of its 16 steps fixed (`Aic8800Config::gain`, `set_gain()` in a running stream, `--gain`): 0 the least, 15 the most, about 6 dB a step. A block says which, and what the AGC last chose in dB ([FINDINGS.md](FINDINGS.md)) |
 
+The board's HDMI output puts lines into both bands, at frequencies that depend on the screen mode: [HDMI.md](HDMI.md) has which
+mode hits which channel.
+
 While it receives there is no Wi-Fi. Nothing installed is changed, and a restart brings the Wi-Fi back in any case.
 
 ## Using it
