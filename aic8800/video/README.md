@@ -1,6 +1,6 @@
 # Analog video from the AIC8800D80
 
-**It works on the air, for the up to 1 s at a time that was tried** (2027-01-01, one board). The built-in Wi-Fi chip of a Radxa Zero 3W as an analog FPV video transmitter: PAL in colour, FM, from any pictures that ffmpeg can give. A use for it: a ground station or camera with digital
+**It works on the air, for the up to 10 s at a time that it allows** (2027-01-01, one board). The built-in Wi-Fi chip of a Radxa Zero 3W as an analog FPV video transmitter: PAL in colour, FM, from any pictures that ffmpeg can give. A use for it: a ground station or camera with digital
 video shows its picture on anybody's analog 5.8 GHz goggles, with no other part than the chip that is on the board. Experimental; which rules apply to sending is for you to know.
 
 ```sh
@@ -12,28 +12,29 @@ ffmpeg ... | ./vtx 5805 --seconds 2 --output 1                                  
 
 ## How
 
-- **FM is what this chip does best:** one register sets the transmitter's frequency (../TX.md), so a point of the picture is one write, 2 bytes from the host, and the amplitude never changes. 13.3 M points/s carry the whole of PAL with its colour at 4.43 MHz.
-- **A packet is a line:** `pal.h` makes each picture line's 764 frequencies, the colour burst and the picture, with the line's number. 22 MB/s over SDIO, which took 48.
+- **FM is what this chip does best:** one register sets the transmitter's frequency (../TX.md), so a point of the picture is one write, 2 bytes from the host, and the amplitude never changes. 12.3 M points/s carry PAL with its colour at 4.43 MHz.
+- **A packet is a line:** `pal.h` makes each picture line's 704 frequencies, the colour burst and the picture, with the line's number. 22 MB/s over SDIO, which took 48.
+- **Every write is on its cycle** (`../tx/place.h`; why: ../TX.md, "The jumps of the phase"). Seven points last 18 cycles and the eighth 30, in which the program reads the next eight and the time. `uneven.py` makes the filter with which the sender allows for the uneven points.
 - **The chip makes the sync** (`video.c`), and takes the host's packets in meanwhile, since for 4.7 us of each line the frequency stands still. So a line that is late or lost is black, and the picture stands.
 - **About 125 lines wait in the chip, 8 ms.** That, and a picture's own 40 ms, is the delay that this part adds.
 - **It ends by itself, the output stage off:** after the time asked for, 10 s at most; when the host's lines stay away for 100 ms; when a message comes. Gain steps over 4 and amplitudes over 0x200 are refused. If the chip itself hung, the carrier would stay until its power goes.
 - `AICSDR_FEED` in the driver brings the packets. At the end the chip keeps its buffers until the host has given up, so that no line reaches the firmware, which would take it for a Wi-Fi packet.
 
-## Measured (2027-01-01, one Radxa Zero 3W, 5805 MHz, gain step 1, amplitude 0x100, an RTL8812BU as the receiver, fpvNOW's decoder)
+## Measured (2027-01-01, one Radxa Zero 3W, 5805 MHz, gain step 1, amplitude 0x100, an RTL8812BU as the receiver)
 
-- **On the air, colour bars for 0.2 to 1 s:** PAL is found at once, all bars in their colours (within some 25 of 255), 82 to 83 % of the lines in sync by the decoder's count, which begins before the picture does. No line missing, late or uneven.
-- **Coloured speckles** where the signal changes fast: about one in 250 large changes makes the transmitter's phase jump by a quarter or a half of a turn. It is there inside the chip already, and with the even rhythm of `tone.c` as well: as if the transmitter read the
-  register while it changes. Changes under 0.6 MHz (128 units) do it 3 to 10 times less. So **black and white (`--mono`) is nearly free of them**, and strong colours are not. Not solved.
+- **Live in fpvNOW, H.264 720p50 decoded by the Radxa and sent as it came:** five runs of 10 s, 97 to 98 % of the lines locked, four in colour and one in black and white. No line missing in four of them, 7 of 144000 in the first. ffmpeg and `vtx` took about 1.2 of the four cores each, before the filter of `uneven.py`.
+- **The white and coloured dots of the first version are gone** but for a few. Inside the chip, colour bars, 0.4 ms each: 71 and 37 jumps of the phase before, 0 and 2 since every write has its place.
+- A sync begins within a cycle of its time. The points were at most 9 cycles late at a line's end (the SDIO part writes into the same memory meanwhile); up to 8 cycles are made up in each eight points.
 - **`--offset 4`** (the picture 4 MHz over the chip's frequency, in the same 20 MHz) makes the greys cleaner: then no value changes its sign.
-- **A video as it comes:** `ffmpeg -re -i clip.mp4 -r 25 -f rawvideo - | ./vtx 5805 --yuv 1280x720`, H.264 720p50 decoded by the Radxa's processor, output stage off, 5 s: 78125 lines, none missing, 25 pictures a second. ffmpeg and `vtx` take about 1.2 of the four cores each. (The board's ffmpeg has no scaler: `vtx` does it.)
-- SysTick, which the firmware leaves off, is the clock: a line begins within 0.2 us of its time, a point is at most 13 cycles late (the SDIO part writes into the same memory meanwhile). Counted delays, tried first, made every fourth line up to 2.4 us too long.
 - When the host was too slow (an earlier `vtx`) the chip ended the run by itself after 100 ms, as meant.
+- **The filter of `uneven.py` has not been on the chip yet.** Without it the picture on the air had blurred colour edges and a red that was too weak; a model of the transmitter with fpvNOW's decoder shows the false red too, and not with the filter. Full colours keep a faint pattern there.
 
 ## Checked without the chip
 
-- `video_test.py`, the chip's program in an emulator: a frame and a half against what PAL says, the sender's own packets bit by bit, lines lost, a host that is late, one that stops, one that goes on after the end, every buffer given back, every register put back. An earlier form failed for each of eight faults put in on purpose.
+- `video_test.py`, the chip's program in an emulator that counts the cycles of its points as they were measured: a frame and a half against what PAL says, every write on one place of the transmitter's clock wherever that clock is, the sender's own packets bit by bit, lines lost, a host that is late, one that stops, one that goes on after the end, every buffer given back, every register put back. It fails for each of three faults of the timing put in on purpose, and an earlier form did for each of eight others.
 - The bit by bit is there for a reason: the first picture on the air was dark and grey, since the points of negative frequencies had two bits set above their 14, which weaken the transmitter, and the test had looked at the 14 alone.
 
 ## Open
 
-- The speckles. Real goggles. More than 1 s on the air. NTSC. Sound.
+- One of some 40 runs got none of the host's lines at the start and ended by itself, with nothing sent. Not explained.
+- Real goggles. NTSC. Sound.

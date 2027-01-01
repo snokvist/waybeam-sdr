@@ -243,7 +243,7 @@ struct Setup {
   uint32_t lines, output, amp, rate;
   double offset;
 };
-constexpr const char *kWhy[] = {"?", "all lines sent", "stopped by a message", "the host's lines did not come", "no lines came at all", "the SDIO part was not as expected", "the processor's timer does not count 240 MHz"};
+constexpr const char *kWhy[] = {"?", "all lines sent", "stopped by a message", "the host's lines did not come", "no lines came at all", "the SDIO part was not as expected", "the processor's timer does not count 240 MHz", "the transmitter's clock was not found"};
 
 // One run: the program's results
 std::vector<uint32_t> run(Chip &c, const Setup &s, const Pal &pal, Pictures &pictures, const Form &form) {
@@ -352,7 +352,7 @@ int main(int argc, char **argv) {
         const std::vector<uint32_t> q = run(c, s, pal, pictures, form);
         std::printf("{\"ran\": %s, \"on_air\": %s, \"ended\": \"%s\", \"lines\": %u, \"with_picture\": %u, \"black\": %u, \"too_late\": %u, \"sync_late\": [%u, %u], \"points_late\": [%u, %u], \"waiting\": [%u, %u], \"work_cycles\": %u, "
                     "\"clock\": %u, \"output_before\": \"%08x\", \"output_after\": \"%08x\", \"mac_back\": %s, \"buffers\": [%u, %u], \"pictures\": %u}\n",
-                    q[0] == 0x600D ? "true" : "false", output ? "true" : "false", kWhy[q[5] < 7 ? q[5] : 0], q[1], q[2], q[3], q[4], q[6], q[7], q[8], q[9], q[10], q[11], q[12], q[19], q[13], q[14], q[15] ? "true" : "false", q[16], q[17], pictures.count() - before);
+                    q[0] == 0x600D ? "true" : "false", output ? "true" : "false", kWhy[q[5] < 8 ? q[5] : 0], q[1], q[2], q[3], q[4], q[6], q[7], q[8], q[9], q[10], q[11], q[12], q[19], q[13], q[14], q[15] ? "true" : "false", q[16], q[17], pictures.count() - before);
         r = q[0] == 0x600D && q[13] == q[14] && q[15] && q[16] == q[17] ? 0 : 1;
         if (r)
           std::fprintf(stderr, "the chip is not as it was before: sdr-down.sh\n");

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Pictures as PAL lines for video.c: each of a frame's 576 picture lines a packet of 764 points, a point being a frequency of the transmitter for 18 of
-// its 240 MHz cycles. A packet has the colour burst and the picture; the sync and the blank lines are the chip's own. The levels, the filters' idea
+// Pictures as PAL lines for video.c: each of a frame's 576 picture lines a packet of 704 points, a point being a frequency of the transmitter for 18 of
+// its 240 MHz cycles, every eighth for 30 (../tx/place.h). A packet has the colour burst and the picture; the sync and the blank lines are the chip's own. The levels, the filters' idea
 // and the frame's order are those of fpvNOW's sim/transmitter.cpp (the same authors), which its decoder and real goggles' channels were the measure for.
 #pragma once
 #include <algorithm>
@@ -11,10 +11,11 @@
 
 namespace aicv {
 
-constexpr int kPoints = 764, kLines = 625, kRows = 576, kPacket = 1536, kWide = 1024;
-constexpr double kPoint = 18 / 240e6, kLine = 64e-6, kFirst = 1320 / 240e6; // a point; a line; the first point, after the sync's leading edge
+constexpr int kPoints = 704, kLines = 625, kRows = 576, kPacket = 1536, kWide = 1024;
+constexpr double kLine = 64e-6, kFirst = 1320 / 240e6; // a line; the first point, after the sync's leading edge
 constexpr double kStep = 160e6 / 32768;                                     // Hz of a point's unit
 constexpr double kFsc = 4433618.75, kSync = 1.5e6, kMiddle = 0.8;           // the sync's depth on the carrier; the level (0 blanking, -1 sync) that is on it
+#include "uneven.h"
 constexpr int kFieldLine[2] = {22, 312 + 22};                               // the lines of the frame (from a field's first broad pulse) with the lower and the upper field's first row
 
 // The header of the SDIO part: length, type and its check
@@ -35,7 +36,7 @@ public:
   // offset_hz: the picture's carrier over the chip's own; colour 0: black and white
   explicit Pal(double offset_hz, float colour = 1) : _offset(offset_hz), _colour(colour) {
     for (int p = 0; p < kPoints; p++) {
-      const double t = kFirst + (p + 0.5) * kPoint, a = 2 * M_PI * kFsc * t;
+      const double wide = (p % 8 == 7 ? 30 : 18) / 240e6, t = kFirst + (p / 8 * 156 + p % 8 * 18) / 240e6 + wide / 2, a = 2 * M_PI * kFsc * t;
       _sin[p] = static_cast<float>(std::sin(a)), _cos[p] = static_cast<float>(std::cos(a));
       // the burst, and the picture's place: 720 pixels of 13.5 MHz from 132 after the sync
       const double b0 = 5.6e-6, b1 = b0 + 10 / kFsc;
@@ -79,7 +80,7 @@ public:
 private:
   void levels(uint32_t number, const float *py, const float *pu, const float *pv, int wide, uint8_t *packet) const {
     constexpr int kPad = 8;
-    alignas(64) float y[kPoints + 2 * kPad] = {}, u[kPoints + 2 * kPad] = {}, v[kPoints + 2 * kPad] = {}, out[kPoints];
+    alignas(64) float y[kPoints + 2 * kPad] = {}, u[kPoints + 2 * kPad] = {}, v[kPoints + 2 * kPad] = {}, flat[kPoints + 2 * kTaps] = {}, out[kPoints];
     for (int p = _p0; p < _p1; p++) {
       const float x = std::clamp(_x[p] * static_cast<float>(wide) - 0.5f, 0.f, static_cast<float>(wide) - 1.001f);
       const int i = static_cast<int>(x);
@@ -98,11 +99,20 @@ private:
         fu += h[k] * (a[-k] + a[k]), fv += h[k] * (b[-k] + b[k]);
       fu += _burst[p] * bu, fv = sign * (fv + _burst[p] * bv);
       const float s = _sin[p] * co + _cos[p] * si, c = _cos[p] * co - _sin[p] * si;
-      out[p] = y[kPad + p] + fu * s + fv * c;
+      flat[kTaps + p] = y[kPad + p] + fu * s + fv * c;
+    }
+    for (int p = 0; p < kPoints; p++) { // (uneven.py)
+      const float *a = flat + p, *w = kUneven[p % 8];
+      float sum = 0;
+      for (int k = 0; k <= 2 * kTaps; k++)
+        sum += w[k] * a[k];
+      out[p] = sum;
     }
     const uint32_t head[2] = {sdio_header(kPacket - 4), number};
+    std::memset(packet, 0, kPacket);
     std::memcpy(packet, head, 8);
-    uint16_t *to = reinterpret_cast<uint16_t *>(packet + 8); // 14 bits each, and no more: the two above them weaken the transmitter
+    out[kPoints - 1] = 0; // (stands until the next sync)
+    uint16_t *to = reinterpret_cast<uint16_t *>(packet + 10); // 14 bits each, and no more: the two above them weaken the transmitter
     const float scale = static_cast<float>(kSync / kStep), zero = static_cast<float>((_offset - kMiddle * kSync) / kStep);
     for (int p = 0; p < kPoints; p++)
       to[p] = static_cast<uint16_t>(static_cast<int32_t>(std::lrintf(zero + scale * std::clamp(out[p], -1.f, 3.3f))) & 0x3fff);

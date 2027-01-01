@@ -12,7 +12,10 @@ SD, TONE, OUT, STATE = 0x40240000, 0x4034206C, 0x40344088, 0x40320038
 POOL, DSC, N = 0x1A0000, 0x19E000, 127
 BLANK, SYNC, EDGES = 100, 20, (88, 60, 32)
 LINE = 15360
-TURN = int(next(l for l in subprocess.run(["nm", "build/video.elf"], capture_output=True, text=True).stdout.splitlines() if l.endswith(" until_turn")).split()[0], 16)
+AT = {l.split()[2]: int(l.split()[0], 16) for l in subprocess.run(["nm", "build/video.elf"], capture_output=True, text=True).stdout.splitlines()}
+TURN, FROM, TO = AT["until_turn"], AT["points_from"], AT["points_to"]
+ENTRY = 21  # cycles from until() to the loop: with 19 to 24 the first write is in its place, a window as wide as the chip's (leads of 32 to 38)
+PLACE = 2  # where the transmitter's clock is against the processor's, modulo 3
 
 
 class Chip:
@@ -30,11 +33,12 @@ class Chip:
             self.put(i, 0x5A000000 | i & 0xFFFF)
         self.put(0x40342228, 0), self.put(OUT, 0x01000000), self.put(STATE, 3), self.put(0x40340010, 0), self.put(0xE000E010, 0), self.put(0xE000E014, 0x1387F)
         self.send, self.now, self.next, self.pend, self.log, self.err, self.locks = send, 0, 0, [], [], [], set()
-        self.message_at, self.stuck, self.full, self.over = message_at, stuck, None, False
+        self.message_at, self.stuck, self.full, self.over, self.exact, self.wrote, self.looks, self.last = message_at, stuck, None, False, False, 0, 0, 0
         u.mem_write(0x174800, struct.pack("<9I", lines, output, amp, 0, BLANK, SYNC, *EDGES))
         self.put(0x174F00, 0x174FF0)
         self.before = {a: self.get(a) for a in list(range(0x40342000, 0x40342300, 4)) + [OUT, 0x40340010]}
         u.hook_add(UC_HOOK_CODE, self.step, begin=TURN, end=TURN)
+        u.hook_add(UC_HOOK_CODE, self.cycles, begin=FROM, end=TO - 1)
         u.hook_add(UC_HOOK_MEM_READ, self.read, begin=0x40200000, end=0x403FFFFF)
         u.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=0x40200000, end=0x403FFFFF)
         u.hook_add(UC_HOOK_MEM_READ, self.tick, begin=0xE000E018, end=0xE000E01B)
@@ -50,6 +54,18 @@ class Chip:
 
     def step(self, u, a, n, x):
         self.now += 3
+        self.last = 0
+
+    def cycles(self, u, a, n, x):  # the processor's own, as measured: the jump into the NOPs 6, the loop's 3, the load of four words 5, a read after a write waits 9
+        h = struct.unpack("<H", u.mem_read(a, 2))[0]
+        if h & 0xFFF0 == 0xE8B0:
+            self.now = max(self.now, self.wrote + 9) + 5
+        else:
+            self.now += 6 if h & 0xFF87 == 0x4487 else 3 if a == TO - 4 else 1
+        if a == FROM and self.last != TO - 4:
+            self.now += ENTRY
+        self.last = a
+        self.exact = True
 
     def deliver(self):  # as many of the host's as fit, 20 in a chain at most; it gives up when there was no room for 50 ms
         if self.get(SD + 0x154) & 0xFF > 2:
@@ -81,7 +97,8 @@ class Chip:
             self.pend.append(chain)
 
     def tick(self, u, k, a, n, v, x):
-        self.now += 6
+        self.now += 0 if self.exact else 6
+        self.exact = False
         self.put(a, -self.now & 0xFFFFFF)
 
     def read(self, u, k, a, n, v, x):
@@ -91,6 +108,10 @@ class Chip:
         elif a == 0x40320120:
             self.now += 40
             self.put(a, self.now // 240)
+        elif a == 0x40342238:
+            self.looks += 1
+            self.now += self.looks * 5 % 7  # (the NOPs between)
+            self.put(a, 0x10001 if (self.now + 6) % 3 == PLACE else 0x1230456)
         elif a == SD + 0x1C:
             if 1 not in self.locks:
                 self.deliver()
@@ -105,7 +126,10 @@ class Chip:
 
     def write(self, u, k, a, n, v, x):
         v &= 0xFFFFFFFF
-        self.now += 1
+        self.now += 0 if self.exact else 1
+        self.exact = False
+        if a == TONE:
+            self.wrote = self.now
         if a in (TONE, OUT):
             self.log.append((self.now, a, v))
         elif a == SD + 0x148:
@@ -116,6 +140,12 @@ class Chip:
             self.pend.pop(0)
         elif a in (SD + 0x150, SD + 0x154) and 1 not in self.locks:
             self.err.append("the free list without its lock")
+
+    def sent(self):  # the tone's words from the first blank on: before it, the one that the recorder listens to
+        t = [(a, v) for a, r, v in self.log if r == TONE and v & 0xFFF and v != self.before[TONE]]
+        while t and t[0][1] >> 12 & 0x3FFF != BLANK:
+            t.pop(0)
+        return t
 
     def free(self):  # the list's length, and whether it is sound
         d, seen, last = self.get(SD + 0x150), set(), 0
@@ -135,7 +165,7 @@ def rows():  # the numbers of a stream's picture lines
 
 
 def packet(number):
-    return struct.pack("<I", number) + b"".join(struct.pack("<H", 200 + (number * 7 + i) % 3000) for i in range(764))
+    return struct.pack("<IH", number, 0) + b"".join(struct.pack("<H", 200 + (number * 7 + i) % 3000) for i in range(704)) + bytes(118)
 
 
 def sender(start=0, lost=(), until=10**9, hold=None):
@@ -157,10 +187,10 @@ def sender(start=0, lost=(), until=10**9, hold=None):
 
 def pulses(c):  # the sync's pulses: (start, length), by the middle of their edges; and what each picture line showed
     out, down, show, word = [], None, {}, lambda w: w >> 12 & 0x3FFF
-    t = [(a, word(v)) for a, r, v in c.log if r == TONE and v & 0xFFF and v != c.before[TONE]]  # (not what was there before, put back)
+    t = [(a, word(v)) for a, v in c.sent()]
     for i, (a, w) in enumerate(t):
         if w == SYNC:
-            down = a
+            down = down or a
         elif down and w == BLANK:
             out.append((down - 27, a - down)), (down := None)
     return out, t
@@ -189,11 +219,20 @@ def case(name):
         ok(off < 40 and long < 40, "an edge %d cycles off, a pulse %d" % (off, long))
         pic = [w for _, w in t if w >= 200]
         g = rows()
-        exp = [200 + (n * 7 + i) % 3000 for n in (next(g) for _ in range(c.res[2])) for i in range(764)]
+        exp = [200 + (n * 7 + i) % 3000 for n in (next(g) for _ in range(c.res[2])) for i in range(704)]
         ok(pic == exp, "the points are not the host's")
         ok(c.res[1] == 940 and c.res[2] == 288 + 288 + 940 - 625 + 0 - (0 if 940 > 625 + 288 else 0) or c.res[3] == 0, "%d lines, %d shown" % c.res[1:3])
-        when = [a for a, r, v in c.log if r == TONE and v & 0xFFF and v != c.before[TONE] and v >> 12 & 0x3FFF >= 200]
-        ok(max(abs(b - a - 18) for k in range(0, len(when), 764) for a, b in zip(when[k : k + 763], when[k + 1 : k + 764])) <= 8 and max(abs(when[k + 763] - when[k] - 763 * 18) for k in range(0, len(when), 764)) <= 8, "the points are not 18 cycles apart")
+        when = [a for a, v in c.sent() if v >> 12 & 0x3FFF >= 200]
+        ok(len(when) % 704 == 0 and all(b - a == (30 if i % 8 == 7 else 18) for k in range(0, len(when), 704) for i, (a, b) in enumerate(zip(when[k : k + 703], when[k + 1 : k + 704]))), "the points are not 18 cycles apart, every eighth 30")
+        ok(len({a % 3 for a in when}) == 1, "the points are not all on one place of the transmitter's clock")
+        edges = [a for a, v in c.sent()[1:] if v >> 12 & 0x3FFF < 200]
+        ok({(a - when[0]) % 3 for a in edges} == {0}, "the sync's edges are on another place than the points")
+        for off in (0, 1, 2):  # wherever that clock is, the same distance from it
+            global PLACE
+            PLACE = off
+            d = Chip(sender(), 30)
+            ok((d.sent()[5][0] - off) % 3 == (when[0] - 2) % 3, "the place was not found")
+        PLACE = 2
         ok(c.res[3] == 0 and c.res[4] == 0 and c.res[5] == 1, "empty %d, late %d, why %d" % c.res[3:6])
     elif name == "the sender's own packets":
         f = "build/test-%d.pk" % os.getpid()
@@ -203,7 +242,7 @@ def case(name):
         c = Chip(lambda i, now: d[i * 1536 + 4 : (i + 1) * 1536] if i < 576 else None, 60)
         low = c.res[2] and {v & ~0x3FFF000 for _, r, v in c.log if r == TONE and v & 0xFFF and v != c.before[TONE]}
         ok(low == {1 << 28 | 0x100}, "words with other bits than the frequency's, the amplitude and on: %s" % [hex(v) for v in low or ()][:4])
-        want = [x for i in range(60) for x in struct.unpack("<764H", d[i * 1536 + 8 : (i + 1) * 1536])]
+        want = [x for i in range(60) for x in struct.unpack("<704H", d[i * 1536 + 10 : i * 1536 + 1418])]
         ok(c.res[2] == 60 and max(want) < 0x4000 and {x >> 13 for x in want} == {0, 1}, "the sender's points: up to %x" % max(want))
     elif name == "lines lost on the way":
         lost = {30, 31, 90, 200}
@@ -216,8 +255,8 @@ def case(name):
     elif name == "the host is late for 60 lines, then goes on":
         c = Chip(sender(hold=(40 * LINE, 200 * LINE)), 288)
         ok(c.res[3] > 10 and c.res[4] > 10 and c.res[2] + c.res[3] == 288, "empty %d, too late %d, shown %d" % (c.res[3], c.res[4], c.res[2]))
-        last = [w for _, w in pulses(c)[1] if w >= 200][-764:]
-        ok(last == [200 + ((22 + 287) * 7 + i) % 3000 for i in range(764)], "it did not catch up")
+        last = [w for _, w in pulses(c)[1] if w >= 200][-704:]
+        ok(last == [200 + ((22 + 287) * 7 + i) % 3000 for i in range(704)], "it did not catch up")
     elif name == "a message ends it":
         c = Chip(sender(), 5000, message_at=100 * LINE)
         ok(c.res[5] == 2 and c.res[1] < 130, "why %d, after %d lines" % (c.res[5], c.res[1]))
@@ -242,7 +281,7 @@ def case(name):
     elif c.log and "not asked" not in name:
         bad.append("the output stage: %s" % o)
     for a, v in c.before.items():
-        if a not in (0x40342004, 0x40342228) and c.get(a) != v:
+        if a not in (0x40342004, 0x40342228, 0x40342238) and c.get(a) != v:
             bad.append("%x: %x, was %x" % (a, c.get(a), v))
     ok(c.get(0xE000E010) == 0 and c.get(0xE000E014) == 0x1387F, "the processor's timer is not as it was")
     n, sound = c.free()

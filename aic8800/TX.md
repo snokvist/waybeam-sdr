@@ -77,6 +77,17 @@ larger block should give more, some 60 MB/s by that. With data coming in at 45 M
 | Chirp, 1 MHz in 128 us, 1 M words/s | match 0.999 with the intended one over a round |
 | 128 random words, amplitudes of 64 to 256 and 2.5 to 5.5 MHz, 1 M words/s | match 0.91; in another order 0.20. Word by word the level follows with a correlation of 0.98, the frequency with 0.997. What is missing is likely the time of the words, up to 0.4 us late by the clock's slow reads (`--turns` is more even) |
 
+## The jumps of the phase (2027-01-01)
+
+At some changes of the frequency the phase jumped by up to half a turn, which made dots in video. **The cause is where a write falls against the transmitter's clock:** the processor has 240 MHz and the tone's part 160, so a write has one of three places, and one of them is bad. Most
+likely the adder of the phase is caught before its carries are through; that part is a guess.
+
+- **A rhythm that is a multiple of 3 cycles keeps its place:** at 18 and 21 cycles a run was all clean or bad throughout (9 and 5 runs), at 19 and 22 every run was bad (16). The size of the change does not matter: 1023 to 1024 and back is enough.
+- **The program can find the place:** `0x40342238`, the recorder's sample of the moment, reads `0x10001` at one of the three, in every run that was looked at. Counted from there, two places gave no jump in 85 runs, and the third gave them in 51 of 57.
+  The place is another one each time the transmitter's side is switched on, and neither SysTick nor the counter at `0x4032011c` tells it.
+- **Exact cycles are hard to have:** a gap of 18 instructions lasts 18 cycles only if it is a multiple of 8 bytes long, and after a write no read begins for some 9 cycles. `tx/place.h` does both, and corrects itself once in eight writes.
+- Wirenboard saw lost packets at 240 MHz and none with the processor at 160, and did not know why: with that there is one place only. Not tried here.
+
 ## Wi-Fi packets, and how wide a signal can be (2027-01-01)
 
 Amplitude and frequency stand still for a word, and that alone sets how good a wide signal can be. A model of it gives 15.8 dB for a signal 10 MHz wide at 13.3 M points/s, where 15 dB was measured on the air (above): so the floor
@@ -92,8 +103,8 @@ beside a modulated signal is the waveform's own, not a fault. By the model, with
 In the model two receivers of this repository, written apart from it, take them with the right checksum: 6, 12, 24 and 36 Mbit/s with `evidence/shaped-tx/rx11a.py`, 6, 24, 48 and 54 with `examples/cyberether/wifi_decoder.py`. 
 
 **On the air** (5805 MHz, gain step 1, peak amplitude 0x200): a beacon at 6 Mbit/s was received with the right checksum by an RTL8812BU and this repository's decoder, 23 of 30 at 19.5 dB, and **an ordinary Wi-Fi card (an MT7922 under Linux) listed the
-network in 6 of 6 scans**, at -48 dBm. Beacons at 24, 36, 48 and 54 Mbit/s: 4, 8, 8 and 5 of 10 each arrived right, so **54 Mbit/s gets through**, and what is lost does not depend on the rate: likely the same jumps of the phase that make speckles in
-[video](video/README.md). What is beside the channel is too strong for the standard's mask (11 to 13 dB below at 11 MHz where it asks for 20, 24 to 25 at 30 MHz where it asks for 40): a thing for a bench, weak and short.
+network in 6 of 6 scans**, at -48 dBm. Beacons at 24, 36, 48 and 54 Mbit/s: 4, 8, 8 and 5 of 10 each arrived right, so **54 Mbit/s gets through**, and what is lost does not depend on the rate: likely the
+jumps of the phase below: a packet's words are 9 cycles apart, a multiple of 3, so a whole packet has one place, and one place of three is bad. What is beside the channel is too strong for the standard's mask (11 to 13 dB below at 11 MHz where it asks for 20, 24 to 25 at 30 MHz where it asks for 40): a thing for a bench, weak and short.
 
 Analog video has no such limit: it is frequency alone. [video/](video/README.md) sends it, as a stream from the host.
 
@@ -119,6 +130,6 @@ Analog video has no such limit: it is frequency alone. [video/](video/README.md)
 
 - The power in dBm, harmonics, and what is sent more than some 50 MHz away.
 - Amplitudes over 0x200, bit 6 of the output stage (`--strong`), and 2.4 GHz.
-- The phase's jumps: about one in 250 large changes of the frequency ([video/](video/README.md)).
+- `tone.c` and `wifi.py` do not use `tx/place.h` yet: see "The jumps of the phase".
 - A stream of both amplitude and frequency: [video/](video/README.md) streams frequency alone.
 - The floor beside a modulated signal, and the pause after each round.
