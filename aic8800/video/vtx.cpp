@@ -350,9 +350,9 @@ int main(int argc, char **argv) {
       if (!g_stop) {
         const uint32_t before = pictures.count();
         const std::vector<uint32_t> q = run(c, s, pal, pictures, form);
-        std::printf("{\"ran\": %s, \"on_air\": %s, \"ended\": \"%s\", \"lines\": %u, \"with_picture\": %u, \"black\": %u, \"too_late\": %u, \"sync_late\": [%u, %u], \"points_late\": [%u, %u], \"waiting\": [%u, %u], \"work_cycles\": %u, "
+        std::printf("{\"ran\": %s, \"on_air\": %s, \"ended\": \"%s\", \"lines\": %u, \"with_picture\": %u, \"black\": %u, \"too_late\": %u, \"sync_late\": [%u, %u], \"points_late\": [%u, %u], \"first_point_late\": %u, \"waiting\": [%u, %u], \"work_cycles\": %u, "
                     "\"clock\": %u, \"output_before\": \"%08x\", \"output_after\": \"%08x\", \"mac_back\": %s, \"buffers\": [%u, %u], \"pictures\": %u}\n",
-                    q[0] == 0x600D ? "true" : "false", output ? "true" : "false", kWhy[q[5] < 8 ? q[5] : 0], q[1], q[2], q[3], q[4], q[6], q[7], q[8], q[9], q[10], q[11], q[12], q[19], q[13], q[14], q[15] ? "true" : "false", q[16], q[17], pictures.count() - before);
+                    q[0] == 0x600D ? "true" : "false", output ? "true" : "false", kWhy[q[5] < 8 ? q[5] : 0], q[1], q[2], q[3], q[4], q[6], q[7], q[8], q[9], q[21], q[10], q[11], q[12], q[19], q[13], q[14], q[15] ? "true" : "false", q[16], q[17], pictures.count() - before);
         r = q[0] == 0x600D && q[13] == q[14] && q[15] && q[16] == q[17] ? 0 : 1;
         if (r)
           std::fprintf(stderr, "the chip is not as it was before: sdr-down.sh\n");

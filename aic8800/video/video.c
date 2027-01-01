@@ -10,8 +10,9 @@
 enum { P_LINES, P_OUTPUT, P_AMP, P_RATE, P_BLANK, P_SYNC, P_EDGE1, P_EDGE2, P_EDGE3 };
 // What is said after: lines sent; with a picture; picture lines that had none; packets too late; why it ended; the most that an edge of the sync
 // was late, in cycles, and how many syncs by over 24; the same for the end of a line's points; the fewest and the most packets waiting; of a sync's
-// 1128 cycles the most that its work took; SysTick's cycles in 1000 us; mark()'s place
-enum { R_DONE, R_LINES, R_SHOWN, R_EMPTY, R_OLD, R_WHY, R_LATE, R_UNEVEN, R_POINTS, R_SLOW, R_FEW, R_MANY, R_WORK, R_OUT0, R_OUT1, R_BACK, R_TAKEN, R_GIVEN, R_BADCHAIN, R_CLOCK, R_MARK, R_N = 24 };
+// 1128 cycles the most that its work took; SysTick's cycles in 1000 us; mark()'s place;
+// the most that a line's first point was late
+enum { R_DONE, R_LINES, R_SHOWN, R_EMPTY, R_OLD, R_WHY, R_LATE, R_UNEVEN, R_POINTS, R_SLOW, R_FEW, R_MANY, R_WORK, R_OUT0, R_OUT1, R_BACK, R_TAKEN, R_GIVEN, R_BADCHAIN, R_CLOCK, R_MARK, R_START, R_N = 24 };
 enum { W_LINES = 1, W_MESSAGE, W_STARVED, W_NOTHING, W_CHAIN, W_CLOCK, W_MARK };
 #define MAX_LINES 156250 // 10 s
 #define MAX_STEP 4       // of the gain
@@ -20,6 +21,7 @@ enum { W_LINES = 1, W_MESSAGE, W_STARVED, W_NOTHING, W_CHAIN, W_CLOCK, W_MARK };
 #define GOOD 0 // the place of a write after mark()'s, modulo 3: 1 is the bad one, 2 the other good one
 #define LINE 15360 // cycles
 #define STARVED 1563 // lines
+#define FIRST 1368   // cycles from the middle of a line's sync edge to its first point (pal.h: kFirst)
 // The SDIO part and the firmware's free list of its buffers (../TX.md, "From the host")
 #define SD 0x40240000
 #define SDST R(SD + 0x1c)
@@ -95,8 +97,10 @@ static void give(void) {
 
 static u32 late;
 static u32 flank[2][10]; // the sync's two edges, 0.25 us: a half word that is not used, eight frequencies, and what points() reads beyond them
-static void edge(u32 due, u32 on, int down) { // its middle at DUE
-  const int l = points((const volatile unsigned short *)flank[down] + 2, on, due - 27, 1) - LATE;
+static inline int edge(u32 due, u32 on, int down) { // its middle at DUE
+  return points((const volatile unsigned short *)flank[down] + 2, on, due - 27, 1) - LATE;
+}
+static inline void note(int l) {
   if (l > (int)late)
     late = l;
 }
@@ -104,13 +108,14 @@ static void edge(u32 due, u32 on, int down) { // its middle at DUE
 static u32 lines(u32 place) { // why it ended
   const u32 most = PAR[P_LINES], on = ON | PAR[P_AMP];
   u32 number, line, since = 0, due = NOW + 2400, shown = 0;
-  int over = 0;
+  int over = 0, begun = 0;
   while ((due - place) % 3 != GOOD) // and there it stays: all that is added to it from here on is a multiple of 3
     due++;
   number = R(R(q.head));
   line = number % 625;
   for (u32 n = 0;; n++) {
-    u32 blank = 0, row = 0;
+    const volatile unsigned short *picture = 0;
+    const u32 row = (line >= 22 && line < 22 + 288) || (line >= 312 + 22 && line < 312 + 22 + 288);
     for (u32 k = 0; k < 2; k++) {
       u32 in = 2 * line + k + 5; // half lines since the equalizing before a field
       if (in >= 625)
@@ -121,12 +126,11 @@ static u32 lines(u32 place) { // why it ended
       u32 wide = 1128; // the sync's 4.7 us
       if (in < 15) {
         wide = in >= 5 && in < 10 ? LINE / 2 - 1128 : 564;
-        blank = 1;
       } else if (k)
         continue;
       if (BEFORE(at - 27) < -24)
         RES[R_UNEVEN]++;
-      edge(at, on, 1);
+      note(edge(at, on, 1));
       if (k == 0) { // the work, while the frequency stands
         const u32 w = NOW;
         if (shown) { // the line before
@@ -136,13 +140,26 @@ static u32 lines(u32 place) { // why it ended
             RES[R_POINTS] = over;
           if (over > 24)
             RES[R_SLOW]++;
+          if (begun > (int)RES[R_START])
+            RES[R_START] = begun;
           shown = 0;
         }
-        give();
-        take();
-        for (u32 i = 0; i < 4 && q.n && (int)(R(R(q.head)) - number) < 0; i++) { // too late
-          drop();
-          RES[R_OLD]++;
+        if (wide != 564) { // (a short one has no time for it)
+          give();
+          take();
+        }
+        for (u32 i = 0; i < 5 && q.n; i++) {
+          const u32 p = R(q.head); // (the SDIO part writes there too: each read takes some 20 cycles)
+          const int ahead = (int)(R(p) - number);
+          if (ahead >= 0) {
+            if (!ahead && row)
+              picture = (const volatile unsigned short *)(p + 8);
+            break;
+          }
+          if (i < 4) { // too late
+            drop();
+            RES[R_OLD]++;
+          }
         }
         if (q.n < RES[R_FEW])
           RES[R_FEW] = q.n;
@@ -152,17 +169,20 @@ static u32 lines(u32 place) { // why it ended
         if (l > RES[R_WORK])
           RES[R_WORK] = l;
       }
-      edge(at + wide, on, 0);
-    }
-    if (!blank)
-      row = (line >= 22 && line < 22 + 288) || (line >= 312 + 22 && line < 312 + 22 + 288);
-    since++;
-    if (row) {
-      if (q.n && R(R(q.head)) == number) {
-        over = points((const volatile unsigned short *)(R(q.head) + 8), on, due + 1320, EIGHTS) - LATE; // (its last point is blank)
+      if (picture) { // (a picture line has one sync. From its end to the first point there are some 100 cycles, and the way there takes most of them: nothing else here)
+        const int l = edge(at + wide, on, 0);
+        begun = -BEFORE(due + FIRST - LEAD);
+        over = points(picture, on, due + FIRST, EIGHTS) - LATE; // (its last point is blank)
+        note(l);
         shown = 1; // (what is to be noted waits for the next sync: there is time then)
         since = 0;
-      } else
+        break;
+      }
+      note(edge(at + wide, on, 0));
+    }
+    if (!picture) {
+      since++;
+      if (row)
         RES[R_EMPTY]++;
     }
     RES[R_LINES] = n + 1;

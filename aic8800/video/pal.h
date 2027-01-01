@@ -12,7 +12,7 @@
 namespace aicv {
 
 constexpr int kPoints = 704, kLines = 625, kRows = 576, kPacket = 1536, kWide = 1024;
-constexpr double kLine = 64e-6, kFirst = 1320 / 240e6; // a line; the first point, after the sync's leading edge
+constexpr double kLine = 64e-6, kFirst = 1368 / 240e6; // a line; the first point, after the sync's leading edge
 constexpr double kStep = 160e6 / 32768;                                     // Hz of a point's unit
 constexpr double kFsc = 4433618.75, kSync = 1.5e6, kMiddle = 0.8;           // the sync's depth on the carrier; the level (0 blanking, -1 sync) that is on it
 #include "uneven.h"
@@ -39,7 +39,7 @@ public:
       const double wide = (p % 8 == 7 ? 30 : 18) / 240e6, t = kFirst + (p / 8 * 156 + p % 8 * 18) / 240e6 + wide / 2, a = 2 * M_PI * kFsc * t;
       _sin[p] = static_cast<float>(std::sin(a)), _cos[p] = static_cast<float>(std::cos(a));
       // the burst, and the picture's place: 720 pixels of 13.5 MHz from 132 after the sync
-      const double b0 = 5.6e-6, b1 = b0 + 10 / kFsc;
+      const double b0 = 5.7e-6, b1 = b0 + 10 / kFsc;
       _burst[p] = t >= b0 && t < b1;
       _x[p] = static_cast<float>((t * 13.5e6 - 132) / 720); // 0 .. 1 in the picture
       if (_x[p] >= 0 && p < _p0) _p0 = p;

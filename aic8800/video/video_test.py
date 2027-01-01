@@ -13,8 +13,10 @@ POOL, DSC, N = 0x1A0000, 0x19E000, 127
 BLANK, SYNC, EDGES = 100, 20, (88, 60, 32)
 LINE = 15360
 AT = {l.split()[2]: int(l.split()[0], 16) for l in subprocess.run(["nm", "build/video.elf"], capture_output=True, text=True).stdout.splitlines()}
+SIZE = {l.split()[3]: int(l.split()[1], 16) for l in subprocess.run(["nm", "-S", "build/video.elf"], capture_output=True, text=True).stdout.splitlines() if len(l.split()) == 4}
 TURN, FROM, TO = AT["until_turn"], AT["points_from"], AT["points_to"]
 ENTRY = 21  # cycles from until() to the loop: with 19 to 24 the first write is in its place, a window as wide as the chip's (leads of 32 to 38)
+SLOW, SHARED = 0, 20  # as an earlier program's delays on the chip say: cycles more for a read of the chip's RAM outside the loop; for one of the host's packets and their list, which the SDIO part uses too
 PLACE = 2  # where the transmitter's clock is against the processor's, modulo 3
 
 
@@ -33,12 +35,14 @@ class Chip:
             self.put(i, 0x5A000000 | i & 0xFFFF)
         self.put(0x40342228, 0), self.put(OUT, 0x01000000), self.put(STATE, 3), self.put(0x40340010, 0), self.put(0xE000E010, 0), self.put(0xE000E014, 0x1387F)
         self.send, self.now, self.next, self.pend, self.log, self.err, self.locks = send, 0, 0, [], [], [], set()
-        self.message_at, self.stuck, self.full, self.over, self.exact, self.wrote, self.looks, self.last = message_at, stuck, None, False, False, 0, 0, 0
+        self.message_at, self.stuck, self.full, self.over, self.exact, self.wrote, self.looks, self.last, self.after = message_at, stuck, None, False, False, 0, 0, 0, 0
         u.mem_write(0x174800, struct.pack("<9I", lines, output, amp, 0, BLANK, SYNC, *EDGES))
         self.put(0x174F00, 0x174FF0)
         self.before = {a: self.get(a) for a in list(range(0x40342000, 0x40342300, 4)) + [OUT, 0x40340010]}
         u.hook_add(UC_HOOK_CODE, self.step, begin=TURN, end=TURN)
         u.hook_add(UC_HOOK_CODE, self.cycles, begin=FROM, end=TO - 1)
+        u.hook_add(UC_HOOK_CODE, self.other, begin=0x171000, end=0x172000)
+        u.hook_add(UC_HOOK_MEM_READ, self.ram, begin=0x100000, end=0x1FFFFF)
         u.hook_add(UC_HOOK_MEM_READ, self.read, begin=0x40200000, end=0x403FFFFF)
         u.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=0x40200000, end=0x403FFFFF)
         u.hook_add(UC_HOOK_MEM_READ, self.tick, begin=0xE000E018, end=0xE000E01B)
@@ -55,6 +59,17 @@ class Chip:
     def step(self, u, a, n, x):
         self.now += 3
         self.last = 0
+
+    def other(self, u, a, n, x):  # all but until() and the way from it to the loop's end (ENTRY): a cycle an instruction, two more when it goes elsewhere
+        if AT["until"] <= a < AT["until"] + SIZE["until"] or AT["points"] <= a < TO:
+            self.after = a + n
+            return
+        self.now += 1 if a == self.after else 3
+        self.after = a + n
+
+    def ram(self, u, k, a, n, v, x):
+        if not AT["points"] <= self.u.reg_read(UC_ARM_REG_PC) < TO:
+            self.now += SHARED if a >= DSC else SLOW
 
     def cycles(self, u, a, n, x):  # the processor's own, as measured: the jump into the NOPs 6, the loop's 3, the load of four words 5, a read after a write waits 9
         h = struct.unpack("<H", u.mem_read(a, 2))[0]
@@ -110,8 +125,8 @@ class Chip:
             self.put(a, self.now // 240)
         elif a == 0x40342238:
             self.looks += 1
-            self.now += self.looks * 5 % 7  # (the NOPs between)
-            self.put(a, 0x10001 if (self.now + 6) % 3 == PLACE else 0x1230456)
+            self.now += self.looks * self.looks % 5  # (the chip's reads do not take the same time each)
+            self.put(a, 0x10001 if (self.now + 7) % 3 == PLACE else 0x1230456)
         elif a == SD + 0x1C:
             if 1 not in self.locks:
                 self.deliver()
@@ -225,6 +240,9 @@ def case(name):
         when = [a for a, v in c.sent() if v >> 12 & 0x3FFF >= 200]
         ok(len(when) % 704 == 0 and all(b - a == (30 if i % 8 == 7 else 18) for k in range(0, len(when), 704) for i, (a, b) in enumerate(zip(when[k : k + 703], when[k + 1 : k + 704]))), "the points are not 18 cycles apart, every eighth 30")
         ok(len({a % 3 for a in when}) == 1, "the points are not all on one place of the transmitter's clock")
+        fall = [a for (a, _), k in zip(p, want) if k[1] == 1128 and ((22 + k[0] // LINE) % 625 in range(22, 310) or (22 + k[0] // LINE) % 625 in range(334, 622))]
+        first = {x - y for x, y in zip(when[::704], fall)}
+        ok(len(fall) == len(when) // 704 and max(first) - min(first) <= 1 and c.res[21] == 0, "a line's first point %d to %d cycles after the sync, late by %d" % (min(first), max(first), c.res[21]))
         edges = [a for a, v in c.sent()[1:] if v >> 12 & 0x3FFF < 200]
         ok({(a - when[0]) % 3 for a in edges} == {0}, "the sync's edges are on another place than the points")
         for off in (0, 1, 2):  # wherever that clock is, the same distance from it
