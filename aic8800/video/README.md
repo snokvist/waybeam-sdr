@@ -10,6 +10,9 @@ ffmpeg ... | ./vtx 5805 --seconds 2 --output 1                                  
 ./vtx 5805 --bars --seconds 1 --tap tap.cs16        # colour bars; what the recorder heard inside the chip, 0.4 ms of it
 ```
 
+**The processor at full speed first**, or the picture may begin with up to some 100 black lines: under the governor `ondemand` the Radxa clocks up too late and the sender ran dry, 160 to 200 lines in, at 20 of 35 starts; under `performance` at 0 of 8. fpvNOW sets it while it
+runs, and so will images built after 2027-01-02. By hand, until the next restart: `echo performance > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor`.
+
 ## How
 
 - **FM is what this chip does best:** one register sets the transmitter's frequency (../TX.md), so a point of the picture is one write, 2 bytes from the host, and the amplitude never changes. 12.3 M points/s carry PAL with its colour at 4.43 MHz.
